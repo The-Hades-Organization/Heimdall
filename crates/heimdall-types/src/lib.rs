@@ -1,8 +1,12 @@
 //! Types exchanged between the core, the Kotlin layer (as JSON) and the interface.
 
+mod sync;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+pub use sync::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
