@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 use std::io::{self, Read};
 
-use heimdall_types::{Backup, Game, Save};
+use heimdall_types::{Backup, Details, Game, Save, Warning};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +15,10 @@ use crate::saves::location::{Location, Part};
 const VERSION: u32 = 1;
 const MANIFEST: &str = "manifest.json";
 const MAX_RECORD: u64 = 1024 * 1024;
+/// Far more than the texts read from a save can take, even escaped.
+const MAX_SUMMARY: usize = 64 * 1024;
+/// Far beyond any real save. Checking a forged one could take hours.
+const MAX_CONTENT: u64 = 1024 * 1024 * 1024;
 /// Largest integer JSON readers agree on, and far beyond any real date.
 const MAX_DATE: u64 = (1 << 53) - 1;
 
@@ -80,6 +84,9 @@ impl Manifest {
         if manifest.version != VERSION
             || manifest.save.kind != location.kind
             || manifest.save.game != location.game()
+            || manifest.save.saved_at.max(manifest.save.size) > MAX_DATE
+            || serde_json::to_vec(&manifest.save)?.len() > MAX_SUMMARY
+            || manifest.content_size() > MAX_CONTENT
             || !location.exists_with(manifest.files.iter().map(|file| &file.part))
             || !are_valid(&location, manifest.files.iter().map(|file| &file.part))
         {
@@ -101,11 +108,38 @@ impl Manifest {
         self.files.iter().any(|file| file.part == Part::Main)
     }
 
+    fn content_size(&self) -> u64 {
+        let sizes = self.files.iter().map(|file| file.digest.size);
+        sizes.fold(0, u64::saturating_add)
+    }
+
+    /// Whether `name` is one of the files of the backup.
+    pub fn has_stored(&self, name: &[u8]) -> bool {
+        name == MANIFEST.as_bytes() || self.stored_names().any(|own| own.as_bytes() == name)
+    }
+
+    fn stored_names(&self) -> impl Iterator<Item = String> {
+        (0..self.files.len()).map(|index| index.to_string())
+    }
+
+    /// Deletes the backup's files and nothing else. Without the manifest, which
+    /// goes first, it is no longer a backup.
+    pub fn remove_stored(&self, disk: &Disk, folder: &Folder) -> io::Result<()> {
+        disk.remove(folder, MANIFEST.as_bytes())?;
+        self.stored_names()
+            .try_for_each(|name| disk.remove(folder, name.as_bytes()))
+    }
+
     pub fn into_backup(self, id: BackupId) -> Backup {
+        let mut save = self.save;
+        if !save.details.as_ref().is_none_or(is_readable) {
+            save.details = None;
+            save.warning = Some(Warning::UnknownFormat);
+        }
         Backup {
             id: id.to_string(),
             created_at: id.0,
-            save: self.save,
+            save,
         }
     }
 }
@@ -184,6 +218,17 @@ pub fn are_valid<'a>(location: &Location, mut parts: impl Iterator<Item = &'a Pa
         };
         location.allows(part) && seen.insert(key)
     })
+}
+
+/// A single number the screen cannot read would cost it the whole list.
+fn is_readable(details: &Details) -> bool {
+    match details {
+        Details::Farm {
+            gold, played_ms, ..
+        } => gold.unsigned_abs().max(*played_ms) <= MAX_DATE,
+        Details::Character { played_ms, .. } => *played_ms <= MAX_DATE,
+        Details::World { .. } => true,
+    }
 }
 
 fn invalid(what: &str) -> io::Error {

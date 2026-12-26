@@ -2,7 +2,7 @@
 //! dot are work in progress and never listed.
 
 use std::cmp::Reverse;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,8 +21,9 @@ use super::spot::Spot;
 use crate::saves::folder::Folder;
 use crate::saves::location::Location;
 
-const INCOMING: &str = ".incoming";
-const OUTGOING: &str = ".outgoing";
+/// Emptied without asking, so the names must be unmistakably ours.
+const INCOMING: &str = ".heimdall-incoming";
+pub const OUTGOING: &str = ".heimdall-outgoing";
 
 /// Everything the operations depend on, so tests can replace it.
 pub struct Vault<'a> {
@@ -62,7 +63,7 @@ fn list_in(store: &Folder) -> Result<Backups> {
 }
 
 /// Newest first.
-fn read_all(store: &Folder) -> Result<Vec<(BackupId, Manifest)>> {
+pub fn read_all(store: &Folder) -> io::Result<Vec<(BackupId, Manifest)>> {
     let mut found = Vec::new();
     for name in store.names()? {
         let id = String::from_utf8(name?)
@@ -78,11 +79,11 @@ fn read_all(store: &Folder) -> Result<Vec<(BackupId, Manifest)>> {
     Ok(found)
 }
 
-fn read_backup(store: &Folder, id: BackupId) -> io::Result<(Manifest, Location)> {
+pub fn read_backup(store: &Folder, id: BackupId) -> io::Result<(Manifest, Location)> {
     Manifest::read(&store.subfolder(id.to_string().as_bytes())?)
 }
 
-/// The store's parent is the app's folder; the store itself must not be a link.
+/// Only the parent may be reached through a link, as `/sdcard` is one.
 pub fn split(store: &Path) -> io::Result<(Folder, &str)> {
     let name = store.file_name().and_then(|name| name.to_str());
     let (Some(parent), Some(name)) = (store.parent(), name) else {
@@ -242,16 +243,25 @@ impl Vault<'_> {
     }
 
     pub fn lock(&self) -> Result<Folder> {
-        let store = self.make_store().map_err(|error| match error.kind() {
-            io::ErrorKind::StorageFull => error.into(),
-            _ => Failure::StoreUnavailable,
-        })?;
+        let store = self
+            .make_path(self.store)
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::StorageFull => error.into(),
+                _ => Failure::StoreUnavailable,
+            })?;
         hold(&store)?;
         Ok(store)
     }
 
-    fn make_store(&self) -> io::Result<Folder> {
-        let (parent, name) = split(self.store)?;
+    /// Creates every missing folder on the way.
+    fn make_path(&self, path: &Path) -> io::Result<Folder> {
+        let (parent, name) = match split(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.make_path(path.parent().ok_or(error)?)?;
+                split(path)?
+            }
+            found => found?,
+        };
         if parent.metadata(name.as_bytes())?.is_none() {
             match self.disk.make_folder(&parent, name, false) {
                 Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
@@ -269,9 +279,17 @@ impl Vault<'_> {
         spot: &Spot,
         look: Look,
     ) -> Result<(BackupId, Manifest)> {
+        self.through_incoming(store, || self.fill_and_publish(store, spot, look))
+    }
+
+    fn through_incoming<T>(
+        &self,
+        store: &Folder,
+        fill_and_publish: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         let disk = &self.disk;
         disk.remove(store, INCOMING.as_bytes())?;
-        let result = self.fill_and_publish(store, spot, look);
+        let result = fill_and_publish();
         if result.is_err() {
             // The next copy clears it again.
             disk.remove(store, INCOMING.as_bytes()).ok();
@@ -303,21 +321,55 @@ impl Vault<'_> {
             return Err(Failure::SaveChanged);
         }
         let manifest = Manifest::new(save, files);
-        manifest.write(disk, &folder, look)?;
+        let id = self.next_id(store)?;
+        self.publish(store, &folder, &manifest, id, look)?;
+        Ok((id, manifest))
+    }
+
+    /// Copies a backup of another store in as `id`, just as it is.
+    pub fn copy_backup(
+        &self,
+        source: &Folder,
+        manifest: &Manifest,
+        store: &Folder,
+        id: BackupId,
+    ) -> Result<()> {
+        let (disk, look) = (&self.disk, Look::default());
+        self.through_incoming(store, || {
+            let folder = disk.make_folder(store, INCOMING, look.shared)?;
+            for (index, file) in manifest.files.iter().enumerate() {
+                let name = index.to_string();
+                let from = source.file(name.as_bytes())?;
+                let limit = file.digest.size.saturating_add(1);
+                disk.copy(from, limit, &folder, &name, look)?;
+            }
+            self.publish(store, &folder, manifest, id, look)
+        })
+    }
+
+    /// `folder` is the one on its way in, with every file but the manifest.
+    fn publish(
+        &self,
+        store: &Folder,
+        folder: &Folder,
+        manifest: &Manifest,
+        id: BackupId,
+        look: Look,
+    ) -> Result<()> {
+        let disk = &self.disk;
+        manifest.write(disk, folder, look)?;
         // As the listing will see it: a copy it refused would be of no use.
-        if Manifest::read(&folder)?.0 != manifest {
+        if Manifest::read(folder)?.0 != *manifest {
             return Err(io::Error::other("the manifest reads back differently").into());
         }
-        disk.sync(&folder)?;
-
-        let id = self.next_id(store)?;
+        disk.sync(folder)?;
         disk.rename(store, INCOMING, &id.to_string())?;
         if let Err(error) = disk.sync(store) {
             // It may not survive a power cut, so it does not count.
             self.discard(store, id).ok();
             return Err(error.into());
         }
-        Ok((id, manifest))
+        Ok(())
     }
 
     /// Later than every other, even if the clock went back: retention and the list
@@ -326,19 +378,23 @@ impl Vault<'_> {
         let now = (self.now)()
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?;
-        let mut id = u64::try_from(now.as_millis())
+        let now = u64::try_from(now.as_millis())
             .ok()
             .and_then(BackupId::new)
             .ok_or_else(|| io::Error::other("the clock is out of range"))?;
-        for name in store.names()? {
-            let after = String::from_utf8(name?)
-                .ok()
-                .and_then(|name| BackupId::parse(&name))
-                // Nothing fits after the last id there is, which only a forgery has.
-                .and_then(BackupId::next);
-            id = id.max(after.unwrap_or(id));
+        let newest = read_all(store)?.first().map(|(id, _)| *id);
+        let after = newest.and_then(BackupId::next).map(|id| id.max(now));
+        // Nothing fits after the last ids there are, which only a forgery has.
+        for start in [after, Some(now)] {
+            let mut next = start;
+            while let Some(id) = next {
+                if store.metadata(id.to_string().as_bytes())?.is_none() {
+                    return Ok(id);
+                }
+                next = id.next();
+            }
         }
-        Ok(id)
+        Err(io::Error::other("no id is free"))
     }
 
     /// Makes a backup the newest, for the list and for retention.
@@ -351,7 +407,7 @@ impl Vault<'_> {
     }
 
     /// Failing only leaves more copies than needed, and the next backup tries again.
-    fn prune(&self, store: &Folder, location: &Location, protected: &[BackupId]) {
+    pub fn prune(&self, store: &Folder, location: &Location, protected: &[BackupId]) {
         let Ok(Backups { backups }) = list_in(store) else {
             return;
         };
@@ -373,7 +429,15 @@ impl Vault<'_> {
     }
 
     /// Leaves the list at once, never half deleted.
-    fn discard(&self, store: &Folder, id: BackupId) -> io::Result<()> {
+    pub fn discard(&self, store: &Folder, id: BackupId) -> io::Result<()> {
+        let folder = store.subfolder(id.to_string().as_bytes())?;
+        let (manifest, _) = Manifest::read(&folder)?;
+        for name in folder.all_names()? {
+            if !manifest.has_stored(&name?) {
+                // The person put it there.
+                return manifest.remove_stored(&self.disk, &folder);
+            }
+        }
         self.disk.remove(store, OUTGOING.as_bytes())?;
         self.disk.rename(store, &id.to_string(), OUTGOING)?;
         self.disk.remove(store, OUTGOING.as_bytes())
@@ -425,7 +489,8 @@ fn verify(source: &Folder, manifest: &Manifest) -> Result<()> {
     for (index, file) in manifest.files.iter().enumerate() {
         let is_whole = source
             .file(index.to_string().as_bytes())
-            .and_then(disk::digest)
+            // Others can make it grow meanwhile.
+            .and_then(|stored| disk::digest(stored.take(file.digest.size.saturating_add(1))))
             .is_ok_and(|digest| digest == file.digest);
         if !is_whole {
             return Err(Failure::DamagedBackup);

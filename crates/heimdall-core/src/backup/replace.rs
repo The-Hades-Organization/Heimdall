@@ -12,7 +12,7 @@ use heimdall_types::Game;
 use super::disk::{self, Look, Step};
 use super::failure::{Failure, Result};
 use super::records::{Change, Journal, Manifest, are_valid};
-use super::spot::{Spot, incoming, outgoing};
+use super::spot::{Spot, absent, incoming, outgoing};
 use super::vault::Vault;
 use crate::saves::folder::{Folder, Metadata};
 use crate::saves::location::{Location, Part};
@@ -111,6 +111,9 @@ impl Vault<'_> {
                     return Err(Failure::SaveChanged);
                 }
             }
+            if old.is_none() {
+                disk.copy(io::empty(), 0, folder, &absent(index), Look::default())?;
+            }
             if let Some(new) = new {
                 let stored = backup
                     .files
@@ -175,6 +178,13 @@ impl Vault<'_> {
             }
             if now != change.new && stranger == Stranger::Keep {
                 return Ok(false);
+            }
+            if change.old.is_none() {
+                let marker = absent(index);
+                let folder = spot.folder_of(&change.part)?;
+                if folder.metadata(marker.as_bytes())?.is_none() {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
             }
             pending.push((index, change));
         }
@@ -305,7 +315,7 @@ fn plan(
     Ok(Journal::new(&spot.location, makes_folder, changes))
 }
 
-fn is_damage(error: &io::Error) -> bool {
+pub fn is_damage(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof

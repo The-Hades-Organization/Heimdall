@@ -161,6 +161,12 @@ pub fn incoming(index: usize) -> String {
     format!("{TEMPORARY}{index}.new")
 }
 
+/// Says there was no file to go back to. Only a restore can leave it in the
+/// game's folder, while anyone can write a journal that claims the same.
+pub fn absent(index: usize) -> String {
+    format!("{TEMPORARY}{index}.none")
+}
+
 /// The version that was there, ready to go back.
 pub fn outgoing(index: usize) -> String {
     format!("{TEMPORARY}{index}.old")

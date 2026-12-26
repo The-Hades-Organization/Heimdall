@@ -90,15 +90,33 @@ impl Failure {
         }
     }
 
+    /// For when the backups of an earlier version could not all be brought over.
+    pub fn message_for_adoption(&self) -> String {
+        match self {
+            Self::Disk(error) if is_full(error) => {
+                "Falta espaço no celular para mudar os backups antigos de pasta. Nenhum backup foi \
+                 apagado. Libere espaço e tente de novo."
+                    .into()
+            }
+            Self::Disk(_) => "Não deu para mudar os backups antigos de pasta. Nenhum backup foi \
+                              apagado. Tente de novo."
+                .into(),
+            failure => failure.message("mudar os backups antigos de pasta"),
+        }
+    }
+
     /// `action` completes "Não deu para ...".
     pub fn message(&self, action: &str) -> String {
         match self {
             Self::Busy => "Já há um backup ou uma restauração em andamento. Espere terminar e \
                            tente de novo."
                 .into(),
-            Self::StoreUnavailable => "Não deu para abrir a pasta de backups. Nada foi alterado. \
-                                       Feche o Heimdall, abra de novo e repita."
-                .into(),
+            Self::StoreUnavailable => {
+                "Não deu para abrir a pasta de backups, Documents/Heimdall/backups. Nada foi \
+                 alterado. Se houver um arquivo com um desses nomes no lugar da pasta, mude o \
+                 nome dele e tente de novo."
+                    .into()
+            }
             Self::UnknownBackup => "Esse backup não existe mais ou está danificado. Nada foi \
                                     alterado. Atualize a lista e escolha outro."
                 .into(),
@@ -134,15 +152,10 @@ impl Failure {
             ),
             Self::GameUnknown(game) => format!(
                 "Não deu para confirmar que o {} está fechado. Nada foi alterado. Reinicie o \
-                 Shizuku e tente de novo.",
+                 celular e tente de novo.",
                 game.name()
             ),
-            Self::Disk(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
-                ) =>
-            {
+            Self::Disk(error) if is_full(error) => {
                 "Falta espaço no celular. Nada foi alterado. Libere espaço e tente de novo.".into()
             }
             Self::Disk(_) => {
@@ -179,4 +192,11 @@ impl Failure {
             ),
         }
     }
+}
+
+fn is_full(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
 }

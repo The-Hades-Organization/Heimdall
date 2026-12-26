@@ -1,6 +1,8 @@
 //! Runs over a temporary phone: the games' folders, a store and a fake `/proc`.
 
+mod adopt;
 mod parcel;
+mod shared_store;
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
