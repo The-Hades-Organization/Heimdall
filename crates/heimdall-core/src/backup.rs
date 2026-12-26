@@ -2,6 +2,9 @@
 
 mod disk;
 mod failure;
+pub(crate) mod fingerprint;
+mod parcel;
+mod pending;
 mod processes;
 mod records;
 mod replace;
@@ -14,6 +17,8 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use heimdall_types::{Backups, Restored};
+
+pub use pending::is_settled;
 
 use disk::Disk;
 use processes::Processes;
@@ -55,7 +60,15 @@ pub fn recover(root: &Path, store: &Path) -> Result<(), String> {
     })
 }
 
-fn system<'a>(root: &'a Path, store: &'a Path) -> Vault<'a> {
+/// Finishes or undoes a restore of `save_id` that died halfway. Until this
+/// succeeds, the files in place may belong to two versions.
+pub fn settle(root: &Path, store: &Path, save_id: &str) -> Result<(), String> {
+    system(root, store)
+        .settle_save(save_id)
+        .map_err(|e| e.message("copiar o save"))
+}
+
+pub(crate) fn system<'a>(root: &'a Path, store: &'a Path) -> Vault<'a> {
     Vault {
         root,
         store,

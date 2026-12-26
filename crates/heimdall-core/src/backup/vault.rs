@@ -13,6 +13,7 @@ use rustix::io::Errno;
 use super::KEPT_PER_SAVE;
 use super::disk::{self, Disk, Look};
 use super::failure::{Failure, Result};
+use super::fingerprint::{self, Expected};
 use super::processes::Processes;
 use super::records::{BackupId, Journal, Manifest, StoredFile};
 use super::replace::Hopeless;
@@ -30,6 +31,16 @@ pub struct Vault<'a> {
     pub processes: Processes<'a>,
     pub now: &'a dyn Fn() -> SystemTime,
     pub disk: Disk<'a>,
+}
+
+/// A stored version on its way to replace the one in place.
+pub struct Replacement<'a> {
+    pub source: Folder,
+    pub manifest: Manifest,
+    pub location: Location,
+    /// Set when it comes from the store, which must then keep it.
+    pub id: Option<BackupId>,
+    pub expected: Expected<'a>,
 }
 
 /// Leaves out whatever is not a whole backup.
@@ -67,7 +78,7 @@ fn read_backup(store: &Folder, id: BackupId) -> io::Result<(Manifest, Location)>
 }
 
 /// The store's parent is the app's folder; the store itself must not be a link.
-fn split(store: &Path) -> io::Result<(Folder, &str)> {
+pub fn split(store: &Path) -> io::Result<(Folder, &str)> {
     let name = store.file_name().and_then(|name| name.to_str());
     let (Some(parent), Some(name)) = (store.parent(), name) else {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -75,7 +86,7 @@ fn split(store: &Path) -> io::Result<(Folder, &str)> {
     Ok((Folder::open(parent)?, name))
 }
 
-fn open_store(store: &Path) -> io::Result<Folder> {
+pub fn open_store(store: &Path) -> io::Result<Folder> {
     let (parent, name) = split(store)?;
     parent.subfolder(name.as_bytes())
 }
@@ -89,7 +100,7 @@ impl Vault<'_> {
             io::ErrorKind::NotFound => Failure::SaveNotFound,
             _ => error.into(),
         })?;
-        let (id, _) = self.copy_save(&store, &spot)?;
+        let (id, _) = self.copy_save(&store, &spot, Look::default())?;
         self.prune(&store, &location, &[id]);
         Ok(id.to_string())
     }
@@ -99,6 +110,25 @@ impl Vault<'_> {
         let store = self.lock()?;
         let (manifest, location) = read_backup(&store, id).map_err(|_| Failure::UnknownBackup)?;
         let source = store.subfolder(id.to_string().as_bytes())?;
+        let replacement = Replacement {
+            source,
+            manifest,
+            location,
+            id: Some(id),
+            expected: Expected::Anything,
+        };
+        self.put_in_place(store, replacement)
+    }
+
+    /// Takes the store already locked, and backs up the current version first.
+    pub fn put_in_place(&self, store: Folder, replacement: Replacement) -> Result<Restored> {
+        let Replacement {
+            source,
+            manifest,
+            location,
+            id,
+            expected,
+        } = replacement;
         verify(&source, &manifest)?;
         self.require_closed(location.game())?;
         self.settle(&store, location.game(), Hopeless::Forget)?;
@@ -108,16 +138,20 @@ impl Vault<'_> {
             _ => error.into(),
         })?;
         let exists = location.exists_with(spot.parts()?.keys());
-        let current = exists.then(|| self.copy_save(&store, &spot)).transpose()?;
+        expected.check(|| fingerprint::in_place(&spot))?;
+        let current = exists
+            .then(|| self.copy_save(&store, &spot, Look::default()))
+            .transpose()?;
         let replaced = current.as_ref().map(|(id, _)| *id);
 
-        let result = self.replace(
-            &store,
-            &source,
-            &manifest,
-            &mut spot,
-            current.as_ref().map(|(_, manifest)| manifest),
-        );
+        let current = current.as_ref().map(|(_, manifest)| manifest);
+        let copied = || {
+            let copied = current.map(|current| fingerprint::of(&location, &current.files));
+            Ok(copied.transpose()?)
+        };
+        let result = expected
+            .check(copied)
+            .and_then(|()| self.replace(&store, &source, &manifest, &mut spot, current));
         if let Err(failure) = result {
             // The save is as it was: keeping this copy would push out an older,
             // different one at each failed attempt.
@@ -133,10 +167,7 @@ impl Vault<'_> {
         self.prune(
             &store,
             &location,
-            &[Some(id), replaced]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>(),
+            &[id, replaced].into_iter().flatten().collect::<Vec<_>>(),
         );
         Ok(Restored {
             replaced: replaced.map(|id| id.to_string()),
@@ -176,7 +207,7 @@ impl Vault<'_> {
         }
     }
 
-    fn lock(&self) -> Result<Folder> {
+    pub fn lock(&self) -> Result<Folder> {
         let store = self.make_store().map_err(|error| match error.kind() {
             io::ErrorKind::StorageFull => error.into(),
             _ => Failure::StoreUnavailable,
@@ -198,10 +229,15 @@ impl Vault<'_> {
     }
 
     /// The backup only gets its id, and with it a place in the list, once whole.
-    fn copy_save(&self, store: &Folder, spot: &Spot) -> Result<(BackupId, Manifest)> {
+    pub fn copy_save(
+        &self,
+        store: &Folder,
+        spot: &Spot,
+        look: Look,
+    ) -> Result<(BackupId, Manifest)> {
         let disk = &self.disk;
         disk.remove(store, INCOMING.as_bytes())?;
-        let result = self.fill_and_publish(store, spot);
+        let result = self.fill_and_publish(store, spot, look);
         if result.is_err() {
             // The next copy clears it again.
             disk.remove(store, INCOMING.as_bytes()).ok();
@@ -209,18 +245,22 @@ impl Vault<'_> {
         result
     }
 
-    fn fill_and_publish(&self, store: &Folder, spot: &Spot) -> Result<(BackupId, Manifest)> {
+    fn fill_and_publish(
+        &self,
+        store: &Folder,
+        spot: &Spot,
+        look: Look,
+    ) -> Result<(BackupId, Manifest)> {
         let disk = &self.disk;
         let before = spot.parts()?;
         let save = spot.read().ok_or(Failure::SaveNotFound)?;
         if !spot.location.exists_with(before.keys()) {
             return Err(Failure::SaveNotFound);
         }
-        let folder = disk.make_folder(store, INCOMING, false)?;
+        let folder = disk.make_folder(store, INCOMING, look.shared)?;
         let mut files = Vec::new();
         for (index, part) in before.keys().enumerate() {
             let name = index.to_string();
-            let look = Look::default();
             let digest = disk.copy(spot.file(part)?, u64::MAX, &folder, &name, look)?;
             let part = part.clone();
             files.push(StoredFile { part, digest });
@@ -229,7 +269,7 @@ impl Vault<'_> {
             return Err(Failure::SaveChanged);
         }
         let manifest = Manifest::new(save, files);
-        manifest.write(disk, &folder)?;
+        manifest.write(disk, &folder, look)?;
         // As the listing will see it: a copy it refused would be of no use.
         if Manifest::read(&folder)?.0 != manifest {
             return Err(io::Error::other("the manifest reads back differently").into());
@@ -299,7 +339,7 @@ impl Vault<'_> {
 
 /// The lock lasts as long as the folder stays open, so it ends with the process
 /// even if killed.
-fn hold(store: &Folder) -> Result<()> {
+pub fn hold(store: &Folder) -> Result<()> {
     match flock(store, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(()),
         Err(Errno::WOULDBLOCK) => Err(Failure::Busy),

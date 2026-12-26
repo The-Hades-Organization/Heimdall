@@ -6,6 +6,7 @@ pub(crate) mod folder;
 pub(crate) mod location;
 mod relogic;
 mod stardew;
+pub(crate) mod whole;
 mod world;
 
 use std::io::{self, Read, Seek, SeekFrom};

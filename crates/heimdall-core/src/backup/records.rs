@@ -69,8 +69,8 @@ impl Manifest {
         }
     }
 
-    pub fn write(&self, disk: &Disk, folder: &Folder) -> io::Result<()> {
-        write(disk, folder, MANIFEST, self)
+    pub fn write(&self, disk: &Disk, folder: &Folder, look: Look) -> io::Result<()> {
+        write(disk, folder, MANIFEST, self, look)
     }
 
     /// Checks everything but the content of the files.
@@ -142,7 +142,7 @@ impl Journal {
 
     pub fn write(&self, disk: &Disk, store: &Folder, game: Game) -> io::Result<()> {
         const DRAFT: &str = ".pending-draft";
-        write(disk, store, DRAFT, self)?;
+        write(disk, store, DRAFT, self, Look::default())?;
         disk.rename(store, DRAFT, Self::name(game))?;
         disk.sync(store)
     }
@@ -185,12 +185,18 @@ fn invalid(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("invalid {what}"))
 }
 
-fn write(disk: &Disk, folder: &Folder, name: &str, record: &impl Serialize) -> io::Result<()> {
+fn write(
+    disk: &Disk,
+    folder: &Folder,
+    name: &str,
+    record: &impl Serialize,
+    look: Look,
+) -> io::Result<()> {
     let data = serde_json::to_vec(record)?;
     if data.len() as u64 > MAX_RECORD {
         return Err(invalid("record size"));
     }
-    disk.copy(&data[..], MAX_RECORD, folder, name, Look::default())?;
+    disk.copy(&data[..], MAX_RECORD, folder, name, look)?;
     Ok(())
 }
 

@@ -6,33 +6,54 @@
 
 use std::path::Path;
 
-use heimdall_types::{Catalog, Parcel, Restored};
+use heimdall_types::{Catalog, FolderState, Parcel, Restored, Version};
+
+use crate::{backup, saves};
 
 /// Both are written by this process and by the app.
 pub const OUTBOX: &str = "/sdcard/Android/data/dev.hades.heimdall/files/outbox";
 pub const INBOX: &str = "/sdcard/Android/data/dev.hades.heimdall/files/inbox";
 
 /// Never fails as a whole: what could not be read says so inside.
-pub fn catalog(_root: &Path) -> Catalog {
-    todo!()
+pub fn catalog(root: &Path) -> Catalog {
+    let mut catalog = Catalog::default();
+    for game in saves::read(root).games {
+        if game.folder == FolderState::Read {
+            catalog.complete.push(game.game);
+        }
+        catalog.versions.extend(game.saves.into_iter().map(|save| {
+            let fingerprint = backup::fingerprint::of_listed(root, &save);
+            Version { save, fingerprint }
+        }));
+    }
+    catalog
 }
 
 /// Copies one save to the outbox, clearing older parcels. Refused while the game
 /// is open. The error is ready for the person to read.
-pub fn stage(_root: &Path, _outbox: &Path, _save_id: &str) -> Result<Parcel, String> {
-    todo!()
+///
+/// The caller must call [`backup::settle`] first.
+pub fn stage(root: &Path, outbox: &Path, save_id: &str) -> Result<Parcel, String> {
+    backup::system(root, outbox)
+        .stage(save_id)
+        .map_err(|refusal| refusal.message_for_stage())
 }
 
 /// Puts the parcel `parcel_id` in place, after backing up the current version.
+/// Refused if it carries any save other than `save_id`.
+/// The parcel is deleted either way, unless another operation is under way.
 ///
 /// `expected` is the fingerprint the person saw on this phone, `None` for no
 /// save: anything else there now is an error, and nothing changes.
 pub fn install(
-    _root: &Path,
-    _store: &Path,
-    _inbox: &Path,
-    _parcel_id: &str,
-    _expected: Option<&str>,
+    root: &Path,
+    store: &Path,
+    inbox: &Path,
+    save_id: &str,
+    parcel_id: &str,
+    expected: Option<&str>,
 ) -> Result<Restored, String> {
-    todo!()
+    backup::system(root, store)
+        .install(inbox, save_id, parcel_id, expected)
+        .map_err(|refusal| refusal.message_for_install())
 }

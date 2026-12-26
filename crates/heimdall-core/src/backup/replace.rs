@@ -129,6 +129,12 @@ impl Vault<'_> {
             }
         }
         spot.sync(disk)?;
+        // A change can leave the size and the date as they were.
+        for change in &journal.changes {
+            if spot.digest(&change.part)? != change.old {
+                return Err(Failure::SaveChanged);
+            }
+        }
         self.require_closed(spot.location.game())?;
         if spot.parts()? == *before {
             Ok(())

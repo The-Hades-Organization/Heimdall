@@ -62,7 +62,7 @@ pub fn id(kind: SaveKind, name: &str) -> String {
 }
 
 /// Not hidden, which also rules out `.` and `..`.
-fn is_plain_name(name: &str) -> bool {
+pub fn is_plain_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= MAX_NAME
         && !name.starts_with('.')

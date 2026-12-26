@@ -135,8 +135,8 @@ impl Disk<'_> {
     }
 }
 
-pub fn digest(file: File) -> io::Result<Digest> {
-    pump(file, io::sink())
+pub fn digest(from: impl Read) -> io::Result<Digest> {
+    pump(from, io::sink())
 }
 
 fn pump(mut from: impl Read, mut to: impl Write) -> io::Result<Digest> {
