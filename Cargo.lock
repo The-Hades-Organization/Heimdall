@@ -1881,7 +1881,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "heimdall-adb"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "aes-gcm",
  "hkdf 0.12.4",
@@ -1892,7 +1892,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-app"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "heimdall-adb",
  "heimdall-bridge",
@@ -1909,7 +1909,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-bridge"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "serde",
  "tauri",
@@ -1918,7 +1918,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-core"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "aes 0.9.4",
  "cbc",
@@ -1932,7 +1932,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-frontend"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "heimdall-types",
  "js-sys",
@@ -1946,7 +1946,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-privileged"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "heimdall-core",
  "heimdall-types",
@@ -1957,7 +1957,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-sync"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "getrandom 0.4.4",
  "heimdall-types",
@@ -1971,7 +1971,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-types"
-version = "1.0.0"
+version = "1.2.0"
 dependencies = [
  "serde",
  "serde_json",
