@@ -392,6 +392,12 @@ fn unexpected_farm_summary_is_unknown_format() {
         ("<dayOfMonthForSaveGame>28<", "<dayOfMonthForSaveGame>29<"),
         ("<yearForSaveGame>3<", "<yearForSaveGame>0<"),
         ("<money>-5<", "<money>plenty<"),
+        ("<money>-5<", "<money>9007199254740992<"),
+        ("<money>-5<", "<money>-9007199254740992<"),
+        (
+            "<millisecondsPlayed>90000<",
+            "<millisecondsPlayed>9007199254740992<",
+        ),
         ("&amp;", "&bogus;"),
         ("</friend>", "</pal>"),
         ("Farmer", "Else"),

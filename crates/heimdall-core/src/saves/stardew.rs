@@ -27,6 +27,10 @@ const SERIES: &str = "1.6.";
 
 const DAYS_IN_SEASON: u32 = 28;
 
+/// 2^53 - 1. The interface receives numbers as JavaScript doubles, and a larger
+/// one would make it reject the whole reply instead of this save.
+const MAX_NUMBER: u64 = (1 << 53) - 1;
+
 /// The fields read, all direct children of the root.
 #[derive(Default)]
 struct Fields {
@@ -69,8 +73,8 @@ impl Fields {
             season: season(&self.season?)?,
             day: number(self.day).filter(|day| (1..=DAYS_IN_SEASON).contains(day))?,
             year: number(self.year).filter(|year| *year > 0)?,
-            gold: number(self.gold)?,
-            played_ms: number(self.played_ms)?,
+            gold: number(self.gold).filter(|gold: &i64| gold.unsigned_abs() <= MAX_NUMBER)?,
+            played_ms: number(self.played_ms).filter(|ms| *ms <= MAX_NUMBER)?,
         };
         Some(Summary {
             name: Some(farm),
