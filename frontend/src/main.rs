@@ -13,12 +13,13 @@ enum Aba {
 }
 
 fn main() {
-    ponte::aplicar_cores();
     leptos::mount::mount_to_body(App);
 }
 
 #[component]
 fn App() -> impl IntoView {
+    // Só depois do mount: é ele que inicia o executor do spawn_local.
+    ponte::aplicar_cores();
     let aba = RwSignal::new(Aba::Testes);
     let botao = move |alvo: Aba, nome: &'static str| {
         view! {

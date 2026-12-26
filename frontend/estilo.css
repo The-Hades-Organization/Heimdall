@@ -1,14 +1,14 @@
 /* As cores vêm do sistema pelo Kotlin; estas são a reserva. */
 :root {
-  --primaria: #17664e;
-  --sobre-primaria: #ffffff;
-  --recipiente: #c9ebdc;
-  --sobre-recipiente: #0b3528;
-  --fundo: #f7faf7;
-  --cartao: #ebf0ec;
-  --texto: #181d1a;
-  --texto-suave: #404944;
-  --linha: #bfc9c2;
+  --primaria: var(--claro-primaria, #17664e);
+  --sobre-primaria: var(--claro-sobre-primaria, #ffffff);
+  --recipiente: var(--claro-recipiente, #c9ebdc);
+  --sobre-recipiente: var(--claro-sobre-recipiente, #0b3528);
+  --fundo: var(--claro-fundo, #f7faf7);
+  --cartao: var(--claro-cartao, #ebf0ec);
+  --texto: var(--claro-texto, #181d1a);
+  --texto-suave: var(--claro-texto-suave, #404944);
+  --linha: var(--claro-linha, #bfc9c2);
   --erro: #ba1a1a;
   --saida: cubic-bezier(0.2, 0, 0, 1);
   font: 400 16px/1.45 system-ui, Roboto, sans-serif;
@@ -16,15 +16,15 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --primaria: #7fd9b6;
-    --sobre-primaria: #00382a;
-    --recipiente: #1b4f3d;
-    --sobre-recipiente: #c9ebdc;
-    --fundo: #101412;
-    --cartao: #1c211e;
-    --texto: #e0e3df;
-    --texto-suave: #bfc9c2;
-    --linha: #404944;
+    --primaria: var(--escuro-primaria, #7fd9b6);
+    --sobre-primaria: var(--escuro-sobre-primaria, #00382a);
+    --recipiente: var(--escuro-recipiente, #1b4f3d);
+    --sobre-recipiente: var(--escuro-sobre-recipiente, #c9ebdc);
+    --fundo: var(--escuro-fundo, #101412);
+    --cartao: var(--escuro-cartao, #1c211e);
+    --texto: var(--escuro-texto, #e0e3df);
+    --texto-suave: var(--escuro-texto-suave, #bfc9c2);
+    --linha: var(--escuro-linha, #404944);
     --erro: #ffb4ab;
   }
 }

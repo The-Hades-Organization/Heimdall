@@ -62,18 +62,19 @@ pub fn aplicar_cores() {
         let Ok(cores) = chamar::<Cores>("cores", sem_dados()).await else {
             return;
         };
-        let bloco = |papeis: &BTreeMap<String, String>| {
-            let linhas: String = papeis.iter().map(|(k, v)| format!("--{k}:{v};")).collect();
-            format!(":root{{{linhas}}}")
+        // Pelo CSSOM, porque a CSP do Tauri pode barrar uma tag <style>.
+        let Some(raiz) = document()
+            .document_element()
+            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+        else {
+            return;
         };
-        let css = format!(
-            "{}@media(prefers-color-scheme:dark){{{}}}",
-            bloco(&cores.claro),
-            bloco(&cores.escuro)
-        );
-        if let (Ok(estilo), Some(head)) = (document().create_element("style"), document().head()) {
-            estilo.set_text_content(Some(&css));
-            let _ = head.append_child(&estilo);
+        for (tema, papeis) in [("claro", cores.claro), ("escuro", cores.escuro)] {
+            for (papel, cor) in papeis {
+                let _ = raiz
+                    .style()
+                    .set_property(&format!("--{tema}-{papel}"), &cor);
+            }
         }
     });
 }
