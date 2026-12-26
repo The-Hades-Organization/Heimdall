@@ -10,7 +10,8 @@ internal object Surfaces {
     /** Not stored: a copy never outlives the process. */
     var copy: CopyGlance? = null
         private set
-    private var isAppVisible = false
+    var isAppVisible = false
+        private set
 
     fun show(context: Context, glance: Glance) {
         Memory(context).glance = glance

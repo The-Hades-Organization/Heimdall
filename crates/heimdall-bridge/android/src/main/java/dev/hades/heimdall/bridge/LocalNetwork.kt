@@ -2,6 +2,7 @@ package dev.hades.heimdall.bridge
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
@@ -15,6 +16,21 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.util.concurrent.CompletableFuture
+
+private const val NO_NETWORK_SERVICE =
+    "O Android não respondeu ao pedido de rede. Reinicie o celular e tente de novo."
+
+internal fun nsdManager(context: Context): NsdManager =
+    context.getSystemService(NsdManager::class.java) ?: throw ReadableFailure(NO_NETWORK_SERVICE)
+
+/** Of a service already resolved. */
+internal fun NsdServiceInfo.addresses(): List<InetAddress> =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        hostAddresses
+    } else {
+        @Suppress("DEPRECATION")
+        listOfNotNull(host)
+    }
 
 /**
  * Lets two phones find each other on the same network, by mDNS. The announcement
@@ -33,8 +49,6 @@ internal class LocalNetwork(private val context: Context) {
         const val FIND_FAILED =
             "O Heimdall não conseguiu procurar o outro celular. " +
                 "Confira se o Wi-Fi está ligado e tente de novo."
-        const val NO_NETWORK_SERVICE =
-            "O Android não respondeu ao pedido de rede. Reinicie o celular e tente de novo."
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -96,14 +110,27 @@ internal class LocalNetwork(private val context: Context) {
 
     /** Mobile data and VPN. A VPN also claims the transport it runs on. */
     private fun interfacesOutOfReach(): Set<String> {
-        val networks = context.getSystemService(ConnectivityManager::class.java)
-            ?: throw ReadableFailure(NO_NETWORK_SERVICE)
-        @Suppress("DEPRECATION") // The replacement only reports networks as they change.
-        val all = networks.allNetworks
-        return all.filterNot { isLocal(networks.getNetworkCapabilities(it)) }
+        val networks = connectivity()
+        return allNetworks(networks).filterNot { isLocal(networks.getNetworkCapabilities(it)) }
             .mapNotNull { networks.getLinkProperties(it)?.interfaceName }
             .toSet()
     }
+
+    /** The Wi-Fi this phone is connected to, even if it has no internet. */
+    fun wifi(): Network? {
+        val networks = connectivity()
+        return allNetworks(networks).firstOrNull {
+            val network = networks.getNetworkCapabilities(it)
+            isLocal(network) && network?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+    }
+
+    private fun connectivity(): ConnectivityManager =
+        context.getSystemService(ConnectivityManager::class.java)
+            ?: throw ReadableFailure(NO_NETWORK_SERVICE)
+
+    @Suppress("DEPRECATION") // The replacement only reports networks as they change.
+    private fun allNetworks(networks: ConnectivityManager): Array<Network> = networks.allNetworks
 
     private fun isLocal(network: NetworkCapabilities?): Boolean {
         if (network == null || network.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
@@ -111,9 +138,7 @@ internal class LocalNetwork(private val context: Context) {
             network.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
-    private fun discovery(): NsdManager =
-        context.getSystemService(NsdManager::class.java)
-            ?: throw ReadableFailure(NO_NETWORK_SERVICE)
+    private fun discovery(): NsdManager = nsdManager(context)
 
     private inner class Announcement(
         private val discovery: NsdManager,
@@ -253,19 +278,11 @@ internal class LocalNetwork(private val context: Context) {
         override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
     }
 
-    private fun reachable(service: NsdServiceInfo): List<String> {
-        val hosts: List<InetAddress> =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                service.hostAddresses
-            } else {
-                @Suppress("DEPRECATION")
-                listOfNotNull(service.host)
-            }
-        // A link-local address means nothing without the interface it came from.
-        return hosts.filterNot { it.isLoopbackAddress || it.isLinkLocalAddress }
+    /** A link-local address means nothing without the interface it came from. */
+    private fun reachable(service: NsdServiceInfo): List<String> =
+        service.addresses().filterNot { it.isLoopbackAddress || it.isLinkLocalAddress }
             .mapNotNull { host ->
                 val text = host.hostAddress ?: return@mapNotNull null
                 if (host is Inet6Address) "[$text]:${service.port}" else "$text:${service.port}"
             }
-    }
 }

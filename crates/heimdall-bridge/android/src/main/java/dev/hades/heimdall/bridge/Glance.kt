@@ -60,7 +60,7 @@ internal class CopyGlance(json: JSONObject) {
 }
 
 /** `getString` turns a JSON null into the text "null". */
-private fun JSONObject.textOrNull(name: String): String? =
+internal fun JSONObject.textOrNull(name: String): String? =
     if (isNull(name)) null else getString(name)
 
 private fun JSONArray.toLongs(): List<Long> = List(length()) { getLong(it) }

@@ -48,13 +48,13 @@ jobs:
       - run: cargo fmt --all --check
 
       - name: Clippy (core)
-        run: cargo clippy --locked -p heimdall-types -p heimdall-core -p heimdall-privileged -p heimdall-sync --all-targets -- -D warnings
+        run: cargo clippy --locked -p heimdall-types -p heimdall-core -p heimdall-adb -p heimdall-privileged -p heimdall-sync --all-targets -- -D warnings
 
       - name: Clippy (frontend)
         run: cargo clippy --locked -p heimdall-frontend --target wasm32-unknown-unknown -- -D warnings
 
       - name: Tests
-        run: cargo test --locked -p heimdall-types -p heimdall-core -p heimdall-privileged -p heimdall-sync -p heimdall-frontend
+        run: cargo test --locked -p heimdall-types -p heimdall-core -p heimdall-adb -p heimdall-privileged -p heimdall-sync -p heimdall-frontend
 
       - name: Frontend
         working-directory: frontend

@@ -6,7 +6,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -31,9 +30,6 @@ import java.util.function.Supplier
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Hidden in the SDK; this is the value of `Settings.Global.ADB_WIFI_ENABLED`. */
-private const val WIRELESS_DEBUGGING = "adb_wifi_enabled"
-
 private const val CAMERA = "camera"
 private const val LOCAL_NETWORK = "localNetwork"
 private const val NOTIFICATIONS = "notifications"
@@ -50,6 +46,10 @@ private const val NETWORK_DENIED =
     "Sem acesso a dispositivos próximos, o Heimdall não fala com o outro celular. " +
         "Tente de novo e permita o acesso. Se o pedido não aparecer, permita os dispositivos " +
         "próximos nas Configurações, em Apps, Heimdall, Permissões."
+
+private const val NOTIFICATIONS_OFF =
+    "O código do pareamento é digitado em uma notificação do Heimdall, e elas estão desligadas. " +
+        "Permita as notificações nas Configurações, em Apps, Heimdall, Notificações, e tente de novo."
 
 private const val TILE_BY_HAND =
     "Neste celular, o botão entra à mão: abra as Configurações rápidas, toque em editar e " +
@@ -98,7 +98,6 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
             applyScreenStaysOn()
         }
         Surfaces.onAppVisible(context)
-        ShizukuAccess.onReturnToApp()
     }
 
     override fun onStop(activity: AppCompatActivity) {
@@ -124,46 +123,81 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
         respond(invoke, status) { invoke.resolve(it) }
     }
 
+    /** Path of the program that ADB runs. */
     @Command
-    fun readSaves(invoke: Invoke) {
-        respondJson(invoke, ShizukuAccess.readSaves(context))
+    fun privilegedProgram(invoke: Invoke) = attempt(invoke) {
+        invoke.resolve(JSObject().put("path", PrivilegedSide.program(context)))
+    }
+
+    /** `port` is null when Wireless debugging is off or does not show up in time. */
+    @Command
+    fun findAdb(invoke: Invoke) = attempt(invoke) {
+        requireLocalNetwork()
+        val port = if (WirelessDebugging.isOn(context) == false) {
+            CompletableFuture.completedFuture<Int?>(null)
+        } else {
+            AdbSearch.findPort(nsdManager(context))
+        }
+        respond(invoke, port) { invoke.resolve(JSObject().put("port", it ?: JSONObject.NULL)) }
     }
 
     @Command
-    fun backups(invoke: Invoke) {
-        respondJson(invoke, ShizukuAccess.backups(context))
+    fun turnOnWirelessDebugging(invoke: Invoke) {
+        val isOn = CompletableFuture.supplyAsync(
+            Supplier { WirelessDebugging.turnOn(context, network.wifi()) },
+            background,
+        )
+        respond(invoke, isOn) { invoke.resolve(JSObject().put("on", it)) }
+    }
+
+    /**
+     * Call it with the app on the screen; later tries may come from outside. With
+     * both fields null, the person gave up or took too long.
+     */
+    @Command
+    fun awaitPairingCode(invoke: Invoke) = attempt(invoke) {
+        val missing = ArrayList<String>()
+        if (!localNetworkAllowed()) missing.add(LOCAL_NETWORK)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !isGranted(Manifest.permission.POST_NOTIFICATIONS)
+        ) {
+            missing.add(NOTIFICATIONS)
+            Memory(context).askedNotifications = true
+        }
+        if (missing.isEmpty()) {
+            askPairingCode(invoke)
+        } else {
+            requestPermissionForAliases(missing.toTypedArray(), invoke, "onPairingAnswer")
+        }
+    }
+
+    @PermissionCallback
+    fun onPairingAnswer(invoke: Invoke) = attempt(invoke) { askPairingCode(invoke) }
+
+    private fun askPairingCode(invoke: Invoke) {
+        requireLocalNetwork()
+        if (!Notifications.canPair(context)) throw ReadableFailure(NOTIFICATIONS_OFF)
+        val answer = PairingService.ask(context, invoke.getArgs().textOrNull("problem"))
+        respond(invoke, answer) {
+            val code = JSObject()
+                .put("port", it?.port ?: JSONObject.NULL)
+                .put("code", it?.code ?: JSONObject.NULL)
+            invoke.resolve(code)
+        }
     }
 
     @Command
-    fun restore(invoke: Invoke) = attempt(invoke) {
-        val backupId = invoke.getArgs().getString("id")
-        respondJson(invoke, ShizukuAccess.restore(context, backupId))
+    fun endPairing(invoke: Invoke) = attempt(invoke) {
+        PairingService.end()
+        val isPaired = invoke.getArgs().getBoolean("paired")
+        if (isPaired && !Surfaces.isAppVisible) Notifications.showPaired(context)
+        invoke.resolve()
     }
 
-    @Command
-    fun catalog(invoke: Invoke) {
-        respondJson(invoke, ShizukuAccess.catalog(context))
-    }
-
-    @Command
-    fun stage(invoke: Invoke) = attempt(invoke) {
-        val saveId = invoke.getArgs().getString("id")
-        respondJson(invoke, ShizukuAccess.stage(context, saveId))
-    }
-
-    @Command
-    fun install(invoke: Invoke) = attempt(invoke) {
-        val args = invoke.getArgs()
-        val saveId = args.getString("saveId")
-        val parcelId = args.getString("id")
-        val expected = args.getString("expected")
-        respondJson(invoke, ShizukuAccess.install(context, saveId, parcelId, expected))
-    }
-
-    /** The connection writes to the inbox before the first [install]. */
+    /** The connection writes to the inbox before the program does. */
     @Command
     fun createBoxes(invoke: Invoke) = attempt(invoke) {
-        ShizukuAccess.createBoxes(context)
+        PrivilegedSide.createBoxes(context)
         invoke.resolve()
     }
 
@@ -373,17 +407,6 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     }
 
     @Command
-    fun installShizuku(invoke: Invoke) = attempt(invoke) {
-        val page = "details?id=${ShizukuAccess.PACKAGE}"
-        openFirst(
-            "Não foi possível abrir a loja. Procure por Shizuku na Play Store.",
-            Intent(Intent.ACTION_VIEW, Uri.parse("market://$page")),
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/$page")),
-        )
-        invoke.resolve()
-    }
-
-    @Command
     fun openAboutPhone(invoke: Invoke) = attempt(invoke) {
         openFirst(
             "Não foi possível abrir as Configurações. Abra-as e procure por Sobre o telefone.",
@@ -405,45 +428,22 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     }
 
     @Command
-    fun openShizuku(invoke: Invoke) = attempt(invoke) {
-        val launch = context.packageManager.getLaunchIntentForPackage(ShizukuAccess.PACKAGE)
-            ?: throw ReadableFailure(
-                "Não foi possível abrir o Shizuku. Confira se ele está instalado e ativado.",
-            )
-        openFirst("Não foi possível abrir o Shizuku. Abra-o pela lista de aplicativos.", launch)
+    fun openWirelessDebugging(invoke: Invoke) = attempt(invoke) {
+        openFirst(
+            "Não foi possível abrir as Configurações. Abra-as e procure por Depuração por Wi-Fi.",
+            WirelessDebugging.screen(),
+            WirelessDebugging.developerScreen(),
+            Intent(Settings.ACTION_SETTINGS),
+        )
         invoke.resolve()
-    }
-
-    @Command
-    fun requestShizukuPermission(invoke: Invoke) = attempt(invoke) {
-        respond(invoke, ShizukuAccess.requestPermission(context)) { invoke.resolve() }
     }
 
     private fun buildStatus(): JSObject =
         JSObject()
-            .put("shizuku", ShizukuAccess.status(context))
-            .put("developerOptions", developerOptions())
-            .put("wirelessDebugging", wirelessDebugging() ?: JSONObject.NULL)
+            .put("developerOptions", WirelessDebugging.developerOptions(context))
+            .put("wirelessDebugging", WirelessDebugging.isOn(context) ?: JSONObject.NULL)
+            .put("onWifi", network.wifi() != null)
             .put("games", InstalledGames.list(context))
-
-    private fun developerOptions(): Boolean =
-        Settings.Global.getInt(
-            context.contentResolver,
-            Settings.Global.DEVELOPMENT_SETTINGS_ENABLED,
-            0,
-        ) == 1
-
-    /** Null when Android does not let us read it or never stored a value. */
-    private fun wirelessDebugging(): Boolean? {
-        return try {
-            Settings.Global.getInt(context.contentResolver, WIRELESS_DEBUGGING) == 1
-        } catch (_: Settings.SettingNotFoundException) {
-            null
-        } catch (e: SecurityException) {
-            Log.i(LOG_TAG, "Android does not let us read Wireless debugging", e)
-            null
-        }
-    }
 
     /** Tries each screen in order and stays on the first one that opens. */
     private fun openFirst(failure: String, vararg screens: Intent) {
@@ -466,11 +466,6 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
         } catch (e: Exception) {
             invoke.reject(message(e))
         }
-    }
-
-    /** Passes the text from the privileged process along unopened. */
-    private fun respondJson(invoke: Invoke, reply: CompletableFuture<String>) {
-        respond(invoke, reply) { invoke.resolve(JSObject().put("json", it)) }
     }
 
     private fun <T> respond(

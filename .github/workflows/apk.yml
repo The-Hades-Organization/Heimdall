@@ -10,6 +10,7 @@ on:
       - .github/ci.init.gradle.kts
       - Cargo.toml
       - Cargo.lock
+      - crates/heimdall-adb/**
       - crates/heimdall-core/**
       - crates/heimdall-types/**
       - crates/heimdall-privileged/**
@@ -36,7 +37,7 @@ env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_RELEASE_LTO: "off"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
-  # NDK 29 links libraries with 16 KB pages by default.
+  # NDK 29 links with 16 KB pages by default.
   NDK: 29.0.14206865
 
 jobs:
@@ -75,13 +76,20 @@ jobs:
           install -D .github/ci.init.gradle.kts ~/.gradle/init.d/ci.init.gradle.kts
           ndk="$ANDROID_HOME/ndk/$NDK"
           test -d "$ndk"
-          echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang" >> "$GITHUB_ENV"
+          llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          {
+            echo "NDK_HOME=$ndk"
+            echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$llvm/aarch64-linux-android30-clang"
+            # `ring` has C and assembly.
+            echo "CC_aarch64_linux_android=$llvm/aarch64-linux-android30-clang"
+            echo "AR_aarch64_linux_android=$llvm/llvm-ar"
+          } >> "$GITHUB_ENV"
 
-      - name: Privileged Rust library (no Tauri)
+      # Named like a library because Android extracts nothing else.
+      - name: Privileged program (no Tauri)
         run: |
           cargo build --locked --release -p heimdall-privileged --target "$TARGET"
-          install -D "target/$TARGET/release/libheimdall_privileged.so" \
+          install -D "target/$TARGET/release/heimdall-privileged" \
             crates/heimdall-bridge/android/src/main/jniLibs/arm64-v8a/libheimdall_privileged.so
 
       - name: Leptos frontend
@@ -116,6 +124,20 @@ jobs:
           "$build_tools/aapt2" dump badging out/heimdall.apk | tee -a out/verification.txt
           "$build_tools/aapt2" dump xmltree --file AndroidManifest.xml out/heimdall.apk > out/manifest.txt
           (cd out && sha256sum heimdall.apk | tee heimdall.apk.sha256)
+
+      - name: The phone can run the privileged program
+        run: |
+          grep -E ':extractNativeLibs\(0x[0-9a-f]+\)=true' out/manifest.txt
+          unzip -p out/heimdall.apk lib/arm64-v8a/libheimdall_privileged.so > "$RUNNER_TEMP/program"
+          "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" \
+            --file-header --program-headers --sections --wide "$RUNNER_TEMP/program" > "$RUNNER_TEMP/elf.txt"
+          grep -E 'Machine: +AArch64' "$RUNNER_TEMP/elf.txt"
+          # A library has no interpreter.
+          grep -E '^ +INTERP ' "$RUNNER_TEMP/elf.txt"
+          # Pages of 16 KB in every segment, and no symbol table left.
+          awk '$1 == "LOAD" { loads++; if ($NF != "0x4000") bad = 1 }
+            / \.symtab / { bad = 1 }
+            END { exit bad || !loads }' "$RUNNER_TEMP/elf.txt"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
