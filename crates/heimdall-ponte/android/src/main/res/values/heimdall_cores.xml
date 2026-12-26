@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="heimdall_widget_fundo">#C9EBDC</color>
+    <color name="heimdall_widget_texto">#0B3528</color>
+</resources>

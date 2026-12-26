@@ -1,0 +1,316 @@
+/* As cores vêm do sistema pelo Kotlin; estas são a reserva. */
+:root {
+  --primaria: #17664e;
+  --sobre-primaria: #ffffff;
+  --recipiente: #c9ebdc;
+  --sobre-recipiente: #0b3528;
+  --fundo: #f7faf7;
+  --cartao: #ebf0ec;
+  --texto: #181d1a;
+  --texto-suave: #404944;
+  --linha: #bfc9c2;
+  --erro: #ba1a1a;
+  --saida: cubic-bezier(0.2, 0, 0, 1);
+  font: 400 16px/1.45 system-ui, Roboto, sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --primaria: #7fd9b6;
+    --sobre-primaria: #00382a;
+    --recipiente: #1b4f3d;
+    --sobre-recipiente: #c9ebdc;
+    --fundo: #101412;
+    --cartao: #1c211e;
+    --texto: #e0e3df;
+    --texto-suave: #bfc9c2;
+    --linha: #404944;
+    --erro: #ffb4ab;
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  background: var(--fundo);
+  color: var(--texto);
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 3px solid var(--primaria);
+  outline-offset: 2px;
+}
+
+main {
+  max-width: 40rem;
+  margin: auto;
+  padding: calc(env(safe-area-inset-top) + 1rem) 1rem calc(env(safe-area-inset-bottom) + 6rem);
+}
+
+h1 {
+  font-size: 1.75rem;
+  font-weight: 500;
+  line-height: 1.2;
+}
+
+h2 {
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.suave {
+  color: var(--texto-suave);
+  font-size: 0.875rem;
+}
+
+.cartao {
+  margin-top: 0.75rem;
+  padding: 1rem;
+  border-radius: 1.25rem;
+  background: var(--cartao);
+}
+
+.acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.botao {
+  min-height: 3rem;
+  padding: 0 1.25rem;
+  border-radius: 1.5rem;
+  background: var(--recipiente);
+  color: var(--sobre-recipiente);
+  font-weight: 600;
+  transition: transform 0.15s var(--saida);
+}
+
+.botao.principal {
+  background: var(--primaria);
+  color: var(--sobre-primaria);
+}
+
+.botao:active {
+  transform: scale(0.96);
+}
+
+.botao:disabled {
+  opacity: 0.5;
+}
+
+label {
+  display: block;
+  margin-top: 0.75rem;
+  font-size: 0.875rem;
+}
+
+input {
+  display: block;
+  width: 100%;
+  min-height: 3rem;
+  margin-top: 0.25rem;
+  padding: 0 1rem;
+  border: 1px solid var(--texto-suave);
+  border-radius: 0.75rem;
+  background: var(--fundo);
+  font-size: 1rem;
+}
+
+.situacao {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.sinal {
+  flex: none;
+  width: 1.5rem;
+  color: var(--primaria);
+  font-weight: 700;
+  text-align: center;
+}
+
+.sinal.falta {
+  color: var(--erro);
+}
+
+.sinal.neutro {
+  color: var(--texto-suave);
+}
+
+.aviso {
+  margin-top: 0.75rem;
+  color: var(--erro);
+}
+
+.andamento {
+  height: 4px;
+  margin-top: 0.75rem;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--recipiente);
+}
+
+.andamento::after {
+  content: "";
+  display: block;
+  width: 40%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--primaria);
+  animation: andar 1.2s infinite var(--saida);
+}
+
+@keyframes andar {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
+}
+
+/* Lista que abre e fecha */
+.cabeca {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0;
+  text-align: left;
+}
+
+.cabeca > :nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+
+.seta {
+  transition: transform 0.3s var(--saida);
+}
+
+.aberto > .cabeca .seta {
+  transform: rotate(180deg);
+}
+
+.dobra {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 0.3s var(--saida);
+}
+
+.aberto > .dobra {
+  grid-template-rows: 1fr;
+}
+
+.dobra > div {
+  min-height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  transition: visibility 0.3s;
+}
+
+.aberto > .dobra > div {
+  visibility: visible;
+}
+
+.passo {
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--linha);
+  overflow-wrap: anywhere;
+}
+
+.save {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  min-height: 3.5rem;
+  border-top: 1px solid var(--linha);
+  padding: 0;
+  text-align: left;
+}
+
+/* Painel inferior */
+.veu {
+  position: fixed;
+  z-index: 1;
+  inset: 0;
+  background: #0008;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s;
+}
+
+.painel {
+  position: fixed;
+  z-index: 2;
+  inset: auto 0 0;
+  max-width: 40rem;
+  margin: auto;
+  padding: 1.5rem 1.5rem calc(env(safe-area-inset-bottom) + 1.5rem);
+  border-radius: 1.75rem 1.75rem 0 0;
+  background: var(--cartao);
+  transform: translateY(100%);
+  visibility: hidden;
+  transition: transform 0.4s var(--saida), visibility 0.4s;
+}
+
+.veu.visivel {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.painel.visivel {
+  transform: none;
+  visibility: visible;
+}
+
+nav {
+  position: fixed;
+  inset: auto 0 0;
+  display: flex;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.5rem 1rem calc(env(safe-area-inset-bottom) + 0.5rem);
+  background: var(--cartao);
+}
+
+nav button {
+  flex: 1;
+  max-width: 12rem;
+  min-height: 3rem;
+  border-radius: 1.5rem;
+  color: var(--texto-suave);
+  font-weight: 600;
+  transition: background-color 0.2s;
+}
+
+nav button[aria-current="page"] {
+  background: var(--recipiente);
+  color: var(--sobre-recipiente);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 3s !important;
+  }
+}

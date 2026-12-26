@@ -1,0 +1,105 @@
+# Compila o APK do protótipo. Só nesta branch: não há SDK nem NDK no PC.
+name: spike-apk
+
+on:
+  push:
+    branches: [spike/tauri]
+    paths-ignore: ["**.md", "scripts/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: spike-apk
+  cancel-in-progress: true
+
+env:
+  ALVO: aarch64-linux-android
+  TAURI_CLI: 2.13.1
+  TAURI_CLI_SHA256: a7ce5f42f83c7c6d943b64497969a36d496ca7a10f5be1c4e231e4c29684a245
+  TRUNK: 0.22.3
+  TRUNK_SHA256: 755255661b7742c87dcf7f966d71c5b0b36cc45ab937305f3a5d297c46f5e797
+  # O 29 já liga bibliotecas com páginas de 16 KB.
+  NDK: 29.0.14206865
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cache/trunk
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            target
+          key: spike-${{ hashFiles('Cargo.lock', 'crates/heimdall-ponte/android/build.gradle.kts') }}
+          restore-keys: spike-
+
+      - name: Ferramentas
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
+          curl -fsSLo tauri.tgz "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v$TAURI_CLI/cargo-tauri-x86_64-unknown-linux-gnu.tgz"
+          curl -fsSLo trunk.tgz "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$TAURI_CLI_SHA256  tauri.tgz" | sha256sum -c
+          echo "$TRUNK_SHA256  trunk.tgz" | sha256sum -c
+          tar xzf tauri.tgz && tar xzf trunk.tgz && rm ./*.tgz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          rustup target add "$ALVO" wasm32-unknown-unknown
+          ndk="$ANDROID_HOME/ndk/$NDK"
+          test -d "$ndk"
+          echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+
+      - name: Núcleo Rust sem Tauri
+        run: |
+          cargo build --locked --release -p heimdall-nucleo --target "$ALVO"
+          install -D "target/$ALVO/release/libheimdall_nucleo.so" \
+            crates/heimdall-ponte/android/src/main/jniLibs/arm64-v8a/libheimdall_nucleo.so
+
+      - name: Interface Leptos
+        working-directory: frontend
+        run: trunk build --release --locked
+
+      - name: Projeto Android
+        run: |
+          cargo tauri android init --ci --skip-targets-install
+          cargo tauri icon src-tauri/icons/icon.png
+
+      - name: APK sem assinatura
+        run: cargo tauri android build --ci --apk --target aarch64
+
+      - name: Assinar com a chave de teste
+        env:
+          CHAVE: ${{ secrets.SPIKE_KEYSTORE_P12_BASE64 }}
+          SENHA: ${{ secrets.SPIKE_KEYSTORE_PASSWORD }}
+        run: |
+          ferramentas=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -regex '.*/[0-9.]+' | sort -V | tail -1)
+          mapfile -t apks < <(find src-tauri/gen/android/app/build/outputs/apk -name '*unsigned.apk')
+          test "${#apks[@]}" -eq 1
+          umask 077
+          printf %s "$CHAVE" | base64 -d > "$RUNNER_TEMP/chave.p12"
+          mkdir saida
+          "$ferramentas/zipalign" -P 16 -f 4 "${apks[0]}" saida/heimdall-spike.apk
+          "$ferramentas/apksigner" sign --ks "$RUNNER_TEMP/chave.p12" --ks-type PKCS12 \
+            --ks-pass env:SENHA --v4-signing-enabled false saida/heimdall-spike.apk
+          rm "$RUNNER_TEMP/chave.p12"
+          "$ferramentas/zipalign" -c -P 16 4 saida/heimdall-spike.apk
+          "$ferramentas/apksigner" verify --verbose --print-certs saida/heimdall-spike.apk | tee saida/verificacao.txt
+          "$ferramentas/aapt2" dump badging saida/heimdall-spike.apk | tee -a saida/verificacao.txt
+          "$ferramentas/aapt2" dump xmltree --file AndroidManifest.xml saida/heimdall-spike.apk > saida/manifesto.txt
+          (cd saida && sha256sum heimdall-spike.apk | tee heimdall-spike.apk.sha256)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: heimdall-spike
+          path: saida/
+          retention-days: 14
+          if-no-files-found: error

@@ -1,0 +1,19 @@
+[package]
+name = "heimdall-spike"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "heimdall_spike_lib"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+heimdall-core.workspace = true
+heimdall-tipos.workspace = true
+heimdall-ponte = { path = "../crates/heimdall-ponte" }
+tauri = "2.13"
+
+[build-dependencies]
+tauri-build = "2.8"

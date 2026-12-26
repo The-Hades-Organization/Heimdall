@@ -16,3 +16,12 @@ captures/
 /saves/
 *.plr
 *.wld
+
+# Spike: locais, nunca no git
+/.tmp/
+/.ferramentas/
+/saida/
+/target/
+dist/
+/src-tauri/gen/
+*.p12
