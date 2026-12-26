@@ -75,6 +75,9 @@ pub enum Conflict {
     NeverSynced,
     /// Only one changed, into something Heimdall cannot read, maybe damaged.
     Unrecognized,
+    /// Only one changed, into a version with less progress: a restored backup, or
+    /// another save with the same name.
+    WentBack,
     /// Synced before and no longer on this phone.
     DeletedHere,
     /// Synced before and no longer on the other phone.

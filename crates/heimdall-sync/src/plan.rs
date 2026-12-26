@@ -1,6 +1,6 @@
 //! Decides, save by save, what a sync would do.
 
-use heimdall_types::{Comparison, Conflict, Direction, Obstacle, Save, Verdict, Version};
+use heimdall_types::{Comparison, Conflict, Details, Direction, Obstacle, Save, Verdict, Version};
 
 use crate::ledger::Records;
 use crate::view::View;
@@ -55,17 +55,15 @@ fn decide_between(
         return Verdict::Same;
     }
     let game = mine.save.game;
-    // A damaged file can pass for a newer format. Once both phones have that
-    // format, neither stands out and nothing is asked.
-    let is_doubtful =
-        |from: &Version, to: &Version| from.save.warning.is_some() && to.save.warning.is_none();
+    let changed = match base {
+        Some(base) if base == my_print => Some((theirs, mine)),
+        Some(base) if base == their_print => Some((mine, theirs)),
+        _ => None,
+    };
+    if let Some(conflict) = changed.and_then(|(new, old)| doubt(&new.save, &old.save)) {
+        return Verdict::Ask(conflict);
+    }
     match base {
-        Some(base)
-            if (base == my_print && is_doubtful(theirs, mine))
-                || (base == their_print && is_doubtful(mine, theirs)) =>
-        {
-            Verdict::Ask(Conflict::Unrecognized)
-        }
         Some(base) if base == my_print && here.is_complete(game) => Verdict::Go(Direction::Receive),
         Some(base) if base == my_print => Verdict::Blocked(Obstacle::UnreadableHere),
         Some(base) if base == their_print && there.is_complete(game) => {
@@ -74,6 +72,43 @@ fn decide_between(
         Some(base) if base == their_print => Verdict::Blocked(Obstacle::UnreadableThere),
         Some(_) => Verdict::Ask(Conflict::BothChanged),
         None => Verdict::Ask(Conflict::NeverSynced),
+    }
+}
+
+/// Why the version that changed should not replace the other without asking.
+fn doubt(new: &Save, old: &Save) -> Option<Conflict> {
+    // A damaged file can pass for a newer format. Once both phones have that
+    // format, neither stands out and nothing is asked.
+    if new.warning.is_some() && old.warning.is_none() {
+        Some(Conflict::Unrecognized)
+    } else if went_back(new.details.as_ref()?, old.details.as_ref()?) {
+        Some(Conflict::WentBack)
+    } else {
+        None
+    }
+}
+
+/// A save restored, or made again with the same name, has less progress.
+fn went_back(new: &Details, old: &Details) -> bool {
+    use Details::{Character, Farm, World};
+    match (new, old) {
+        (Farm { played_ms: new, .. }, Farm { played_ms: old, .. })
+        | (Character { played_ms: new, .. }, Character { played_ms: old, .. }) => new < old,
+        // Terraria keeps no play time of a world.
+        (
+            World {
+                seed: new_seed,
+                times_saved: new,
+                ..
+            },
+            World {
+                seed: old_seed,
+                times_saved: old,
+                ..
+            },
+        ) => new_seed != old_seed || new < old,
+        // The id settles the kind, so both are of the same.
+        _ => false,
     }
 }
 
@@ -167,7 +202,9 @@ mod tests {
             V::Go(D::Receive) => V::Go(D::Send),
             V::Ask(C::DeletedHere) => V::Ask(C::DeletedThere),
             V::Ask(C::DeletedThere) => V::Ask(C::DeletedHere),
-            V::Ask(same @ (C::BothChanged | C::NeverSynced | C::Unrecognized)) => V::Ask(same),
+            V::Ask(same @ (C::BothChanged | C::NeverSynced | C::Unrecognized | C::WentBack)) => {
+                V::Ask(same)
+            }
             V::Blocked(O::UnreadableHere) => V::Blocked(O::UnreadableThere),
             V::Blocked(O::UnreadableThere) => V::Blocked(O::UnreadableHere),
             V::Blocked(O::NoFolderHere) => V::Blocked(O::NoFolderThere),
@@ -314,6 +351,49 @@ mod tests {
         let receive = Verdict::Go(Direction::Receive);
         assert_eq!(verdict(&side("a", odd), &changed), receive);
         assert_eq!(verdict(&side("a", odd), &side("b", None)), receive);
+    }
+
+    #[test]
+    fn a_version_with_less_progress_never_replaces_the_other_by_itself() {
+        let character = |played_ms| Details::Character {
+            difficulty: None,
+            played_ms,
+        };
+        let world = |seed: &str, times_saved| Details::World {
+            seed: seed.into(),
+            width: 1,
+            height: 1,
+            mode: None,
+            times_saved,
+        };
+        let ask = Verdict::Ask(Conflict::WentBack);
+        let receive = Verdict::Go(Direction::Receive);
+        for (old, new, verdict) in [
+            (character(9), character(3), ask),
+            // Saved again without playing.
+            (character(9), character(9), receive),
+            (character(9), character(10), receive),
+            (world("s", 5), world("s", 4), ask),
+            (world("s", 5), world("other", 6), ask),
+            (world("s", 5), world("s", 6), receive),
+        ] {
+            let side = |print, details: &Details| {
+                let mut version = version(ID, print);
+                version.save.details = Some(details.clone());
+                View::new(Catalog {
+                    versions: vec![version],
+                    complete: vec![Game::Terraria],
+                    unread: vec![],
+                })
+            };
+            let (mine, theirs) = (side("a", &old), side("b", &new));
+            let of = |here, there, base| compare(here, there, &synced(base))[0].verdict;
+            assert_eq!(of(&mine, &theirs, Some("a")), verdict, "{old:?} {new:?}");
+            assert_eq!(of(&theirs, &mine, Some("a")), swap(verdict));
+            // Changed on both, or never synced, it was already a question.
+            let both = Verdict::Ask(Conflict::BothChanged);
+            assert_eq!(of(&mine, &theirs, Some("older")), both);
+        }
     }
 
     #[test]
