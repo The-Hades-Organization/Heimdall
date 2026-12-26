@@ -77,7 +77,7 @@ class SavesWidget : HeimdallWidget() {
     ): Tile {
         val line = lines.find { it.save.id == scene.copy?.saveId }
             ?: lines.firstOrNull()
-            ?: return Tile(TileKind.BEHIND, null, "Nada novo")
+            ?: return Tile(TileKind.BEHIND, null, scene.uncompared ?: "Nada novo")
         val detail = when {
             scene.copy != null -> line.word
             lines.size > 1 -> "e mais ${lines.size - 1}"
@@ -91,10 +91,17 @@ class SavesWidget : HeimdallWidget() {
         val sides = sides(scene)
         val time = scene.seenShort.orEmpty()
         if (sides == null) {
-            val text = if (scene.isAllSame) "Com o ${scene.counterpart}" else scene.seen
+            val text = when {
+                scene.isAllSame -> "Com o ${scene.counterpart}"
+                scene.isLarge && scene.copy == null -> scene.seenShort
+                else -> seen(scene)
+            }
             views.setTile(scene, Side.LEFT, Tile(TileKind.PLAIN, scene.short, text))
         } else {
-            val there = "${scene.counterpart}, $time".replaceFirstChar { it.uppercaseChar() }
+            // Large letters may cut the name, never the time.
+            val about =
+                if (scene.isLarge) "$time, ${scene.counterpart}" else "${scene.counterpart}, $time"
+            val there = about.replaceFirstChar { it.uppercaseChar() }
             val (left, right) = sides
             views.setTile(scene, Side.LEFT, Tile(left.kind, left.name ?: left.detail, "Aqui"))
             views.setTile(scene, Side.RIGHT, Tile(right.kind, right.name ?: right.detail, there))
@@ -107,18 +114,30 @@ class SavesWidget : HeimdallWidget() {
         return views
     }
 
+    /** The time, then the saves that the title may leave out. */
+    private fun seen(scene: Scene): String? {
+        val uncompared = scene.uncompared.takeIf { scene.title != scene.spokenUncompared }
+        return listOfNotNull(scene.seen, uncompared).joinToString().ifEmpty { null }
+    }
+
     private fun spokenSide(scene: Scene, side: GlanceSide): String {
+        val compared = spokenCompared(scene, side)
+        return listOfNotNull(compared, scene.spokenUncompared).joinToString(". ")
+    }
+
+    /** Null when there is nothing to say but that some saves were not compared. */
+    private fun spokenCompared(scene: Scene, side: GlanceSide): String? {
         val lines = scene.lines()
         val shown = lines.filter { it.save.side == side || it.save.side == GlanceSide.QUESTION }
-        if (shown.isNotEmpty()) return shown.joinToString(" ") { it.spoken }
+        if (shown.isNotEmpty()) return shown.joinToString(" ") { it.spoken }.removeSuffix(".")
         val hasSides = lines.any {
             it.save.side == GlanceSide.HERE || it.save.side == GlanceSide.THERE
         }
         if (!hasSides) return listOfNotNull(scene.title, scene.seen).joinToString(". ")
-        return if (side == GlanceSide.HERE) {
-            "Nada novo neste celular"
-        } else {
-            "Nada novo no ${scene.counterpart}"
+        return when {
+            scene.uncompared != null -> null
+            side == GlanceSide.HERE -> "Nada novo neste celular"
+            else -> "Nada novo no ${scene.counterpart}"
         }
     }
 
@@ -134,8 +153,7 @@ class SavesWidget : HeimdallWidget() {
     private fun RemoteViews.setPhones(scene: Scene) {
         setTextViewText(R.id.heimdall_here_phone, phoneName(scene.context))
         show(R.id.heimdall_here_about, !scene.isLarge)
-        val counterpart = scene.counterpart.replaceFirstChar { it.uppercaseChar() }
-        setTextViewText(R.id.heimdall_there_phone, counterpart)
+        setTextViewText(R.id.heimdall_there_phone, scene.counterpartLabel())
         val about = if (scene.copy != null) "conectado" else scene.compared?.let { "visto $it" }
         setTextOrHide(R.id.heimdall_there_about, about.takeIf { !scene.isLarge })
         openAppOnTap(scene)
@@ -155,7 +173,7 @@ class SavesWidget : HeimdallWidget() {
             )
             views.setTextOrHide(
                 R.id.heimdall_summary_detail,
-                if (scene.isAllSame) scene.compared?.let { "Visto $it" } else scene.seen,
+                if (scene.isAllSame) scene.compared?.let { "Visto $it" } else seen(scene),
             )
             views.setIcon(
                 scene,
@@ -180,9 +198,24 @@ class SavesWidget : HeimdallWidget() {
         views.setOnClickPendingIntent(R.id.heimdall_wide, ShortcutActivity.press(scene.context))
 
         val same = scene.lines().filter { it.save.side == GlanceSide.SAME }
-        val isSameShown = sides != null && same.isNotEmpty() && !scene.isLarge
-        if (isSameShown) views.setSame(scene, same) else views.show(R.id.heimdall_across, false)
+        // With something on both sides, neither of them has room to tell it.
+        val isFull = sides != null && sides.first.name != null && sides.second.name != null
+        val uncompared = scene.uncompared.takeIf { isFull }
+        when {
+            sides == null || scene.isLarge -> views.show(R.id.heimdall_across, false)
+            uncompared != null -> views.setAcross(uncompared)
+            same.isNotEmpty() -> views.setSame(scene, same)
+            else -> views.show(R.id.heimdall_across, false)
+        }
         return views
+    }
+
+    private fun RemoteViews.setAcross(text: String) {
+        show(R.id.heimdall_across, true)
+        show(R.id.heimdall_across_icon, false)
+        show(R.id.heimdall_across_check, false)
+        show(R.id.heimdall_across_word, false)
+        setTextViewText(R.id.heimdall_across_name, text)
     }
 
     /** The saves that are the same go from one phone to the other. */
@@ -190,11 +223,13 @@ class SavesWidget : HeimdallWidget() {
         val only = lines.singleOrNull()
         show(R.id.heimdall_across, true)
         show(R.id.heimdall_across_icon, only != null)
+        show(R.id.heimdall_across_check, true)
+        show(R.id.heimdall_across_word, true)
         if (only != null) setGameIcon(scene, R.id.heimdall_across_icon, only.game.packageName)
         setTextViewText(R.id.heimdall_across_name, only?.save?.name ?: Scene.savesText(lines.size))
         val word = if (only != null) "Igual" else "Iguais"
-        // Out of reach, the word alone would sound like now.
-        val isOld = scene.isStale || scene.isAllSame
+        // Out of reach, or in a copy begun by the other phone, the word would sound like now.
+        val isOld = scene.isStale || scene.isAllSame || scene.copy != null
         setTextViewText(
             R.id.heimdall_across_word,
             if (isOld) listOfNotNull(word, scene.compared).joinToString(" ") else word,

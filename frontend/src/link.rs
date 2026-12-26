@@ -351,7 +351,9 @@ impl App {
         link.update_record(|record| record.start_copy(&queue));
         self.guard_copy();
         self.watch_silence(attempt);
+        let kept = self.keep_list_now();
         spawn_local(async move {
+            kept.await;
             let result = bridge::sync(plan_id, choices).await;
             // A late report still beats not knowing.
             if link.is_latest(attempt) {

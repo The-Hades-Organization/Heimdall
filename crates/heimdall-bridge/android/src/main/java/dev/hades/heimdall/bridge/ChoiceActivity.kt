@@ -72,11 +72,13 @@ class ChoiceActivity : AppCompatActivity() {
 
     private fun showEmpty(isGame: Boolean) {
         val text = findViewById<TextView>(R.id.heimdall_choice_empty)
-        text.text = if (isGame) {
-            "Nenhum jogo compatível neste celular. Instale um e tente de novo."
-        } else {
-            "O Heimdall ainda não leu os saves. Abra o app, espere a lista aparecer e " +
-                "toque no widget."
+        text.text = when {
+            isGame -> "Nenhum jogo compatível neste celular. Instale um e tente de novo."
+            // Without another phone, the list never comes.
+            Memory(this).glance?.isUnpaired == true -> "Pareie com o outro celular primeiro."
+            else ->
+                "O Heimdall ainda não leu os saves. Abra o app, espere a lista aparecer e " +
+                    "toque no widget."
         }
         text.visibility = View.VISIBLE
         val button = findViewById<Button>(R.id.heimdall_choice_open)

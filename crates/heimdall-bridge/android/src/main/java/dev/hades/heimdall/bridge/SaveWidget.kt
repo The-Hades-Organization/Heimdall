@@ -61,7 +61,8 @@ class SaveWidget : HeimdallWidget() {
     }
 
     private fun fact(scene: Scene, line: SaveLine): String? = when {
-        scene.copy != null -> line.word
+        // Nothing is due for a save that is the same, and its comparison has a time.
+        scene.copy != null && line.save.side != GlanceSide.SAME -> line.word
         line.save.side == GlanceSide.QUESTION -> "Escolher no app"
         line.save.side == GlanceSide.UNKNOWN -> "Sem comparação"
         else -> scene.compared?.let { "Visto $it" }
@@ -70,8 +71,7 @@ class SaveWidget : HeimdallWidget() {
     private fun RemoteViews.setPhones(scene: Scene, isShown: Boolean) {
         show(R.id.heimdall_here_phone, isShown)
         show(R.id.heimdall_there_phone, isShown)
-        val counterpart = scene.counterpart.replaceFirstChar { it.uppercaseChar() }
-        setTextViewText(R.id.heimdall_there_phone, counterpart)
+        setTextViewText(R.id.heimdall_there_phone, scene.counterpartLabel())
     }
 
     /** The list is not here yet, as after an update of the app. */

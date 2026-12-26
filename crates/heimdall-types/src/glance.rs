@@ -100,13 +100,17 @@ impl GlanceList {
     pub fn settle(&mut self, outcomes: &[Outcome]) {
         for save in self.games.iter_mut().flat_map(|game| &mut game.saves) {
             for outcome in outcomes.iter().filter(|o| o.save_id == save.id) {
-                save.side = GlanceSide::Unknown;
-                if let Some(direction) = outcome.arrived {
-                    save.side = GlanceSide::Same;
-                    match direction {
-                        Direction::Send => save.there.clone_from(&save.here),
-                        Direction::Receive => save.here.clone_from(&save.there),
-                    }
+                let Some(direction) = outcome.arrived else {
+                    // Either phone may have another version by now.
+                    save.side = GlanceSide::Unknown;
+                    save.here = None;
+                    save.there = None;
+                    continue;
+                };
+                save.side = GlanceSide::Same;
+                match direction {
+                    Direction::Send => save.there.clone_from(&save.here),
+                    Direction::Receive => save.here.clone_from(&save.there),
                 }
             }
         }
@@ -356,22 +360,17 @@ mod tests {
             .saves
             .iter()
             .map(|save| {
-                let there = save.there.as_deref().unwrap();
-                (
-                    save.id.as_str(),
-                    save.side,
-                    save.here.as_deref().unwrap(),
-                    there,
-                )
+                let (here, there) = (save.here.as_deref(), save.there.as_deref());
+                (save.id.as_str(), save.side, here, there)
             })
             .collect();
         assert_eq!(
             found,
             [
-                ("other", GlanceSide::Here, "aqui", "lá"),
-                ("lost", GlanceSide::Unknown, "aqui", "lá"),
-                ("sent", GlanceSide::Same, "aqui", "aqui"),
-                ("received", GlanceSide::Same, "lá", "lá"),
+                ("other", GlanceSide::Here, Some("aqui"), Some("lá")),
+                ("lost", GlanceSide::Unknown, None, None),
+                ("sent", GlanceSide::Same, Some("aqui"), Some("aqui")),
+                ("received", GlanceSide::Same, Some("lá"), Some("lá")),
             ]
         );
     }

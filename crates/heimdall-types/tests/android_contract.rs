@@ -241,7 +241,10 @@ fn every_kind_of_widget_has_its_provider() {
 #[test]
 fn shortcut_arguments_have_one_name_on_both_sides() {
     for (rust, kotlin) in [
-        (r#"json!({ "copy": copy })"#, r#"getJSONObject("copy")"#),
+        (r#""copy": copy,"#, r#"getJSONObject("copy")"#),
+        (r#""shown": shown,"#, r#"getJSONObject("shown")"#),
+        (r#""kept": kept,"#, r#"optJSONObject("kept")"#),
+        (r#""reached": reached }"#, r#"getJSONArray("reached")"#),
         (
             r#"json!({ "glance": glance })"#,
             r#"getJSONObject("glance")"#,

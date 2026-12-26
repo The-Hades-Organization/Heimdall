@@ -13,6 +13,7 @@ use tokio::time::timeout;
 
 use crate::connection::Connection;
 use crate::copies::{self, Outside};
+use crate::sentences;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -31,6 +32,24 @@ pub struct LastList(Mutex<GlanceList>);
 impl LastList {
     fn keep(&self, list: GlanceList) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = list;
+    }
+
+    /// What to draw while a copy goes on, and what to find if it is cut short: nobody knows
+    /// how the saves in `reached` ended. The list here stays, for when the result comes.
+    fn during_copy(&self, reached: &[String]) -> (Glance, Option<Glance>) {
+        let list = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let shown = Glance::default().with_list(list.clone());
+        // Until the first save goes, what Android had before still holds.
+        if reached.is_empty() {
+            return (shown, None);
+        }
+        let lost = |id: &String| Outcome {
+            save_id: id.clone(),
+            arrived: None,
+        };
+        let mut unsure = list.clone();
+        unsure.settle(&reached.iter().map(lost).collect::<Vec<_>>());
+        (shown, Some(sentences::unknown().with_list(unsure)))
     }
 
     fn settle(&self, outcomes: &[Outcome]) -> GlanceList {
@@ -52,8 +71,10 @@ impl Android {
 }
 
 impl Outside for Android {
-    async fn show(&self, copy: CopyGlance) {
-        self.call("showCopy", json!({ "copy": copy })).await;
+    async fn show(&self, copy: CopyGlance, reached: Vec<String>) {
+        let (shown, kept) = self.0.state::<LastList>().during_copy(&reached);
+        let payload = json!({ "copy": copy, "shown": shown, "kept": kept, "reached": reached });
+        self.call("showCopy", payload).await;
     }
 
     async fn end(&self, result: Option<Glance>, outcomes: Vec<Outcome>) {
@@ -158,4 +179,66 @@ pub fn on_resumed(app: &AppHandle) {
             Err(error) => eprintln!("shortcuts: {error}"),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_types::{Direction, Game, GlanceGame, GlanceSave, GlanceSide, SaveKind};
+
+    use super::*;
+
+    fn two_to_send() -> LastList {
+        let save = |id: &str| GlanceSave {
+            id: id.into(),
+            name: id.into(),
+            kind: SaveKind::Farm,
+            side: GlanceSide::Here,
+            here: Some("Dia 14".into()),
+            there: Some("Dia 12".into()),
+        };
+        let game = GlanceGame {
+            game: Game::Stardew,
+            name: "Stardew Valley".into(),
+            package: "p".into(),
+            saves: vec![save("a"), save("b")],
+        };
+        let last = LastList::default();
+        last.keep(GlanceList::new(Some("Moto".into()), Some(7), vec![game]));
+        last
+    }
+
+    fn side(glance: &Glance, id: &str) -> GlanceSide {
+        let mut saves = glance.games.iter().flat_map(|game| &game.saves);
+        saves.find(|save| save.id == id).unwrap().side
+    }
+
+    #[test]
+    fn a_copy_shows_the_latest_list_from_the_start() {
+        let (shown, kept) = two_to_send().during_copy(&[]);
+        assert_eq!(shown.compared_at, Some(7));
+        assert_eq!(side(&shown, "a"), GlanceSide::Here);
+        assert_eq!(kept, None);
+    }
+
+    #[test]
+    fn a_copy_cut_short_leaves_the_saves_it_got_to_as_unknown() {
+        let last = two_to_send();
+        let (shown, kept) = last.during_copy(&["a".into()]);
+        assert_eq!(side(&shown, "a"), GlanceSide::Here);
+        let kept = kept.unwrap();
+        assert_eq!(kept.title, sentences::unknown().title);
+        assert_eq!(side(&kept, "a"), GlanceSide::Unknown);
+        assert_eq!(side(&kept, "b"), GlanceSide::Here);
+
+        // The result still finds what the copy started from.
+        let sent = Outcome {
+            save_id: "a".into(),
+            arrived: Some(Direction::Send),
+        };
+        let list = last.settle(&[sent]);
+        let mut saves = list.games.iter().flat_map(|game| &game.saves);
+        let save = saves.find(|save| save.id == "a").unwrap();
+        assert_eq!(save.side, GlanceSide::Same);
+        assert_eq!(save.there.as_deref(), Some("Dia 14"));
+    }
 }
