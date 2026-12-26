@@ -128,6 +128,10 @@ Material Symbols Rounded, peso 500. Uma ação tem sempre o mesmo ícone.
 
 Botão principal sempre tem texto. Ícone sozinho só na barra superior, com rótulo. Cancelar, Negar, snackbar e ações de notificação ficam só com texto; o Android não mostra ícone nas ações de notificação.
 
+### Ícone do app
+
+Travessia: dois celulares, a ponte entre eles e o save, formando um H. As camadas ficam em `assets/icon/`: `foreground.svg` e `background.svg` (ícone adaptativo, 108x108), `monochrome.svg` (ícone temático) e `notification-24.svg` (notificação, tile e widget). O protótipo usa a versão de 24.
+
 ### Ícone dos jogos
 
 No app, o ícone vem do sistema: `PackageManager.getApplicationIcon` do jogo instalado, em 40dp. Os dois marcadores coloridos do protótipo (campo arado, camadas do solo) são substitutos desenhados aqui; não vão para o app e não imitam os logotipos. Com o jogo não instalado, aparece `videogame_asset` em um círculo neutro.
