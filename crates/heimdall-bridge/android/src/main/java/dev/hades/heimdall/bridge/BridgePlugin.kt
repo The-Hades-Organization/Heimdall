@@ -41,9 +41,18 @@ class BridgePlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun readSaves(invoke: Invoke) {
-        respond(invoke, ShizukuAccess.readSaves(context)) {
-            invoke.resolve(JSObject().put("json", it))
-        }
+        respondJson(invoke, ShizukuAccess.readSaves(context))
+    }
+
+    @Command
+    fun backups(invoke: Invoke) {
+        respondJson(invoke, ShizukuAccess.backups(context))
+    }
+
+    @Command
+    fun restore(invoke: Invoke) = attempt(invoke) {
+        val backupId = invoke.getArgs().getString("id")
+        respondJson(invoke, ShizukuAccess.restore(context, backupId))
     }
 
     @Command
@@ -146,6 +155,11 @@ class BridgePlugin(private val activity: Activity) : Plugin(activity) {
         } catch (e: Exception) {
             invoke.reject(message(e))
         }
+    }
+
+    /** Passes the text from the privileged process along unopened. */
+    private fun respondJson(invoke: Invoke, reply: CompletableFuture<String>) {
+        respond(invoke, reply) { invoke.resolve(JSObject().put("json", it)) }
     }
 
     private fun <T> respond(

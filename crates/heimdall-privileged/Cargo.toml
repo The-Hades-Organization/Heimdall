@@ -12,6 +12,7 @@ crate-type = ["cdylib"]
 [dependencies]
 heimdall-core.workspace = true
 heimdall-types.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 # Same series used by Tauri 2.13.
 jni = "0.21"

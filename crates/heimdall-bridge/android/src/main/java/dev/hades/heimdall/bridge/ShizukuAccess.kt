@@ -40,6 +40,12 @@ internal object ShizukuAccess {
     private const val BINDER_TIMEOUT_MS = 8_000L
     private const val SERVICE_TIMEOUT_MS = 15_000L
     private const val READ_TIMEOUT_MS = 60_000L
+
+    /**
+     * Limits only the wait, not the restore. Twice the time of a read, because a
+     * restore also copies the current save before replacing it.
+     */
+    private const val RESTORE_TIMEOUT_MS = 120_000L
     private const val ANSWER_TIMEOUT_MS = 120_000L
     private const val RETURN_GRACE_MS = 1_000L
 
@@ -59,16 +65,31 @@ internal object ShizukuAccess {
         "O pedido de permissão ficou sem resposta. Peça de novo e escolha uma opção."
     private const val SERVICE_DID_NOT_START =
         "O Shizuku não respondeu a tempo. Reinicie o Shizuku e tente de novo."
-    private const val READ_TOOK_TOO_LONG =
+    private const val SAVES_TOOK_TOO_LONG =
         "A leitura dos saves demorou demais e foi interrompida. Tente de novo."
+    private const val BACKUPS_TOOK_TOO_LONG =
+        "A leitura dos backups demorou demais e foi interrompida. Tente de novo."
+    private const val RESTORE_TOOK_TOO_LONG =
+        "A restauração está demorando mais que o normal e pode ainda estar em andamento. " +
+            "Espere um minuto e confira o save na lista antes de abrir o jogo."
+    private const val RESTORE_UNCONFIRMED =
+        "O Heimdall não conseguiu confirmar se a restauração terminou. " +
+            "Confira o save na lista antes de abrir o jogo."
+    private const val NO_STORAGE =
+        "O armazenamento do celular não está disponível. Reinicie o celular e tente de novo."
+    private const val NOT_MAIN_USER =
+        "Os backups só funcionam no usuário principal do celular. " +
+            "Abra o Heimdall nele e tente de novo."
     private const val ACCESS_FAILED =
         "O acesso aos saves falhou. Tente de novo; se continuar, reinicie o Shizuku."
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val alreadyWaited = AtomicBoolean(false)
 
-    /** Guarded by `this`. */
-    private var currentRead: CompletableFuture<String>? = null
+    private enum class Reading { SAVES, BACKUPS }
+
+    /** The latest of each kind. Guarded by `this`. */
+    private val readings = HashMap<Reading, CompletableFuture<String>>()
 
     /** The two below only change on the main thread. */
     private var currentRequest: PermissionRequest? = null
@@ -139,29 +160,89 @@ internal object ShizukuAccess {
         currentRequest?.waitAtMost(RETURN_GRACE_MS)
     }
 
+    /** Errors arrive as [ReadableFailure], here and in the two below. */
+    fun readSaves(context: Context): CompletableFuture<String> =
+        share(Reading.SAVES) {
+            withService(context) { service ->
+                await(callAsync { service.readSaves() }, READ_TIMEOUT_MS, SAVES_TOOK_TOO_LONG)
+            }
+        }
+
+    fun backups(context: Context): CompletableFuture<String> =
+        share(Reading.BACKUPS) {
+            createBackupsParent(context)
+            withService(context) { service ->
+                await(callAsync { service.backups() }, READ_TIMEOUT_MS, BACKUPS_TOOK_TOO_LONG)
+            }
+        }
+
     /**
-     * One read at a time: a call made during a read gets that read's result.
-     * Errors arrive as [ReadableFailure].
+     * Never shared: each call is its own restore, and the privileged side refuses
+     * one while another runs. Giving up the wait does not stop it, because
+     * [PrivilegedService.destroy] lets it finish.
      */
+    fun restore(context: Context, backupId: String): CompletableFuture<String> =
+        inBackground {
+            createBackupsParent(context)
+            withService(context) { service ->
+                val answer = callAsync {
+                    try {
+                        service.restore(backupId)
+                    } finally {
+                        forgetReadings()
+                    }
+                }
+                awaitRestore(answer)
+            }
+        }
+
+    /** One reading of each kind at a time: a call made during one gets its result. */
     @Synchronized
-    fun readSaves(context: Context): CompletableFuture<String> {
-        currentRead?.let { return it }
-        val pending = CompletableFuture.supplyAsync(
+    private fun share(kind: Reading, read: () -> String): CompletableFuture<String> {
+        readings[kind]?.let { if (!it.isDone) return it }
+        return inBackground(read).also { readings[kind] = it }
+    }
+
+    /** A reading that began before a restore ended may show the old save. */
+    @Synchronized
+    private fun forgetReadings() = readings.clear()
+
+    private fun inBackground(work: () -> String): CompletableFuture<String> =
+        CompletableFuture.supplyAsync(
             Supplier {
                 try {
-                    read(context)
+                    work()
                 } catch (e: Exception) {
                     throw translate(e)
                 }
             },
             background,
         )
-        currentRead = pending
-        pending.whenComplete { _, _ -> synchronized(this) { currentRead = null } }
-        return pending
+
+    /** From here on the save may already have changed, so no failure may deny it. */
+    private fun awaitRestore(answer: CompletableFuture<String>): String =
+        try {
+            await(answer, RESTORE_TIMEOUT_MS, RESTORE_TOOK_TOO_LONG)
+        } catch (e: ReadableFailure) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "Restore ended without an answer", e)
+            throw ReadableFailure(RESTORE_UNCONFIRMED, e)
+        }
+
+    /**
+     * Only the app can create its own folder in `Android/data`. The privileged
+     * process always uses the one of the main user, so any other is refused.
+     */
+    private fun createBackupsParent(context: Context) {
+        val folder = context.getExternalFilesDir(null) ?: throw ReadableFailure(NO_STORAGE)
+        if (folder.path != "/storage/emulated/0/Android/data/${context.packageName}/files") {
+            Log.e(LOG_TAG, "Unexpected app folder: $folder")
+            throw ReadableFailure(NOT_MAIN_USER)
+        }
     }
 
-    private fun read(context: Context): String {
+    private fun withService(context: Context, use: (IPrivilegedService) -> String): String {
         if (!isInstalled(context)) throw ReadableFailure(NOT_INSTALLED)
         if (!waitForBinder(BINDER_TIMEOUT_MS)) throw ReadableFailure(NOT_RUNNING)
         if (Shizuku.isPreV11()) throw ReadableFailure(TOO_OLD)
@@ -173,19 +254,19 @@ internal object ShizukuAccess {
         Shizuku.addBinderDeadListener(onStopped, mainHandler)
         try {
             Shizuku.bindUserService(args, connection)
-            val service = await(connection.service, SERVICE_TIMEOUT_MS, SERVICE_DID_NOT_START)
-            // A Binder call has no timeout of its own. If this one expires, the
-            // unbind ends the process and frees the thread.
-            val answer = CompletableFuture.supplyAsync(
-                Supplier { service.readSaves() },
-                background,
-            )
-            return await(answer, READ_TIMEOUT_MS, READ_TOOK_TOO_LONG)
+            return use(await(connection.service, SERVICE_TIMEOUT_MS, SERVICE_DID_NOT_START))
         } finally {
             Shizuku.removeBinderDeadListener(onStopped)
             release(args, connection)
         }
     }
+
+    /**
+     * A Binder call has no timeout of its own. When the wait for a reading
+     * expires, the unbind ends the process and frees the thread of the call.
+     */
+    private fun callAsync(call: () -> String): CompletableFuture<String> =
+        CompletableFuture.supplyAsync(Supplier { call() }, background)
 
     private fun serviceArgs(context: Context): Shizuku.UserServiceArgs =
         Shizuku.UserServiceArgs(

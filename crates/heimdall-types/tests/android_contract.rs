@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use heimdall_types::{Action, Game, Reply, Snapshot};
+use heimdall_types::{Action, Backups, Game, Reply, Restored, Snapshot};
 
 const MANIFEST: &str = include_str!("../../heimdall-bridge/android/src/main/AndroidManifest.xml");
 const STYLE: &str = include_str!("../../../frontend/style.css");
@@ -18,6 +18,15 @@ macro_rules! kotlin {
 }
 
 const PLUGIN: &str = kotlin!("BridgePlugin.kt");
+const ACCESS: &str = kotlin!("ShizukuAccess.kt");
+const SERVICE: &str = kotlin!("PrivilegedService.kt");
+const AIDL: &str = include_str!(
+    "../../heimdall-bridge/android/src/main/aidl/dev/hades/heimdall/bridge/IPrivilegedService.aidl"
+);
+const JNI: &str = include_str!("../../heimdall-privileged/src/lib.rs");
+const APP: &str = include_str!("../../../src-tauri/src/lib.rs");
+const APP_CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
+const BACKUP: &str = include_str!("../../heimdall-core/src/backup.rs");
 const GAMES: &str = kotlin!("InstalledGames.kt");
 const COLORS: &str = kotlin!("SystemColors.kt");
 
@@ -31,10 +40,63 @@ fn every_command_exists_in_the_plugin() {
         Action::RequestShizukuPermission,
     ];
     let commands = actions.map(Action::command);
-    for command in commands.iter().chain(&["status", "readSaves", "colors"]) {
+    let others = ["status", "readSaves", "backups", "restore", "colors"];
+    for command in commands.iter().chain(&others) {
         let signature = format!("@Command\n    fun {command}(invoke: Invoke)");
         assert!(PLUGIN.contains(&signature), "missing {command}");
     }
+}
+
+/// `(AIDL signature, app call, JNI name)` of each privileged operation.
+const PRIVILEGED: [(&str, &str, &str); 3] = [
+    ("String readSaves() = 1;", "readSaves()", "read"),
+    ("String backups() = 2;", "backups()", "backups"),
+    (
+        "String restore(String backupId) = 3;",
+        "restore(backupId)",
+        "restore",
+    ),
+];
+
+#[test]
+fn every_privileged_operation_reaches_the_core() {
+    for (signature, call, native) in PRIVILEGED {
+        assert!(AIDL.contains(signature), "AIDL lacks {signature}");
+        assert!(ACCESS.contains(&format!("service.{call}")), "app: {call}");
+        let method = call.split('(').next().unwrap();
+        assert!(
+            SERVICE.contains(&format!("override fun {method}(")),
+            "service: {method}"
+        );
+        assert!(
+            SERVICE.contains(&format!("    @JvmStatic\n    external fun {native}(")),
+            "Kotlin side of JNI: {native}"
+        );
+        assert!(
+            JNI.contains(&format!(
+                "fn Java_dev_hades_heimdall_bridge_PrivilegedCore_{native}<"
+            )),
+            "Rust side of JNI: {native}"
+        );
+    }
+    assert_eq!(AIDL.matches("    String ").count(), PRIVILEGED.len());
+}
+
+#[test]
+fn restore_id_has_one_name_on_both_sides() {
+    assert!(APP.contains(r#"json!({ "id": id })"#));
+    assert!(PLUGIN.contains(r#"invoke.getArgs().getString("id")"#));
+}
+
+#[test]
+fn backups_live_in_the_folder_the_app_creates() {
+    let config: serde_json::Value = serde_json::from_str(APP_CONFIG).unwrap();
+    let id = config["identifier"].as_str().unwrap();
+    let store = format!("const STORE: &str = \"/sdcard/Android/data/{id}/files/backups\";");
+    assert!(BACKUP.contains(&store), "missing {store}");
+    // `/sdcard` is `/storage/emulated/0` for the privileged process.
+    assert!(ACCESS.contains("context.getExternalFilesDir(null)"));
+    assert!(ACCESS.contains("\"/storage/emulated/0/Android/data/${context.packageName}/files\""));
 }
 
 #[test]
@@ -92,4 +154,9 @@ fn reply_from_the_privileged_process_has_a_fixed_shape() {
     assert!(matches!(good, Reply::Ok(snapshot) if snapshot.taken_at == 7));
     let bad: Reply<Snapshot> = serde_json::from_str(r#"{"error":"reason"}"#).unwrap();
     assert_eq!(bad, Reply::Error("reason".into()));
+
+    let backups: Reply<Backups> = serde_json::from_str(r#"{"ok":{"backups":[]}}"#).unwrap();
+    assert_eq!(backups, Reply::Ok(Backups::default()));
+    let restored: Reply<Restored> = serde_json::from_str(r#"{"ok":{"replaced":null}}"#).unwrap();
+    assert_eq!(restored, Reply::Ok(Restored::default()));
 }

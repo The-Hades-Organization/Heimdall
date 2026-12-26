@@ -6,23 +6,37 @@ import androidx.annotation.Keep
 import kotlin.system.exitProcess
 
 /**
- * Runs with the shell uid, in a process created by Shizuku. It takes nothing
- * from the app: the folders it reads are fixed in Rust.
+ * Runs with the shell uid, in a process created by Shizuku. All it takes from
+ * the app is the id of a listed backup: the folders are fixed in Rust.
  */
 class PrivilegedService() : IPrivilegedService.Stub() {
+    private val restoring = Any()
+
     /** Shizuku 13 or newer prefers this constructor. */
     @Keep
     constructor(context: Context) : this() {
         PrivilegedCore.context = context
     }
 
-    override fun readSaves(): String {
-        PrivilegedCore.load()
-        return PrivilegedCore.read() ?: throw IllegalStateException("Rust returned no text")
+    override fun readSaves(): String = text { PrivilegedCore.read() }
+
+    override fun backups(): String = text { PrivilegedCore.backups() }
+
+    override fun restore(backupId: String): String =
+        synchronized(restoring) { text { PrivilegedCore.restore(backupId) } }
+
+    /**
+     * Shizuku calls this on unbind and when the app dies, and leaves the exit to
+     * us. Waiting keeps either one from cutting a restore in half. If Shizuku
+     * itself dies, the process ends at once and never gets here.
+     */
+    override fun destroy() {
+        synchronized(restoring) { exitProcess(0) }
     }
 
-    override fun destroy() {
-        exitProcess(0)
+    private fun text(call: () -> String?): String {
+        PrivilegedCore.load()
+        return call() ?: throw IllegalStateException("Rust returned no text")
     }
 }
 
@@ -33,9 +47,20 @@ internal object PrivilegedCore {
     @Volatile
     var context: Context? = null
 
-    /** JSON of `Reply<Snapshot>`; null only if the virtual machine runs out of memory. */
+    /**
+     * JSON of `Reply<Snapshot>`. Here and below, null only if the virtual machine
+     * runs out of memory.
+     */
     @JvmStatic
     external fun read(): String?
+
+    /** JSON of `Reply<Backups>`. */
+    @JvmStatic
+    external fun backups(): String?
+
+    /** JSON of `Reply<Restored>`. */
+    @JvmStatic
+    external fun restore(backupId: String): String?
 
     /**
      * The classloader created by Shizuku has the APK in its native path, so
