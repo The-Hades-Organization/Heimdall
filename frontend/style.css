@@ -510,6 +510,13 @@ dd {
   color: var(--on-surface-variant);
 }
 
+.item.note .ways-out {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 4px 0 -8px -12px;
+}
+
 .skeleton i,
 .skeleton b {
   display: block;
@@ -1066,6 +1073,7 @@ section:first-of-type > .group-title {
 }
 
 .closing-note,
+.backups .failure-note,
 .empty {
   max-width: 60ch;
   padding: 16px 16px 0;

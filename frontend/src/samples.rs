@@ -35,6 +35,7 @@ thread_local! {
     /// The phone that did not answer does now.
     static REACHED: Cell<bool> = const { Cell::new(false) };
     static READS: Cell<u32> = const { Cell::new(0) };
+    static ACCEPTED: Cell<bool> = const { Cell::new(false) };
     static RESTORES: Cell<u32> = const { Cell::new(0) };
 }
 
@@ -131,6 +132,12 @@ pub fn stage(app: App) {
                 "backups-reloading" | "backups-stale" => app.reload(true),
                 name if name.starts_with("restore") => {
                     press_restore(!matches!(name, "restore" | "restore-warning"));
+                }
+                name if name.starts_with("accept") => {
+                    sync::click(".ways-out button", 1);
+                    if name != "accept" {
+                        sync::click(".choices button", 1);
+                    }
                 }
                 "unpair-failure" => sync::click(".choices button", 1),
                 "shortcuts-asking" | "shortcuts-refused" | "shortcuts-by-hand" => {
@@ -297,6 +304,10 @@ pub async fn read_saves() -> Result<Snapshot, String> {
     Ok(snapshot())
 }
 
+pub fn left_behind() -> u32 {
+    u32::from(scene() == "backups-left-behind")
+}
+
 pub async fn backups() -> Result<Vec<Backup>, String> {
     let reads = READS.get();
     match scene().as_str() {
@@ -329,6 +340,26 @@ pub async fn restore(_id: String) -> Result<Restored, RestoreFailure> {
     Ok(Restored {
         replaced: (scene() != "restore-no-undo").then(|| format!("replaced-{}", RESTORES.get())),
     })
+}
+
+/// The person said that the save is good.
+fn is_interrupted() -> bool {
+    let scene = scene();
+    !ACCEPTED.get() && (scene.ends_with("interrupted") || scene.starts_with("accept"))
+}
+
+pub async fn accept() -> Result<(), RestoreFailure> {
+    match scene().as_str() {
+        "accept-running" => sleep(FOREVER).await,
+        "accept-game-open" => {
+            return Err(RestoreFailure::Unchanged(
+                "O Stardew Valley está aberto. O save continua incompleto. Feche o jogo, tire-o da lista de apps recentes e tente de novo.".into(),
+            ));
+        }
+        _ => sleep(400).await,
+    }
+    ACCEPTED.set(true);
+    Ok(())
 }
 
 fn kept() -> Vec<Backup> {
@@ -531,13 +562,20 @@ fn snapshot() -> Snapshot {
             GameSaves {
                 game: Game::Stardew,
                 folder: stardew_folder,
-                interrupted: scene().ends_with("interrupted"),
+                interrupted: is_interrupted(),
+                // "unnamed" is for a journal that cannot be read.
+                interrupted_saves: if is_interrupted() && scene() != "unnamed-interrupted" {
+                    vec!["cambuca".into()]
+                } else {
+                    Vec::new()
+                },
                 saves: stardew,
             },
             GameSaves {
                 game: Game::Terraria,
                 folder: terraria_folder,
                 interrupted: false,
+                interrupted_saves: Vec::new(),
                 saves: terraria,
             },
         ],

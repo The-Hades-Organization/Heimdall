@@ -27,6 +27,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use heimdall_types::{
     Catalog, Choice, Invitation, LinkState, Parcel, Peer, Plan, Report, Restored,
@@ -39,6 +40,10 @@ use serve::Listener;
 
 /// Errors are ready for the person to read.
 pub type Result<T> = std::result::Result<T, String>;
+
+/// For each call to [`Phone`] that reads or replaces saves. Whoever implements it should
+/// give up earlier, because it knows better what went wrong.
+pub const CALL_LIMIT: Duration = Duration::from_secs(4 * 60);
 
 /// What the connection needs from the phone it runs on.
 pub trait Phone: Send + Sync + 'static {

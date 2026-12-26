@@ -12,8 +12,9 @@ use heimdall_types::Game;
 use super::disk::{self, Look, Step};
 use super::failure::{Failure, Result};
 use super::records::{Change, Journal, Manifest, are_valid};
-use super::spot::{Spot, absent, incoming, outgoing};
+use super::spot::{self, Spot, incoming, outgoing};
 use super::vault::Vault;
+use crate::log;
 use crate::saves::folder::{Folder, Metadata};
 use crate::saves::location::{Location, Part};
 
@@ -32,6 +33,24 @@ pub enum Hopeless {
     Forget,
     /// Nobody would hear of it now.
     Leave,
+}
+
+/// How a replacement ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// The new version is in place.
+    New,
+    /// The old one is back.
+    Old,
+    /// Something else wrote the save later, and was left alone.
+    Kept,
+}
+
+/// A replacement that could not be finished or undone.
+pub struct Unsettled {
+    /// `None` when its journal could not be read.
+    pub save: Option<Location>,
+    pub failure: Failure,
 }
 
 impl Vault<'_> {
@@ -53,12 +72,12 @@ impl Vault<'_> {
             .and_then(|()| self.prepare(source, backup, spot, &journal, &before));
         if let Err(failure) = prepared {
             // Whatever stays behind is hidden, and the next operation clears it.
-            self.finish(store, spot, &journal, true).ok();
+            self.finish(store, spot, &journal, End::Old).ok();
             return Err(failure);
         }
         if self.swap(spot, &journal).is_ok() {
             // The journal, if left, will show the new version complete.
-            self.finish(store, spot, &journal, false).ok();
+            self.finish(store, spot, &journal, End::New).ok();
             return Ok(());
         }
 
@@ -69,7 +88,7 @@ impl Vault<'_> {
         };
         match self.roll_back(spot, &journal, stranger) {
             Ok(true) => {
-                self.finish(store, spot, &journal, true).ok();
+                self.finish(store, spot, &journal, End::Old).ok();
                 Err(Failure::Undone)
             }
             // The journal stays, for the next operation to try again.
@@ -94,6 +113,7 @@ impl Vault<'_> {
             spot.make_own_folder(disk)?;
         }
         spot.sweep(disk)?;
+        spot.put_seal(disk, journal)?;
         let now = (self.now)();
         for (index, Change { part, old, new }) in journal.changes.iter().enumerate() {
             let folder = match (old, new) {
@@ -110,9 +130,6 @@ impl Vault<'_> {
                 if disk.copy(file, limit, folder, &outgoing(index), look)? != *old {
                     return Err(Failure::SaveChanged);
                 }
-            }
-            if old.is_none() {
-                disk.copy(io::empty(), 0, folder, &absent(index), Look::default())?;
             }
             if let Some(new) = new {
                 let stored = backup
@@ -179,27 +196,38 @@ impl Vault<'_> {
             if now != change.new && stranger == Stranger::Keep {
                 return Ok(false);
             }
-            if change.old.is_none() {
-                let marker = absent(index);
-                let folder = spot.folder_of(&change.part)?;
-                if folder.metadata(marker.as_bytes())?.is_none() {
-                    return Err(io::ErrorKind::InvalidData.into());
-                }
-            }
             pending.push((index, change));
+        }
+        // Without an old version to compare, only the seal proves that there was none.
+        if pending.iter().any(|(_, change)| change.old.is_none())
+            && spot.is_sealed_by(journal)? != Some(true)
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // All of them before any change, as one that is lost leaves nothing to go back to.
+        for (index, change) in &pending {
+            let Some(old) = &change.old else { continue };
+            let kept = spot
+                .folder_of(&change.part)?
+                .file(outgoing(*index).as_bytes())
+                .and_then(disk::digest)
+                .map_err(|error| {
+                    log(&format!("version before a restore: {error}"));
+                    // What cannot be read is as good as gone.
+                    io::Error::from(io::ErrorKind::NotFound)
+                })?;
+            if kept != *old {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
         }
         for (index, Change { part, old, .. }) in pending {
             let folder = spot.folder_of(part)?;
             let name = spot.location.file_name(part);
-            let Some(old) = old else {
+            if old.is_some() {
+                disk.rename(folder, &outgoing(index), name)?;
+            } else {
                 disk.remove(folder, name.as_bytes())?;
-                continue;
-            };
-            let kept = outgoing(index);
-            if disk::digest(folder.file(kept.as_bytes())?)? != *old {
-                return Err(io::ErrorKind::InvalidData.into());
             }
-            disk.rename(folder, &kept, name)?;
         }
         spot.sync(disk)?;
         for change in &journal.changes {
@@ -210,41 +238,129 @@ impl Vault<'_> {
         Ok(true)
     }
 
-    fn finish(
-        &self,
-        store: &Folder,
-        spot: &Spot,
-        journal: &Journal,
-        undone: bool,
-    ) -> io::Result<()> {
+    fn finish(&self, store: &Folder, spot: &Spot, journal: &Journal, end: End) -> io::Result<()> {
+        if journal.in_pieces && end != End::Old {
+            // While the seal still tells.
+            spot.remember_pieces(&self.disk)?;
+        }
+        spot.mark_ended(&self.disk)?;
+        if !journal.in_pieces && end == End::New {
+            spot.forget_pieces(&self.disk)?;
+        }
         spot.sweep(&self.disk)?;
-        if undone && journal.makes_folder {
+        // Back after a power cut, they would have no journal.
+        spot.sync(&self.disk)?;
+        if end == End::Old && journal.makes_folder {
             // It stays if the game put something there.
             spot.remove_own_folder(&self.disk).ok();
         }
-        Journal::remove(&self.disk, store, spot.location.game())
+        self.drop_journal(store, journal, spot.location.game())
     }
 
-    /// Finishes or undoes a replacement of this game that died halfway.
-    pub fn settle(&self, store: &Folder, game: Game, hopeless: Hopeless) -> Result<()> {
+    /// The one in the store may be of another save.
+    fn drop_journal(&self, store: &Folder, journal: &Journal, game: Game) -> io::Result<()> {
+        match Journal::read(store, game) {
+            Ok((other, _)) if other != *journal => Ok(()),
+            _ => Journal::remove(&self.disk, store, game),
+        }
+    }
+
+    /// Finishes or undoes the replacements of this game that died halfway. `false` when
+    /// there was none.
+    pub fn settle(&self, store: &Folder, game: Game, hopeless: Hopeless) -> Result<bool> {
+        let (found, unsettled) = self.settle_each(store, game, |_| hopeless);
+        match unsettled.into_iter().next() {
+            Some(Unsettled { failure, .. }) => Err(failure),
+            None => Ok(found),
+        }
+    }
+
+    /// As above, whatever happens to each. The journal in the store comes first, and then
+    /// the ones sealed next to the saves, for when that one was lost.
+    ///
+    /// A journal that is of no use is dropped, and what is left in the game's folder
+    /// goes on telling that the save is in pieces.
+    pub fn settle_each(
+        &self,
+        store: &Folder,
+        game: Game,
+        hopeless: impl Fn(&Location) -> Hopeless,
+    ) -> (bool, Vec<Unsettled>) {
+        let mut unsettled = Vec::new();
+        let mut found = true;
+        match self.pending_journal(store, game) {
+            Ok(Some((journal, location))) => {
+                let result = self.settle_one(store, &journal, &location, hopeless(&location));
+                unsettled.extend(result.err().map(|failure| Unsettled {
+                    save: Some(location),
+                    failure,
+                }));
+            }
+            Ok(None) => found = false,
+            Err(failure) => unsettled.push(Unsettled {
+                save: None,
+                failure,
+            }),
+        }
+        for remains in spot::remains(self.root, game) {
+            let location = remains.spot.location.clone();
+            if unsettled.iter().any(|u| u.save.as_ref() == Some(&location)) {
+                continue;
+            }
+            let result = match &remains.journal {
+                Some(journal) => self
+                    .require_closed(game)
+                    .and_then(|()| self.settle_one(store, journal, &location, hopeless(&location))),
+                None if is_surely_whole(&remains.spot) => self
+                    .require_closed(game)
+                    .and_then(|()| Ok(remains.spot.clear(&self.disk)?))
+                    .map_err(|failure| as_pending(game, failure)),
+                None => continue,
+            };
+            found = true;
+            unsettled.extend(result.err().map(|failure| Unsettled {
+                save: Some(location),
+                failure,
+            }));
+        }
+        (found, unsettled)
+    }
+
+    /// Whether [`Self::settle_each`] would find anything next to this game's saves.
+    pub fn has_solvable_remains(&self, game: Game, only: Option<&Location>) -> bool {
+        spot::remains(self.root, game).iter().any(|remains| {
+            only.is_none_or(|save| *save == remains.spot.location)
+                && (remains.journal.is_some() || is_surely_whole(&remains.spot))
+        })
+    }
+
+    fn pending_journal(&self, store: &Folder, game: Game) -> Result<Option<(Journal, Location)>> {
         if !Journal::exists(store, game)? {
-            return Ok(());
+            return Ok(None);
         }
         self.require_closed(game)?;
-        let (journal, location) = match Journal::read(store, game) {
-            Ok(found) => found,
+        match Journal::read(store, game) {
+            Ok(found) => Ok(Some(found)),
             // Heimdall never leaves it half written: someone else changed it, and
             // it says nothing about the save anymore.
             Err(error) if is_damage(&error) => {
-                return Ok(Journal::remove(&self.disk, store, game)?);
+                Journal::remove(&self.disk, store, game)
+                    .map_err(|error| Failure::Pending(game, error))?;
+                Ok(None)
             }
-            Err(error) => return Err(Failure::Pending(game, error)),
-        };
-        self.finish_or_undo(store, &journal, &location, hopeless)
-            .map_err(|failure| match failure {
-                Failure::Disk(error) => Failure::Pending(game, error),
-                failure => failure,
-            })
+            Err(error) => Err(Failure::Pending(game, error)),
+        }
+    }
+
+    fn settle_one(
+        &self,
+        store: &Folder,
+        journal: &Journal,
+        location: &Location,
+        hopeless: Hopeless,
+    ) -> Result<()> {
+        self.finish_or_undo(store, journal, location, hopeless)
+            .map_err(|failure| as_pending(location.game(), failure))
     }
 
     fn finish_or_undo(
@@ -259,22 +375,31 @@ impl Vault<'_> {
             Ok(spot) => spot,
             // The game's folder is gone, and the save with it.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(Journal::remove(&self.disk, store, game)?);
+                return Ok(self.drop_journal(store, journal, game)?);
             }
             Err(error) => return Err(error.into()),
         };
+        if spot.is_sealed_by(journal)? == Some(false) {
+            return Ok(self.drop_journal(store, journal, game)?);
+        }
         let mut is_new = true;
         for change in &journal.changes {
             is_new &= spot.digest(&change.part)? == change.new;
         }
         if is_new {
-            return Ok(self.finish(store, &spot, journal, false)?);
+            return Ok(self.finish(store, &spot, journal, End::New)?);
         }
         match self.roll_back(&spot, journal, Stranger::Keep) {
-            Ok(undone) => Ok(self.finish(store, &spot, journal, undone)?),
+            Ok(true) => Ok(self.finish(store, &spot, journal, End::Old)?),
+            Ok(false) => Ok(self.finish(store, &spot, journal, End::Kept)?),
             Err(error) if is_damage(&error) || error.kind() == io::ErrorKind::NotFound => {
                 if hopeless == Hopeless::Forget {
-                    self.finish(store, &spot, journal, false)?;
+                    let old = journal.changes.iter().filter_map(|c| c.old.clone());
+                    self.renew_holders(store, location, &old.collect::<Vec<_>>(), None)?;
+                    // In this order, something always tells.
+                    spot.remember_pieces(&self.disk)?;
+                    spot.drop_seal(&self.disk)?;
+                    self.drop_journal(store, journal, game)?;
                 }
                 Err(Failure::Interrupted(game))
             }
@@ -307,12 +432,31 @@ fn plan(
     if !are_valid(&spot.location, involved.into_iter()) {
         return Err(Failure::NamesCollide);
     }
-    let makes_folder = changes.keys().any(|part| spot.lacks_folder_for(part));
+    let makes_folder = changes.keys().any(|part| spot.lacks_folder_for(part))
+        // Where the mark goes.
+        || backup.in_pieces && spot.lacks_own_folder();
     let changes = changes
         .into_iter()
         .map(|(part, (old, new))| Change { part, old, new })
         .collect();
-    Ok(Journal::new(&spot.location, makes_folder, changes))
+    Ok(Journal::new(
+        &spot.location,
+        makes_folder,
+        changes,
+        backup.in_pieces,
+    ))
+}
+
+/// Nothing can be said of the save when the disk refuses to settle it.
+fn as_pending(game: Game, failure: Failure) -> Failure {
+    match failure {
+        Failure::Disk(error) => Failure::Pending(game, error),
+        failure => failure,
+    }
+}
+
+fn is_surely_whole(spot: &Spot) -> bool {
+    spot.is_surely_whole().unwrap_or(false)
 }
 
 pub fn is_damage(error: &io::Error) -> bool {

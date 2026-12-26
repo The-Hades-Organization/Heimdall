@@ -605,14 +605,17 @@ fn an_install_killed_at_any_step_is_cleaned_up_after() {
             assert!(
                 visible == scenario.old
                     || visible == scenario.new
-                    || !is_settled(&phone.store, scenario.save_id),
+                    || !is_settled(&phone.data, &phone.store, scenario.save_id),
                 "{context}: pieces taken for a save"
             );
 
             phone.vault(&never_fails).recover().unwrap();
             let files = phone.files(scenario.folder);
             assert!(files == scenario.old || files == scenario.new, "{context}");
-            assert!(is_settled(&phone.store, scenario.save_id), "{context}");
+            assert!(
+                is_settled(&phone.data, &phone.store, scenario.save_id),
+                "{context}"
+            );
             scenario.sync_again(&sender, &phone, &context);
             if !stopped {
                 break;
@@ -626,8 +629,12 @@ fn a_save_in_pieces_is_not_settled_until_it_can_be_undone() {
     let [_, farm, ..] = Scenario::all();
     let (phone, id) = farm.phone("parcel-pieces", 0);
     kill_in_the_middle(&phone, &id, FARMS);
-    assert!(!is_settled(&phone.store, FARM));
-    assert!(is_settled(&phone.store, "stardew/Saves/Moon_2"));
+    assert!(!is_settled(&phone.data, &phone.store, FARM));
+    assert!(is_settled(
+        &phone.data,
+        &phone.store,
+        "stardew/Saves/Moon_2"
+    ));
     let vault = phone.vault(&never_fails);
     vault.settle_save("stardew/Saves/Moon_2").unwrap();
     assert_eq!(phone.pending(), 1);
@@ -642,7 +649,7 @@ fn a_save_in_pieces_is_not_settled_until_it_can_be_undone() {
     fs::write(&kept, old).unwrap();
     vault.settle_save(FARM).unwrap();
     assert_eq!(phone.files(FARMS), farm.old);
-    assert!(is_settled(&phone.store, FARM));
+    assert!(is_settled(&phone.data, &phone.store, FARM));
 }
 
 #[test]

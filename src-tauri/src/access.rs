@@ -44,11 +44,17 @@ struct Terms {
     unconfirmed: &'static str,
 }
 
-/// Like the one below, limits only the wait: the program ends what it began. The first
-/// request after an update may move hundreds of megabytes of old backups.
+/// Like the one below, limits only the wait: the program goes on with what it began, unless
+/// Wireless debugging goes off, which may kill it. The next request then recovers the save.
+/// The first request after an update may move hundreds of megabytes of old backups.
 const READ_LIMIT: Duration = Duration::from_secs(120);
 const REPLACE_LIMIT: Duration = Duration::from_secs(180);
-const READ_FAILED: &str = "O acesso aos saves falhou no meio. Nada foi alterado. \
+/// To find the phone and connect to it, before the limits above start to count.
+const CONNECTION_SLACK: Duration = Duration::from_secs(30);
+const _: () = assert!(
+    heimdall_sync::CALL_LIMIT.as_secs() > REPLACE_LIMIT.as_secs() + CONNECTION_SLACK.as_secs()
+);
+const READ_FAILED: &str = "O acesso aos saves falhou no meio. \
      Tente de novo; se continuar, reinicie o celular.";
 
 const SAVES: Terms = Terms {
@@ -71,9 +77,9 @@ const CATALOG: Terms = Terms {
 };
 const STAGE: Terms = Terms {
     time: READ_LIMIT,
-    took_too_long: "A preparação do save para envio demorou demais. Nada foi alterado. \
+    took_too_long: "A preparação do save para envio demorou demais. \
          Espere um minuto e tente de novo.",
-    unconfirmed: "A preparação do save para envio parou no meio. Nada foi alterado. \
+    unconfirmed: "A preparação do save para envio parou no meio. \
          Tente de novo.",
 };
 const RESTORE: Terms = Terms {
@@ -81,14 +87,21 @@ const RESTORE: Terms = Terms {
     took_too_long: "A restauração está demorando mais que o normal e pode ainda estar em \
          andamento. Espere um minuto e confira o save na lista antes de abrir o jogo.",
     unconfirmed: "O Heimdall não conseguiu confirmar se a restauração terminou. \
-         Confira o save na lista antes de abrir o jogo.",
+         Com o Wi-Fi ligado, confira o save na lista antes de abrir o jogo.",
+};
+const ACCEPT: Terms = Terms {
+    time: REPLACE_LIMIT,
+    took_too_long: "A cópia do save está demorando mais que o normal e pode ainda estar em \
+         andamento. Espere um minuto e atualize a lista.",
+    unconfirmed: "O Heimdall não conseguiu confirmar se terminou. \
+         Com o Wi-Fi ligado, atualize a lista e confira se o aviso continua.",
 };
 const INSTALL: Terms = Terms {
     time: REPLACE_LIMIT,
     took_too_long: "A gravação do save está demorando mais que o normal e pode ainda estar em \
          andamento. Espere um minuto e confira o save na lista antes de abrir o jogo.",
     unconfirmed: "O Heimdall não conseguiu confirmar se a gravação do save terminou. \
-         Confira o save na lista antes de abrir o jogo.",
+         Com o Wi-Fi ligado, confira o save na lista antes de abrir o jogo.",
 };
 
 fn terms(request: &Request) -> &'static Terms {
@@ -98,6 +111,7 @@ fn terms(request: &Request) -> &'static Terms {
         Request::Catalog => &CATALOG,
         Request::Stage { .. } => &STAGE,
         Request::Restore { .. } => &RESTORE,
+        Request::Accept { .. } => &ACCEPT,
         Request::Install { .. } => &INSTALL,
     }
 }
@@ -194,7 +208,7 @@ impl Access {
                 let _turn = self.writing.lock().await;
                 self.run(door, request).await
             }
-            Request::Restore { .. } | Request::Install { .. } => {
+            Request::Restore { .. } | Request::Accept { .. } | Request::Install { .. } => {
                 let _turn = self.writing.lock().await;
                 let _outdated = Outdated(self);
                 self.run(door, request).await
@@ -224,7 +238,10 @@ impl Access {
     async fn run(&self, door: &impl Door, request: &Request) -> Answer {
         let needs_boxes = match request {
             Request::Catalog | Request::Stage { .. } | Request::Install { .. } => true,
-            Request::ReadSaves | Request::Backups | Request::Restore { .. } => false,
+            Request::ReadSaves
+            | Request::Backups
+            | Request::Restore { .. }
+            | Request::Accept { .. } => false,
         };
         if needs_boxes {
             door.make_boxes().await.map_err(Failure::NotStarted)?;
@@ -418,6 +435,12 @@ mod tests {
         }
     }
 
+    fn accept() -> Request {
+        Request::Accept {
+            save_id: "a".into(),
+        }
+    }
+
     fn install() -> Request {
         Request::Install {
             save_id: "a".into(),
@@ -461,7 +484,7 @@ mod tests {
         let phone = Fake::default();
         let access = Access::default();
         assert!(!access.check(&phone).await);
-        for request in [Request::ReadSaves, restore(), install()] {
+        for request in [Request::ReadSaves, restore(), accept(), install()] {
             let failure = Failure::NotStarted(NO_CONNECTION.into());
             assert_eq!(access.ask(&phone, &request).await, Err(failure));
         }
@@ -487,7 +510,7 @@ mod tests {
             Doubt::Unclear("cut".into()),
         ];
         for doubt in doubts {
-            for request in [restore(), install()] {
+            for request in [restore(), accept(), install()] {
                 let phone = Fake {
                     failure: Some(RunError::Unsure(doubt.clone())),
                     ..Fake::at(40_001)
@@ -534,29 +557,31 @@ mod tests {
     async fn a_reading_begun_before_a_write_ended_is_not_reused() {
         let (access, phone) = (Access::default(), Fake::at(40_001));
         access.check(&phone).await;
-        phone.take_calls();
-        let restore = restore();
-        let write = access.ask(&phone, &restore);
-        let read_after = async |wait| {
-            sleep(wait).await;
-            access.ask(&phone, &Request::ReadSaves).await
-        };
-        let (_, early, late) =
-            tokio::join!(write, read_after(WORK / 2), read_after(WORK + WORK / 4));
-        assert!(early.is_ok() && late.is_ok());
-        assert_eq!(phone.take_calls().len(), 3);
+        for request in [restore(), accept()] {
+            phone.take_calls();
+            let write = access.ask(&phone, &request);
+            let read_after = async |wait| {
+                sleep(wait).await;
+                access.ask(&phone, &Request::ReadSaves).await
+            };
+            let (_, early, late) =
+                tokio::join!(write, read_after(WORK / 2), read_after(WORK + WORK / 4));
+            assert!(early.is_ok() && late.is_ok());
+            assert_eq!(phone.take_calls().len(), 3);
+        }
     }
 
     #[tokio::test(start_paused = true)]
     async fn writes_wait_for_each_other() {
         let (access, phone) = (Access::default(), Fake::at(40_001));
-        let (restore, install, stage) = (restore(), install(), stage());
+        let (restore, accept, install, stage) = (restore(), accept(), install(), stage());
         let answers = tokio::join!(
             access.ask(&phone, &restore),
+            access.ask(&phone, &accept),
             access.ask(&phone, &install),
             access.ask(&phone, &stage),
         );
-        assert!(answers.0.is_ok() && answers.1.is_ok() && answers.2.is_ok());
+        assert!(answers.0.is_ok() && answers.1.is_ok() && answers.2.is_ok() && answers.3.is_ok());
         assert!(!phone.ran_together.get());
     }
 
@@ -576,6 +601,7 @@ mod tests {
             (Request::ReadSaves, false),
             (Request::Backups, false),
             (restore(), false),
+            (accept(), false),
             (Request::Catalog, true),
             (stage(), true),
             (install(), true),

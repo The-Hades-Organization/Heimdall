@@ -46,7 +46,7 @@ internal object WirelessDebugging {
      * Blocks for up to a second. Needs `WRITE_SECURE_SETTINGS`, granted through ADB
      * after the pairing. On a network the person never marked as trusted, Android
      * undoes the change and asks about it on the screen; trying again on the same
-     * one would ask again each time the app opens.
+     * one would ask again at every request, so that waits for a new process.
      */
     @Synchronized
     fun turnOn(context: Context, wifi: Network?): Boolean {

@@ -395,6 +395,9 @@ pub struct Group {
     pub saves: Vec<Save>,
     /// Title and next step, in place of the saves or after them.
     pub notice: Option<(&'static str, &'static str)>,
+    /// Saves that a restore may have left with files of two versions, each with its own
+    /// notice and ways out.
+    pub interrupted: Vec<Save>,
     pub skeleton: bool,
     /// Read in the header while the group is collapsed.
     pub summary: String,
@@ -483,9 +486,17 @@ pub fn group(
 
 const FOLDER_FAILED: (&str, &str) = ("A pasta não abriu", "Feche o jogo e tente de novo.");
 /// Reading again finishes or undoes it, unless its old version was lost.
-const INTERRUPTED: (&str, &str) = (
+pub fn interrupted_text(save: &Save) -> String {
+    format!(
+        "{} pode ter partes de duas versões. Feche o jogo e atualize a lista. Se o aviso continuar, escolha:",
+        save.name
+    )
+}
+
+/// When nothing tells which save it is.
+pub const INTERRUPTED: (&str, &str) = (
     "Restauração interrompida",
-    "Feche o jogo e atualize a lista antes de abrir de novo. Se o aviso continuar, restaure um backup.",
+    "Feche o jogo e atualize a lista antes de abrir de novo. Se o aviso continuar, restaure um backup desse save.",
 );
 
 fn notice(title: &'static str, text: &'static str, summary: &str) -> Group {
@@ -502,6 +513,8 @@ fn with_saves(game_saves: &GameSaves) -> Group {
     } else {
         (game_saves.folder == FolderState::Failed).then_some(FOLDER_FAILED)
     };
+    let is_named = |save: &&Save| game_saves.interrupted_saves.contains(&save.id);
+    let interrupted: Vec<_> = game_saves.saves.iter().filter(is_named).cloned().collect();
     let warnings = game_saves
         .saves
         .iter()
@@ -515,7 +528,8 @@ fn with_saves(game_saves: &GameSaves) -> Group {
     };
     Group {
         saves: game_saves.saves.clone(),
-        notice: problem,
+        notice: problem.filter(|_| interrupted.is_empty()),
+        interrupted,
         skeleton: false,
         summary,
         has_problem: problem.is_some() || warnings > 0,
@@ -649,6 +663,7 @@ mod tests {
                 game: Game::Stardew,
                 folder,
                 interrupted: false,
+                interrupted_saves: Vec::new(),
                 saves,
             }],
         }
@@ -774,6 +789,23 @@ mod tests {
             assert_eq!(g.saves, saves);
             assert!(g.has_problem);
         }
+    }
+
+    #[test]
+    fn the_notice_names_the_save_in_pieces_when_it_is_known() {
+        let e = status(true, &Game::ALL);
+        let mut l = snapshot(FolderState::Read, vec![save(None)]);
+        l.games[0].interrupted = true;
+        l.games[0].interrupted_saves = vec!["x".into()];
+        let g = group(Game::Stardew, Some(&e), Some(&l), false);
+        assert_eq!(g.interrupted, [save(None)]);
+        assert_eq!(g.notice, None);
+        assert_eq!(g.summary, INTERRUPTED.0);
+        assert!(interrupted_text(&g.interrupted[0]).starts_with("Cambucá"));
+        // One that is not in the list leaves the notice for the whole game.
+        l.games[0].interrupted_saves = vec!["gone".into()];
+        let g = group(Game::Stardew, Some(&e), Some(&l), false);
+        assert_eq!((g.interrupted, g.notice), (Vec::new(), Some(INTERRUPTED)));
     }
 
     #[test]

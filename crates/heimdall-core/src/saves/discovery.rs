@@ -28,6 +28,7 @@ pub fn read_games(root: &Path) -> Vec<GameSaves> {
                     game,
                     folder: state_from(&error),
                     interrupted: false,
+                    interrupted_saves: Vec::new(),
                     saves: Vec::new(),
                 },
             }
@@ -51,6 +52,7 @@ fn read_game(game: Game, package: &Folder) -> GameSaves {
         folder: state,
         // Only who looks at the backups can tell.
         interrupted: false,
+        interrupted_saves: Vec::new(),
         saves,
     }
 }

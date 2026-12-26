@@ -86,6 +86,17 @@ impl Location {
         })
     }
 
+    /// The save that has `folder` for its own.
+    pub fn around(kind: SaveKind, folder: &str) -> Option<Self> {
+        match kind {
+            SaveKind::Farm => Self::parse(&id(kind, folder)),
+            SaveKind::Character => {
+                Self::parse(&id(kind, &format!("{folder}{CHARACTER_EXTENSION}")))
+            }
+            SaveKind::World => None,
+        }
+    }
+
     pub fn id(&self) -> String {
         id(self.kind, &self.name)
     }

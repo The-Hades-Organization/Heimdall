@@ -3,7 +3,7 @@
 
 pub mod wire;
 
-use std::io::{self, ErrorKind, Write};
+use std::io::ErrorKind;
 #[cfg(target_os = "android")]
 use std::os::android::net::SocketAddrExt;
 #[cfg(target_os = "linux")]
@@ -14,8 +14,12 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use heimdall_core::backup::Unadopted;
+pub use heimdall_core::log;
 use heimdall_core::{backup, saves, transfer};
-use heimdall_types::{Catalog, Game, Parcel, Reply, Request, RestoreFailure, Restored, Snapshot};
+use heimdall_types::{
+    Backups, Catalog, Game, Parcel, Reply, Request, RestoreFailure, Restored, Snapshot,
+};
 use serde::Serialize;
 
 use wire::MAX_REPLY_BYTES;
@@ -27,7 +31,7 @@ const MAX_ID_BYTES: usize = 4 * 1024;
 /// [`alone`].
 const RESTORE_LOCK: &str = "dev.hades.heimdall.restore";
 
-/// Two readings at once hold the lock for an instant each, which is no reason to fail.
+/// Every request holds the lock for an instant at least, which is no reason to fail.
 const LOCK_PATIENCE: Duration = Duration::from_secs(5);
 const LOCK_PAUSE: Duration = Duration::from_millis(20);
 
@@ -40,9 +44,14 @@ pub struct Phone {
     outbox: PathBuf,
     lock: String,
     lock_patience: Duration,
-    /// Brings the backups of earlier versions to `store`.
-    adopt: fn() -> Result<(), String>,
+    /// Where earlier versions kept the backups.
+    old_store: PathBuf,
+    adopt: Adopt,
+    adopt_to_restore: Adopt,
 }
+
+/// Brings the backups from the old store to the new one, both under these saves.
+type Adopt = fn(&Path, &Path, &Path) -> Result<usize, Unadopted>;
 
 impl Phone {
     pub fn here() -> Self {
@@ -53,7 +62,9 @@ impl Phone {
             outbox: transfer::OUTBOX.into(),
             lock: RESTORE_LOCK.into(),
             lock_patience: LOCK_PATIENCE,
+            old_store: backup::OLD_STORE.into(),
             adopt: backup::adopt_old_store,
+            adopt_to_restore: backup::adopt_to_restore,
         }
     }
 
@@ -67,8 +78,27 @@ impl Phone {
             outbox: folder.join("outbox"),
             lock: format!("heimdall-test-{name}"),
             lock_patience: LOCK_PAUSE * 10,
-            adopt: || Ok(()),
+            old_store: folder.join("old"),
+            adopt: backup::adopt_old_store,
+            adopt_to_restore: backup::adopt_to_restore,
         }
+    }
+
+    /// How many backups it could not read, and so left where they were.
+    fn adopt(&self) -> Result<usize, Unadopted> {
+        self.adopt_with(self.adopt)
+    }
+
+    fn adopt_to_restore(&self) -> Result<usize, Unadopted> {
+        self.adopt_with(self.adopt_to_restore)
+    }
+
+    fn adopt_with(&self, adopt: Adopt) -> Result<usize, Unadopted> {
+        let left = adopt(&self.saves, &self.store, &self.old_store)?;
+        if left > 0 {
+            log(&format!("adopt: {left} backups cannot be read"));
+        }
+        Ok(left)
     }
 }
 
@@ -83,16 +113,16 @@ struct Failures {
 const READ_SAVES: Failures = Failures {
     as_reply: Reply::Error,
     too_large: "Há saves demais para esta versão do Heimdall mostrar de uma vez. \
-         Nada foi alterado. Atualize o Heimdall e tente de novo.",
-    internal: "O Heimdall falhou ao ler os saves. Nada foi alterado. \
+         Atualize o Heimdall e tente de novo.",
+    internal: "O Heimdall falhou ao ler os saves. \
          Tente de novo; se continuar, atualize o app.",
 };
 
 const LIST_BACKUPS: Failures = Failures {
     as_reply: Reply::Error,
     too_large: "Há backups demais para esta versão do Heimdall mostrar de uma vez. \
-         Nada foi alterado. Atualize o Heimdall e tente de novo.",
-    internal: "O Heimdall falhou ao ler os backups. Nada foi alterado. \
+         Atualize o Heimdall e tente de novo.",
+    internal: "O Heimdall falhou ao ler os backups. \
          Tente de novo; se continuar, atualize o app.",
 };
 
@@ -104,6 +134,15 @@ const RESTORE: Failures = Failures {
 };
 const RESTORE_UNCONFIRMED: &str = "O Heimdall falhou durante a restauração e não sabe se ela \
      terminou. Confira o save na lista antes de abrir o jogo.";
+
+/// A restore that was left halfway may have been finished before the failure.
+const ACCEPT: Failures = Failures {
+    as_reply: Reply::Unsure,
+    too_large: ACCEPT_UNCONFIRMED,
+    internal: ACCEPT_UNCONFIRMED,
+};
+const ACCEPT_UNCONFIRMED: &str = "O Heimdall falhou e não sabe se terminou. \
+     Atualize a lista e confira se o aviso continua.";
 
 const CATALOG: Failures = Failures {
     as_reply: Reply::Error,
@@ -139,7 +178,7 @@ const INVALID_ID: &str = "Este backup não foi encontrado. Nada foi alterado. \
      Atualize a lista e escolha de novo.";
 const ALREADY_RUNNING: &str = "Outra cópia ou restauração ainda está em andamento. \
      Espere ela terminar e tente de novo.";
-const LOCK_FAILED: &str = "O Heimdall não conseguiu começar. Nada foi alterado. \
+const LOCK_FAILED: &str = "O Heimdall não conseguiu começar. \
      Tente de novo; se continuar, reinicie o celular.";
 
 const NOT_UNDERSTOOD: &str = "O Heimdall não entendeu o próprio pedido. Nada foi alterado. \
@@ -153,11 +192,9 @@ pub fn answer(phone: &Phone, argument: &[u8]) -> String {
     };
     match request {
         Request::ReadSaves => reply(&READ_SAVES, || Reply::Ok(read(phone))),
-        Request::Backups => reply(&LIST_BACKUPS, || {
-            let ready = recover_first(phone, LIST_BACKUPS.internal);
-            ready.and_then(|()| backup::list(&phone.store)).into()
-        }),
+        Request::Backups => reply(&LIST_BACKUPS, || list(phone).into()),
         Request::Restore { backup_id } => reply(&RESTORE, || restore(phone, &backup_id).into()),
+        Request::Accept { save_id } => reply(&ACCEPT, || accept(phone, &save_id).into()),
         Request::Catalog => reply(&CATALOG, || catalog(phone).into()),
         Request::Stage { save_id } => reply(&STAGE, || stage(phone, &save_id).into()),
         Request::Install {
@@ -170,15 +207,40 @@ pub fn answer(phone: &Phone, argument: &[u8]) -> String {
     }
 }
 
+/// Without the backups of an earlier version, the ones already in the store are still the
+/// way out of a save in pieces.
+fn list(phone: &Phone) -> Result<Backups, String> {
+    let adopted = recover_first(phone, LIST_BACKUPS.internal)?.adopted;
+    let mut backups = backup::list(&phone.store)?;
+    match adopted {
+        Ok(left) => backups.left_behind = u32::try_from(left).unwrap_or(u32::MAX),
+        Err(reason) if backups.backups.is_empty() => return Err(reason),
+        Err(reason) => backups.not_moved = Some(reason),
+    }
+    Ok(backups)
+}
+
 /// The saves can be shown even while the backups of an earlier version are stuck.
 fn read(phone: &Phone) -> Snapshot {
-    let interrupted = match recover(phone) {
+    let interrupted = match recover(phone, Duration::ZERO) {
         Ok(recovered) => recovered.interrupted,
-        Err(_) => Vec::new(),
+        // One may be under way.
+        Err(Skipped::Refused(Refused::Taken)) => Vec::new(),
+        Err(Skipped::Refused(Refused::Failed) | Skipped::Panicked) => {
+            backup::unsettled(&phone.saves, &[&phone.store, &phone.old_store])
+        }
     };
     let mut snapshot = saves::read(&phone.saves);
+    if interrupted.is_empty() {
+        return snapshot;
+    }
+    let ids = backup::unsettled_saves(&phone.saves, &[&phone.store, &phone.old_store]);
     for game in &mut snapshot.games {
         game.interrupted = interrupted.contains(&game.game);
+        let is_here = |id: &&String| game.saves.iter().any(|save| save.id == **id);
+        if game.interrupted {
+            game.interrupted_saves = ids.iter().filter(is_here).cloned().collect();
+        }
     }
     snapshot
 }
@@ -187,15 +249,27 @@ fn restore(phone: &Phone, id: &str) -> Result<Restored, RestoreFailure> {
     if !is_plausible(id) {
         return Err(RestoreFailure::Unchanged(INVALID_ID.into()));
     }
-    alone(&phone.lock, || {
-        (phone.adopt)().map_err(RestoreFailure::Unchanged)?;
+    alone(&phone.lock, phone.lock_patience, || {
+        phone.adopt_to_restore().map_err(refuse)?;
         backup::restore(&phone.saves, &phone.store, id)
     })
     .map_err(Refused::into_failure)?
 }
 
+fn accept(phone: &Phone, id: &str) -> Result<(), RestoreFailure> {
+    if !is_plausible(id) {
+        return Err(RestoreFailure::Unchanged(INVALID_SAVE.into()));
+    }
+    alone(&phone.lock, phone.lock_patience, || {
+        // A journal left in the old store would undo later what is accepted now.
+        phone.adopt_to_restore().map_err(refuse)?;
+        backup::accept(&phone.saves, &phone.store, id)
+    })
+    .map_err(Refused::into_failure)?
+}
+
 fn catalog(phone: &Phone) -> Result<Catalog, String> {
-    recover_first(phone, CATALOG.internal)?;
+    recover_first(phone, CATALOG.internal)?.adopted?;
     Ok(settled_catalog(phone))
 }
 
@@ -203,7 +277,7 @@ fn catalog(phone: &Phone) -> Result<Catalog, String> {
 fn settled_catalog(phone: &Phone) -> Catalog {
     let mut catalog = transfer::catalog(&phone.saves);
     for version in &mut catalog.versions {
-        if !backup::is_settled(&phone.store, &version.save.id) {
+        if !backup::is_settled(&phone.saves, &phone.store, &version.save.id) {
             version.fingerprint = None;
         }
     }
@@ -214,8 +288,8 @@ fn stage(phone: &Phone, id: &str) -> Result<Parcel, String> {
     if !is_plausible(id) {
         return Err(INVALID_SAVE.into());
     }
-    alone(&phone.lock, || {
-        (phone.adopt)()?;
+    alone(&phone.lock, phone.lock_patience, || {
+        phone.adopt().map_err(|unadopted| unadopted.reason)?;
         backup::settle(&phone.saves, &phone.store, id)?;
         transfer::stage(&phone.saves, &phone.outbox, id)
     })
@@ -238,8 +312,8 @@ fn install(
     if !is_plausible(id) {
         return Err(unchanged(INVALID_PARCEL));
     }
-    alone(&phone.lock, || {
-        (phone.adopt)().map_err(RestoreFailure::Unchanged)?;
+    alone(&phone.lock, phone.lock_patience, || {
+        phone.adopt().map_err(refuse)?;
         let Phone {
             saves,
             store,
@@ -255,8 +329,9 @@ fn install(
 struct Recovered {
     /// Games where a restore is still pending.
     interrupted: Vec<Game>,
-    /// Whether the store has every backup. The error is for the person.
-    adopted: Result<(), String>,
+    /// Whether the store has every backup, except this many that cannot be read. The
+    /// error is for the person.
+    adopted: Result<usize, String>,
 }
 
 /// Why [`recover`] did not run.
@@ -268,25 +343,26 @@ enum Skipped {
 
 /// A restore killed halfway can leave a save in pieces, and the person may open
 /// the game next.
-fn recover(phone: &Phone) -> Result<Recovered, Skipped> {
-    let work = || {
-        let adopted = (phone.adopt)();
-        (adopted, backup::recover(&phone.saves, &phone.store))
-    };
-    let (adopted, recovered) = match catch_unwind(|| alone(&phone.lock, work)) {
+fn recover(phone: &Phone, patience: Duration) -> Result<Recovered, Skipped> {
+    let work = || (phone.adopt(), backup::recover(&phone.saves, &phone.store));
+    let (adopted, recovered) = match catch_unwind(|| alone(&phone.lock, patience, work)) {
         Ok(done) => done.map_err(Skipped::Refused)?,
         Err(_) => {
             log("recover: panicked");
             return Err(Skipped::Panicked);
         }
     };
-    let interrupted = recovered.map_or_else(
+    let mut interrupted = recovered.map_or_else(
         |unrecovered| {
             log(&format!("recover: {}", unrecovered.reason));
             unrecovered.games
         },
         |()| Vec::new(),
     );
+    let adopted = adopted.map_err(|unadopted| {
+        interrupted.extend(unadopted.games);
+        unadopted.reason
+    });
     Ok(Recovered {
         interrupted,
         adopted,
@@ -295,19 +371,21 @@ fn recover(phone: &Phone) -> Result<Recovered, Skipped> {
 
 /// For whoever needs every backup in the store: another process may be bringing them
 /// from the old folder. `panicked` is what the person reads if it breaks.
-fn recover_first(phone: &Phone, panicked: &str) -> Result<(), String> {
-    let deadline = Instant::now() + phone.lock_patience;
-    loop {
-        return match recover(phone) {
-            Ok(recovered) => recovered.adopted,
-            Err(Skipped::Refused(Refused::Taken)) if Instant::now() < deadline => {
-                sleep(LOCK_PAUSE);
-                continue;
-            }
-            Err(Skipped::Refused(Refused::Taken)) => Err(ALREADY_RUNNING.into()),
-            Err(Skipped::Refused(Refused::Failed)) => Err(LOCK_FAILED.into()),
-            Err(Skipped::Panicked) => Err(panicked.into()),
-        };
+fn recover_first(phone: &Phone, panicked: &str) -> Result<Recovered, String> {
+    match recover(phone, phone.lock_patience) {
+        Ok(recovered) => Ok(recovered),
+        Err(Skipped::Refused(Refused::Taken)) => Err(ALREADY_RUNNING.into()),
+        Err(Skipped::Refused(Refused::Failed)) => Err(LOCK_FAILED.into()),
+        Err(Skipped::Panicked) => Err(panicked.into()),
+    }
+}
+
+/// The save was not touched, but one in pieces is no good answer for "unchanged".
+fn refuse(unadopted: Unadopted) -> RestoreFailure {
+    if unadopted.games.is_empty() {
+        RestoreFailure::Unchanged(unadopted.reason)
+    } else {
+        RestoreFailure::Unsure(unadopted.reason)
     }
 }
 
@@ -333,26 +411,28 @@ impl Refused {
     }
 }
 
-/// Runs `work` unless another process is doing it. The work outlives the connection
-/// that asked for it, so a reopened app can ask for more meanwhile. The
-/// system frees the socket when its owner ends, however that happens.
-fn alone<T>(lock: &str, work: impl FnOnce() -> T) -> Result<T, Refused> {
-    let held =
-        SocketAddr::from_abstract_name(lock).and_then(|address| UnixListener::bind_addr(&address));
-    match held {
-        Ok(_held) => Ok(work()),
-        Err(error) if error.kind() == ErrorKind::AddrInUse => Err(Refused::Taken),
-        Err(error) => {
-            log(&format!("lock: {error}"));
-            Err(Refused::Failed)
+/// Runs `work` unless another process is doing it for longer than `patience`. The work
+/// outlives the connection that asked for it, so a reopened app can ask for more
+/// meanwhile. The system frees the socket when its owner ends, however that happens.
+fn alone<T>(lock: &str, patience: Duration, work: impl FnOnce() -> T) -> Result<T, Refused> {
+    let deadline = Instant::now() + patience;
+    loop {
+        let held = SocketAddr::from_abstract_name(lock)
+            .and_then(|address| UnixListener::bind_addr(&address));
+        match held {
+            Ok(_held) => return Ok(work()),
+            Err(error) if error.kind() == ErrorKind::AddrInUse => {
+                if Instant::now() >= deadline {
+                    return Err(Refused::Taken);
+                }
+                sleep(LOCK_PAUSE);
+            }
+            Err(error) => {
+                log(&format!("lock: {error}"));
+                return Err(Refused::Failed);
+            }
         }
     }
-}
-
-/// For whoever reads the log of the app. Unlike `eprintln`, it does not panic when the
-/// connection is gone, which would stop the work.
-pub fn log(line: &str) {
-    writeln!(io::stderr(), "{line}").ok();
 }
 
 fn reply<T: Serialize>(
@@ -445,7 +525,7 @@ mod tests {
 
     #[test]
     fn a_failed_replacement_never_says_nothing_changed() {
-        for failures in [RESTORE, INSTALL] {
+        for failures in [RESTORE, ACCEPT, INSTALL] {
             let json = reply::<Restored>(&failures, || panic!("test"));
             assert_eq!(
                 parse::<Restored>(&json),
@@ -506,7 +586,7 @@ mod tests {
             assert!(matches!(saves, Reply::Ok(_)));
             (ask::<Backups>(phone, &Request::Backups), catalog(phone))
         };
-        let (listed, compared) = alone(&phone.lock, busy).unwrap();
+        let (listed, compared) = alone(&phone.lock, Duration::ZERO, busy).unwrap();
         assert_eq!(listed, Reply::Error(ALREADY_RUNNING.into()));
         assert_eq!(compared, Err(ALREADY_RUNNING.into()));
     }
@@ -517,7 +597,7 @@ mod tests {
         let (held, holding) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                alone(&phone.lock, || {
+                alone(&phone.lock, Duration::ZERO, || {
                     held.send(()).unwrap();
                     sleep(LOCK_PAUSE * 2);
                 })
@@ -529,9 +609,53 @@ mod tests {
     }
 
     #[test]
+    fn a_replacement_waits_for_whoever_ends_soon() {
+        let phone = &TestPhone::new("soon-write").1;
+        let (held, holding) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                alone(&phone.lock, Duration::ZERO, || {
+                    held.send(()).unwrap();
+                    sleep(LOCK_PAUSE * 2);
+                })
+            });
+            holding.recv().unwrap();
+            let refused = restore(phone, "1");
+            // The core was asked, and there is no such backup.
+            assert!(
+                matches!(refused, Err(RestoreFailure::Unchanged(_))),
+                "{refused:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_restore_of_an_earlier_version_that_cannot_be_moved_reaches_the_list() {
+        let phone = TestPhone::new("stuck-old");
+        phone.game_folder("Players");
+        let Phone {
+            store, old_store, ..
+        } = &phone.1;
+        std::fs::create_dir(old_store).unwrap();
+        std::fs::write(old_store.join(".pending-terraria"), STUCK_RESTORE).unwrap();
+        std::fs::remove_dir(store).unwrap();
+        std::fs::write(store, "a file of the person").unwrap();
+        let interrupted = |phone: &Phone| -> Vec<_> {
+            let games = read(phone).games.into_iter();
+            games.filter(|g| g.interrupted).map(|g| g.game).collect()
+        };
+        assert_eq!(interrupted(&phone.1), [Game::Terraria]);
+        let refused = restore(&phone.1, "1");
+        assert!(matches!(refused, Err(RestoreFailure::Unsure(_))));
+        let mut broken = phone.1.clone();
+        broken.adopt = |_, _, _| panic!("test");
+        assert_eq!(interrupted(&broken), [Game::Terraria]);
+    }
+
+    #[test]
     fn a_panic_while_moving_the_backups_stops_everything_but_the_saves() {
         let mut phone = TestPhone::new("adopt-panic");
-        phone.1.adopt = || panic!("test");
+        phone.1.adopt = |_, _, _| panic!("test");
         let phone = &phone.1;
         assert!(matches!(
             ask::<Snapshot>(phone, &Request::ReadSaves),
@@ -550,6 +674,8 @@ mod tests {
         let unchanged = |message: &str| Err(RestoreFailure::Unchanged(message.into()));
         for id in ["", &above] {
             assert_eq!(restore(phone, id), unchanged(INVALID_ID));
+            let refused = RestoreFailure::Unchanged(INVALID_SAVE.into());
+            assert_eq!(accept(phone, id), Err(refused));
             assert_eq!(stage(phone, id), Err(INVALID_SAVE.into()));
             let save = "terraria/Worlds/x.wld";
             assert_eq!(install(phone, id, "1", None), unchanged(INVALID_SAVE));
@@ -563,10 +689,12 @@ mod tests {
         let request = Request::Restore {
             backup_id: "1".into(),
         };
-        let second = alone(&phone.lock, || ask::<Restored>(phone, &request));
+        let second = alone(&phone.lock, Duration::ZERO, || {
+            ask::<Restored>(phone, &request)
+        });
         // The first may be of this same save.
         assert_eq!(second, Ok(Reply::Unsure(ALREADY_RUNNING.into())));
-        assert_eq!(alone(&phone.lock, || 7), Ok(7));
+        assert_eq!(alone(&phone.lock, Duration::ZERO, || 7), Ok(7));
     }
 
     #[test]
@@ -574,10 +702,13 @@ mod tests {
         let phone = TestPhone::new("recover");
         // The core drops a journal that says nothing, which shows it ran.
         std::fs::write(phone.journal(), "{}").unwrap();
-        let skipped = alone(&phone.1.lock, || recover(&phone.1).err()).unwrap();
+        let skipped = alone(&phone.1.lock, Duration::ZERO, || {
+            recover(&phone.1, Duration::ZERO).err()
+        })
+        .unwrap();
         assert_eq!(skipped, Some(Skipped::Refused(Refused::Taken)));
         assert!(phone.journal().exists());
-        assert!(recover(&phone.1).is_ok());
+        assert!(recover(&phone.1, Duration::ZERO).is_ok());
         assert!(!phone.journal().exists());
     }
 
@@ -591,7 +722,7 @@ mod tests {
             let games = read(&phone.1).games;
             games.into_iter().map(|g| (g.game, g.interrupted)).collect()
         };
-        let under_way = alone(&phone.1.lock, interrupted).unwrap();
+        let under_way = alone(&phone.1.lock, Duration::ZERO, interrupted).unwrap();
         assert_eq!(under_way, [(Game::Stardew, false), (Game::Terraria, false)]);
         let pending = interrupted();
         assert_eq!(pending, [(Game::Stardew, false), (Game::Terraria, true)]);
@@ -600,7 +731,13 @@ mod tests {
     #[test]
     fn old_backups_that_are_stuck_stop_everything_but_the_saves() {
         let mut phone = TestPhone::new("adopt");
-        phone.1.adopt = || Err("stuck".into());
+        let stuck: Adopt = |_, _, _| {
+            Err(Unadopted {
+                games: Vec::new(),
+                reason: "stuck".into(),
+            })
+        };
+        (phone.1.adopt, phone.1.adopt_to_restore) = (stuck, stuck);
         let phone = &phone.1;
         let stuck = "stuck".to_owned();
         assert!(matches!(
@@ -617,10 +754,54 @@ mod tests {
     }
 
     #[test]
+    fn what_is_in_the_new_store_is_listed_even_when_the_old_one_is_stuck() {
+        let mut phone = TestPhone::new("adopt-partly");
+        let world = phone.game_folder("Worlds").join("earth.wld");
+        std::fs::write(world, "world").unwrap();
+        let id = "terraria/Worlds/earth.wld";
+        let made = backup::create(&phone.1.saves, &phone.1.store, id).unwrap();
+        phone.1.adopt = |_, _, _| {
+            Err(Unadopted {
+                games: Vec::new(),
+                reason: "stuck".into(),
+            })
+        };
+        let Reply::Ok(listed) = ask::<Backups>(&phone.1, &Request::Backups) else {
+            panic!("no list");
+        };
+        assert_eq!(listed.backups[0].id, made);
+        assert_eq!(listed.not_moved.as_deref(), Some("stuck"));
+    }
+
+    #[test]
+    fn a_save_in_pieces_is_named_until_the_person_accepts_it() {
+        let phone = TestPhone::new("accept");
+        let players = phone.game_folder("Players");
+        std::fs::write(players.join("ada.plr"), "x").unwrap();
+        // As above, with the main file still the old one.
+        let old = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881";
+        let old = format!(r#""main","old":{{"size":1,"sha256":"{old}"}}"#);
+        let journal = STUCK_RESTORE.replace(r#""main","old":null"#, &old);
+        std::fs::write(phone.journal(), journal).unwrap();
+        let named = || read(&phone.1).games[1].interrupted_saves.clone();
+        let ada = "terraria/Players/ada.plr";
+        assert_eq!(named(), [ada]);
+        let request = Request::Accept {
+            save_id: ada.into(),
+        };
+        // Accepting asks this computer whether the game is closed.
+        assert_eq!(ask::<()>(&phone.1, &request), Reply::Ok(()));
+        assert_eq!(named(), [""; 0]);
+        assert!(!read(&phone.1).games[1].interrupted);
+        assert_eq!(std::fs::read(players.join("ada.plr")).unwrap(), b"x");
+        assert_eq!(backup::list(&phone.1.store).unwrap().backups.len(), 1);
+    }
+
+    #[test]
     fn a_panic_releases_the_lock() {
         let lock = &TestPhone::new("panic").1.lock;
-        let failed = catch_unwind(|| alone::<()>(lock, || panic!("test")));
+        let failed = catch_unwind(|| alone::<()>(lock, Duration::ZERO, || panic!("test")));
         assert!(failed.is_err());
-        assert_eq!(alone(lock, || 7), Ok(7));
+        assert_eq!(alone(lock, Duration::ZERO, || 7), Ok(7));
     }
 }

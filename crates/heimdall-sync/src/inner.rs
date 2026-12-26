@@ -18,7 +18,7 @@ use crate::store::{Identity, Paired, Store, id_of};
 use crate::turns::Turns;
 use crate::view::{Found, View};
 use crate::wire::{Hello, VERSION, clean_name};
-use crate::{Folders, Phone, Result, messages, qr};
+use crate::{CALL_LIMIT, Folders, Phone, Result, messages, qr};
 
 /// Addresses remembered for the paired phone.
 const MAX_ADDRESSES: usize = 4;
@@ -46,7 +46,7 @@ impl Default for Limits {
             search: Duration::from_secs(12),
             connect: Duration::from_secs(5),
             reply: Duration::from_secs(20),
-            work: Duration::from_secs(2 * 60),
+            work: CALL_LIMIT,
             turn: Duration::from_secs(2 * 60),
         }
     }

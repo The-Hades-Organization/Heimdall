@@ -11,13 +11,15 @@ use rustix::fs::{FlockOperation, flock};
 use rustix::io::Errno;
 
 use super::KEPT_PER_SAVE;
-use super::disk::{self, Disk, Look};
+use super::disk::{self, Digest, Disk, Look};
 use super::failure::{Failure, Result};
 use super::fingerprint::{self, Expected};
+use super::pending::{has_pieces, is_in_pieces};
 use super::processes::Processes;
 use super::records::{BackupId, Journal, Manifest, StoredFile};
-use super::replace::Hopeless;
+use super::replace::{Hopeless, Unsettled};
 use super::spot::Spot;
+use crate::log;
 use crate::saves::folder::Folder;
 use crate::saves::location::Location;
 
@@ -59,24 +61,51 @@ fn list_in(store: &Folder) -> Result<Backups> {
         .into_iter()
         .map(|(id, manifest)| manifest.into_backup(id))
         .collect();
-    Ok(Backups { backups })
+    Ok(Backups {
+        backups,
+        ..Backups::default()
+    })
 }
 
 /// Newest first.
 pub fn read_all(store: &Folder) -> io::Result<Vec<(BackupId, Manifest)>> {
-    let mut found = Vec::new();
+    let Found { backups, unread } = find_all(store)?;
+    for id in unread {
+        log(&format!("backup {id}: cannot be read"));
+    }
+    Ok(backups)
+}
+
+pub struct Found {
+    /// Newest first.
+    pub backups: Vec<(BackupId, Manifest)>,
+    /// The storage refused to say what they are.
+    pub unread: Vec<BackupId>,
+}
+
+pub fn find_all(store: &Folder) -> io::Result<Found> {
+    let (mut backups, mut unread) = (Vec::new(), Vec::new());
     for name in store.names()? {
         let id = String::from_utf8(name?)
             .ok()
             .and_then(|name| BackupId::parse(&name));
-        if let Some(id) = id
-            && let Ok((manifest, _)) = read_backup(store, id)
-        {
-            found.push((id, manifest));
+        let Some(id) = id else { continue };
+        match read_backup(store, id) {
+            Ok((manifest, _)) => backups.push((id, manifest)),
+            Err(error) if is_refusal(&error) => unread.push(id),
+            // It is not a whole backup.
+            Err(_) => {}
         }
     }
-    found.sort_by_key(|(id, _)| Reverse(*id));
-    Ok(found)
+    backups.sort_by_key(|(id, _)| Reverse(*id));
+    Ok(Found { backups, unread })
+}
+
+/// Whether it comes from the storage, and not from what is there.
+fn is_refusal(error: &io::Error) -> bool {
+    error.raw_os_error().is_some_and(|code| {
+        ![Errno::NOENT, Errno::NOTDIR, Errno::LOOP].contains(&Errno::from_raw_os_error(code))
+    })
 }
 
 pub fn read_backup(store: &Folder, id: BackupId) -> io::Result<(Manifest, Location)> {
@@ -106,17 +135,26 @@ impl Vault<'_> {
             io::ErrorKind::NotFound => Failure::SaveNotFound,
             _ => error.into(),
         })?;
-        let (id, _) = self.copy_save(&store, &spot, Look::default())?;
+        let in_pieces = spot.is_in_pieces()?;
+        let (id, _) = self.copy_save(&store, &spot, Look::default(), in_pieces)?;
         self.prune(&store, &location, &[id]);
         Ok(id.to_string())
     }
 
     pub fn restore(&self, id: &str) -> Result<Restored> {
-        let id = BackupId::parse(id).ok_or(Failure::UnknownBackup)?;
+        let unknown = || {
+            // It may have been of any save.
+            if Game::ALL.iter().any(|game| has_pieces(self.root, *game)) {
+                Failure::OverPieces(Box::new(Failure::UnknownBackup))
+            } else {
+                Failure::UnknownBackup
+            }
+        };
+        let id = BackupId::parse(id).ok_or_else(unknown)?;
         let store = self.lock()?;
-        let (manifest, location) = read_backup(&store, id).map_err(|_| Failure::UnknownBackup)?;
+        let (manifest, location) = read_backup(&store, id).map_err(|_| unknown())?;
         if !manifest.has_main() {
-            return Err(Failure::IncompleteBackup);
+            return Err(self.with_pieces_in_mind(&location, Failure::IncompleteBackup));
         }
         let source = store.subfolder(id.to_string().as_bytes())?;
         let replacement = Replacement {
@@ -131,6 +169,21 @@ impl Vault<'_> {
 
     /// Takes the store already locked, and backs up the current version first.
     pub fn put_in_place(&self, store: Folder, replacement: Replacement) -> Result<Restored> {
+        let location = replacement.location.clone();
+        self.settle_and_put(store, replacement)
+            .map_err(|failure| self.with_pieces_in_mind(&location, failure))
+    }
+
+    /// So that no failure says that nothing changed over a save in pieces.
+    pub fn with_pieces_in_mind(&self, location: &Location, failure: Failure) -> Failure {
+        if failure.keeps_the_save() && matches!(is_in_pieces(self.root, location), Ok(true)) {
+            Failure::OverPieces(Box::new(failure))
+        } else {
+            failure
+        }
+    }
+
+    fn settle_and_put(&self, store: Folder, replacement: Replacement) -> Result<Restored> {
         let Replacement {
             source,
             manifest,
@@ -140,30 +193,85 @@ impl Vault<'_> {
         } = replacement;
         verify(&source, &manifest)?;
         self.require_closed(location.game())?;
-        // A received save may not be the one in pieces, which would then pass for a good one.
-        let hopeless = if id.is_some() {
-            Hopeless::Forget
-        } else {
-            Hopeless::Leave
+        let game = location.game();
+        let (settled, unsettled) = self.settle_each(&store, game, |save| {
+            // A received save may not take the place of one in pieces. Any other save stays
+            // marked, and is no reason to stop.
+            if id.is_some() || *save != location {
+                Hopeless::Forget
+            } else {
+                Hopeless::Leave
+            }
+        });
+        for Unsettled { save, failure } in unsettled {
+            // The journal of this replacement would take the place of that one.
+            let is_in_the_way = !matches!(Journal::exists(&store, game), Ok(false));
+            if is_in_the_way || save.as_ref().is_none_or(|save| *save == location) {
+                return Err(failure);
+            }
+            log(&format!("another save is in pieces: {failure:?}"));
+        }
+        let replacement = Replacement {
+            source,
+            manifest,
+            location,
+            id,
+            expected,
         };
-        self.settle(&store, location.game(), hopeless)?;
+        self.put_over_one_version(&store, replacement)
+            .map_err(|failure| {
+                if settled && failure.keeps_the_save() {
+                    Failure::Settled(game)
+                } else {
+                    failure
+                }
+            })
+    }
 
+    /// Once no other replacement is pending.
+    fn put_over_one_version(&self, store: &Folder, replacement: Replacement) -> Result<Restored> {
+        let Replacement {
+            source,
+            manifest,
+            location,
+            id,
+            expected,
+        } = replacement;
         let mut spot = Spot::open(self.root, &location).map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => Failure::SavesFolderMissing(location.game()),
             _ => error.into(),
         })?;
         let exists = location.exists_with(spot.parts()?.keys());
+        let is_in_pieces = spot.is_in_pieces()?;
+        if is_in_pieces {
+            // Pieces with no save around them are in nobody's way.
+            if id.is_none() && exists {
+                return Err(Failure::Interrupted(location.game()));
+            }
+            // They would not survive the next replacement.
+            self.renew_holders(store, &location, &spot.outgoing_digests()?, id)?;
+        }
         expected.check(|| fingerprint::in_place(&spot))?;
         let kept = if exists {
-            find_copy(&store, &spot)?
+            find_copy(store, &spot, is_in_pieces)?
         } else {
             None
         };
         let is_new_copy = exists && kept.is_none();
         let current = if is_new_copy {
-            Some(self.copy_save(&store, &spot, Look::default())?)
+            Some(self.copy_save(store, &spot, Look::default(), is_in_pieces)?)
         } else {
             kept
+        };
+        // An old backup that was reused holds what was replaced last, not first. If this
+        // dies halfway, the next ones must not push it out.
+        let current = match current {
+            Some((kept, manifest)) if !is_new_copy && Some(kept) != id => {
+                let renewed = self.renew(store, kept)?;
+                self.disk.sync(store)?;
+                Some((renewed, manifest))
+            }
+            current => current,
         };
         let replaced = current.as_ref().map(|(id, _)| *id);
 
@@ -172,65 +280,88 @@ impl Vault<'_> {
             let copied = files.map(|manifest| fingerprint::of(&location, &manifest.files));
             Ok(copied.transpose()?)
         };
-        let result = expected
-            .check(copied)
-            .and_then(|()| self.replace(&store, &source, &manifest, &mut spot, files));
+        let result = expected.check(copied).and_then(|()| {
+            if is_in_pieces {
+                spot.remember_pieces(&self.disk)?;
+            }
+            self.replace(store, &source, &manifest, &mut spot, files)
+        });
         if let Err(failure) = result {
             // The save is as it was: keeping this copy would push out an older,
             // different one at each failed attempt.
             if let Some(replaced) = replaced
                 && is_new_copy
                 && !matches!(failure, Failure::NotUndone { .. })
-                && !Journal::exists(&store, location.game()).unwrap_or(true)
+                && !Journal::exists(store, location.game()).unwrap_or(true)
             {
                 // Left behind, it is only a spare copy.
-                self.discard(&store, replaced).ok();
+                self.discard(store, replaced).ok();
             }
             return Err(failure);
         }
-        // An old backup that was reused holds what was replaced last, not first.
-        let renewed = replaced.map(|id| {
-            if is_new_copy {
-                id
+        // The same one going out and coming in.
+        let renewed = replaced.map(|replaced| {
+            if Some(replaced) == id {
+                self.renew(store, replaced).unwrap_or(replaced)
             } else {
-                self.renew(&store, id).unwrap_or(id)
+                replaced
             }
         });
         self.prune(
-            &store,
+            store,
             &location,
             &[id, renewed].into_iter().flatten().collect::<Vec<_>>(),
         );
         Ok(Restored {
             replaced: current
-                .filter(|(_, manifest)| manifest.has_main())
+                .filter(|(_, manifest)| manifest.has_main() && !manifest.in_pieces)
                 .and(renewed)
                 .map(|id| id.to_string()),
         })
     }
 
     pub fn recover(&self) -> std::result::Result<(), Vec<Failure>> {
-        let store = match open_store(self.store) {
-            Ok(store) => store,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(_) => return Err(vec![Failure::StoreUnavailable]),
-        };
-        // This runs before every read, which should not hold up a backup for nothing.
-        if Game::ALL
-            .into_iter()
-            .all(|game| matches!(Journal::exists(&store, game), Ok(false)))
-        {
-            return Ok(());
+        let mut failures = self.settle_all();
+        // Nothing here tells one under way from one that died.
+        if failures.iter().any(|f| matches!(f, Failure::Busy)) {
+            return Err(failures);
         }
-        hold(&store).map_err(|failure| vec![failure])?;
-        let failures: Vec<_> = Game::ALL
-            .into_iter()
-            .filter_map(|game| self.settle(&store, game, Hopeless::Leave).err())
-            .collect();
+        for game in Game::ALL {
+            if failures.iter().all(|f| f.pending_game() != Some(game))
+                && has_pieces(self.root, game)
+            {
+                failures.push(Failure::Interrupted(game));
+            }
+        }
         if failures.is_empty() {
             Ok(())
         } else {
             Err(failures)
+        }
+    }
+
+    fn settle_all(&self) -> Vec<Failure> {
+        let has_journal = match open_store(self.store) {
+            Ok(store) => Game::ALL
+                .into_iter()
+                .any(|game| !matches!(Journal::exists(&store, game), Ok(false))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(_) => return vec![Failure::StoreUnavailable],
+        };
+        // This runs before every read, which should not hold up a backup for nothing.
+        if !has_journal
+            && !Game::ALL
+                .into_iter()
+                .any(|game| self.has_solvable_remains(game, None))
+        {
+            return Vec::new();
+        }
+        match self.lock() {
+            Ok(store) => Game::ALL
+                .into_iter()
+                .filter_map(|game| self.settle(&store, game, Hopeless::Leave).err())
+                .collect(),
+            Err(failure) => vec![failure],
         }
     }
 
@@ -278,8 +409,11 @@ impl Vault<'_> {
         store: &Folder,
         spot: &Spot,
         look: Look,
+        in_pieces: bool,
     ) -> Result<(BackupId, Manifest)> {
-        self.through_incoming(store, || self.fill_and_publish(store, spot, look))
+        self.through_incoming(store, || {
+            self.fill_and_publish(store, spot, look, in_pieces)
+        })
     }
 
     fn through_incoming<T>(
@@ -302,6 +436,7 @@ impl Vault<'_> {
         store: &Folder,
         spot: &Spot,
         look: Look,
+        in_pieces: bool,
     ) -> Result<(BackupId, Manifest)> {
         let disk = &self.disk;
         let before = spot.parts()?;
@@ -320,7 +455,7 @@ impl Vault<'_> {
         if spot.parts()? != before {
             return Err(Failure::SaveChanged);
         }
-        let manifest = Manifest::new(save, files);
+        let manifest = Manifest::new(save, files, in_pieces);
         let id = self.next_id(store)?;
         self.publish(store, &folder, &manifest, id, look)?;
         Ok((id, manifest))
@@ -406,9 +541,35 @@ impl Vault<'_> {
         Ok(new)
     }
 
+    /// Makes the backups that hold any of `digests` the newest of the save, with the best
+    /// match on top, so that retention keeps the version they came from. Leaves out
+    /// `except`.
+    pub fn renew_holders(
+        &self,
+        store: &Folder,
+        location: &Location,
+        digests: &[Digest],
+        except: Option<BackupId>,
+    ) -> io::Result<()> {
+        let mut holders: Vec<_> = read_all(store)?
+            .into_iter()
+            .filter(|(id, manifest)| manifest.save.id == location.id() && Some(*id) != except)
+            .map(|(id, manifest)| {
+                let held = |file: &&StoredFile| digests.contains(&file.digest);
+                (manifest.files.iter().filter(held).count(), id)
+            })
+            .filter(|(matches, _)| *matches > 0)
+            .collect();
+        holders.sort_unstable();
+        for (_, id) in holders {
+            self.renew(store, id)?;
+        }
+        self.disk.sync(store)
+    }
+
     /// Failing only leaves more copies than needed, and the next backup tries again.
     pub fn prune(&self, store: &Folder, location: &Location, protected: &[BackupId]) {
-        let Ok(Backups { backups }) = list_in(store) else {
+        let Ok(Backups { backups, .. }) = list_in(store) else {
             return;
         };
         let save_id = location.id();
@@ -455,14 +616,21 @@ pub fn hold(store: &Folder) -> Result<()> {
 }
 
 /// The newest whole backup with exactly the version in place, so that going back and
-/// forth between two versions does not push out the others.
-fn find_copy(store: &Folder, spot: &Spot) -> Result<Option<(BackupId, Manifest)>> {
+/// forth between two versions does not push out the others. One of a save in pieces never
+/// stands for a good one, nor the other way around.
+pub fn find_copy(
+    store: &Folder,
+    spot: &Spot,
+    in_pieces: bool,
+) -> Result<Option<(BackupId, Manifest)>> {
     let before = spot.parts()?;
     let sizes: Vec<_> = before.iter().map(|(part, m)| (part, m.size)).collect();
     let mut candidates = read_all(store)?;
     candidates.retain(|(_, manifest)| {
         let files = manifest.files.iter().map(|f| (&f.part, f.digest.size));
-        manifest.save.id == spot.location.id() && files.collect::<Vec<_>>() == sizes
+        manifest.in_pieces == in_pieces
+            && manifest.save.id == spot.location.id()
+            && files.collect::<Vec<_>>() == sizes
     });
     if candidates.is_empty() {
         return Ok(None);

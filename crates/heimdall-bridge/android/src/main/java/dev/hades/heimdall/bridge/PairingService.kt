@@ -72,7 +72,7 @@ class PairingService : Service() {
         search?.end()
         port = null
         show(PairingStep.LOOKING)
-        search = AdbSearch(nsdManager(this), AdbSearch.PAIRING) {
+        search = AdbSearch(this, AdbSearch.PAIRING) {
             port = it
             // While a code is being tried, the window closes by itself.
             if (pending != null) showWindow()
@@ -84,8 +84,11 @@ class PairingService : Service() {
     private fun show(step: PairingStep) = Notifications.updatePairing(this, step, problem)
 
     private fun reply(code: String) {
-        // The notification outlived the process that asked.
-        val request = pending ?: return cancel()
+        val request = pending
+        if (request == null) {
+            // Another code is being tried, or the notification outlived the process that asked.
+            return if (running === this) show(PairingStep.PAIRING) else cancel()
+        }
         val window = port
         // Android waits for the notification to change after each reply.
         if (window == null || code.length != CODE_LENGTH) {
@@ -99,6 +102,8 @@ class PairingService : Service() {
     }
 
     private fun cancel() {
+        // With a code being tried there is nobody to answer yet.
+        if (running === this && pending == null) isCancelled = true
         stopNow()
         answerNothing()
     }
@@ -158,11 +163,18 @@ class PairingService : Service() {
         private var pending: CompletableFuture<PairingCode?>? = null
         private var problem: String? = null
 
+        /** For the next [ask] of this same pairing. */
+        private var isCancelled = false
+
         /** Null when the person gave up or took too long. */
         @MainThread
         fun ask(context: Context, why: String?): CompletableFuture<PairingCode?> {
             nsdManager(context) // Fails here, where the person gets to read why.
             answerNothing()
+            if (isCancelled) {
+                isCancelled = false
+                return CompletableFuture.completedFuture(null)
+            }
             val request = CompletableFuture<PairingCode?>()
             pending = request
             problem = why
@@ -185,6 +197,7 @@ class PairingService : Service() {
         @MainThread
         fun end() {
             running?.stopNow()
+            isCancelled = false
             answerNothing()
         }
 

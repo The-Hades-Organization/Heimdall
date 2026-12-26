@@ -11,7 +11,7 @@ use crate::home::BACKUPS_BUTTON;
 use crate::icons::{Icon, draw};
 use crate::panel::{self, Failure, PanelAction};
 use crate::problem::{Problem, ProblemCard, warning_badge};
-use crate::restore::Request;
+use crate::restore::{Errand, Request};
 use crate::text::{self, Current};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,6 +113,20 @@ fn problem(
     })
 }
 
+fn left_behind_note(count: u32) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some(
+            "1 backup antigo não pôde ser lido. Se você desinstalar o app, ele será apagado."
+                .into(),
+        ),
+        _ => Some(format!(
+            "{count} backups antigos não puderam ser lidos. \
+             Se você desinstalar o app, eles serão apagados."
+        )),
+    }
+}
+
 #[component]
 pub fn BackupsScreen(
     /// The save whose details opened this screen.
@@ -191,6 +205,19 @@ pub fn BackupsScreen(
                             .collect_view()}
                     </div>
                 </Show>
+                {move || {
+                    [app.not_moved.get(), left_behind_note(app.left_behind.get())]
+                        .into_iter()
+                        .flatten()
+                        .map(|note| {
+                            view! {
+                                <p class="failure-note body-medium">
+                                    {draw(Icon::Error)} <span>{note}</span>
+                                </p>
+                            }
+                        })
+                        .collect_view()
+                }}
                 <Show when=is_empty>
                     <div class="empty">
                         <h2 class="title-medium">"Nenhum backup ainda"</h2>
@@ -278,7 +305,7 @@ fn BackupRow(backup: Backup, group: Memo<Group>) -> impl IntoView {
                 .snapshot
                 .with_untracked(|s| current(&b.save, s.as_ref(), up_to_date));
             Request {
-                backup_id: b.id.clone(),
+                errand: Errand::Restore(b.id.clone()),
                 save_name: group.with_untracked(|g| g.title.clone()),
                 game: b.save.game,
                 question: Some(text::restore_question(
@@ -342,6 +369,7 @@ mod tests {
                 game: Game::Terraria,
                 folder,
                 interrupted: false,
+                interrupted_saves: Vec::new(),
                 saves,
             }],
         }

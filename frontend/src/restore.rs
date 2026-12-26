@@ -1,16 +1,28 @@
-//! The dialog that confirms a restore, waits for it and explains a failure.
+//! The dialog that confirms a restore, or that a save is good, waits for it and explains a
+//! failure.
 
-use heimdall_types::{Game, RestoreFailure};
+use heimdall_types::{Game, RestoreFailure, Save};
 use leptos::html;
 use leptos::prelude::*;
 
 use crate::app::{App, hold_focus};
 use crate::icons::{Icon, draw};
 
+/// The same words in the notice and in the dialog it opens.
+pub const ACCEPT: &str = "O save está certo";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Errand {
+    /// Puts this backup back in place.
+    Restore(String),
+    /// Takes the save with this id, left in pieces, for a good one.
+    Accept(String),
+}
+
 /// Everything the dialog says, fixed when it opens so a reload cannot change it midway.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
-    pub backup_id: String,
+    pub errand: Errand,
     pub save_name: String,
     pub game: Game,
     /// `None` when undoing, which was already a choice and is not asked again.
@@ -27,11 +39,47 @@ pub enum Stage {
     Failed(RestoreFailure),
 }
 
+impl Request {
+    /// The person says that `save` is good, after seeing it in the game.
+    pub fn accept(save: &Save) -> Self {
+        let game = save.game.name();
+        Self {
+            errand: Errand::Accept(save.id.clone()),
+            save_name: save.name.clone(),
+            game: save.game,
+            question: Some(format!(
+                "Antes, abra o {game} e confira este save. Depois feche o jogo e volte aqui. \
+                 O Heimdall guarda uma cópia e tira o aviso."
+            )),
+        }
+    }
+
+    /// The button that goes on, in the order: asking, running.
+    fn button(&self) -> (Icon, &'static str, &'static str) {
+        match self.errand {
+            Errand::Restore(_) => (Icon::Restore, "Restaurar", "Restaurando"),
+            Errand::Accept(_) => (Icon::Check, ACCEPT, "Guardando"),
+        }
+    }
+}
+
 impl Stage {
     fn text(&self, request: &Request) -> (String, String) {
         let name = &request.save_name;
         let game = request.game.name();
+        let is_accepting = matches!(request.errand, Errand::Accept(_));
         match self {
+            Self::Asking if is_accepting => (
+                format!("{name} está certo?"),
+                request.question.clone().unwrap_or_default(),
+            ),
+            Self::Running | Self::Done if is_accepting => (
+                format!("Guardando uma cópia de {name}"),
+                format!("Não feche o Heimdall nem abra o {game}."),
+            ),
+            Self::Failed(RestoreFailure::Unchanged(reason)) if is_accepting => {
+                ("O aviso continua".into(), reason.clone())
+            }
             Self::Asking => (
                 format!("Restaurar {name}?"),
                 request.question.clone().unwrap_or_default(),
@@ -60,6 +108,7 @@ pub fn RestoreDialog(request: Request) -> impl IntoView {
     let app = expect_context::<App>();
     let dialog = NodeRef::<html::Div>::new();
     hold_focus(dialog);
+    let (icon, ask, doing) = request.button();
     let request = StoredValue::new(request);
     let text = Memo::new(move |_| {
         app.restore_stage
@@ -117,17 +166,17 @@ pub fn RestoreDialog(request: Request) -> impl IntoView {
                             if running.get() {
                                 view! { <i class="spinner"></i> }.into_any()
                             } else {
-                                draw(Icon::Restore).into_any()
+                                draw(icon).into_any()
                             }
                         }}
                         <span>
                             {move || {
                                 if running.get() {
-                                    "Restaurando"
+                                    doing
                                 } else if failed.get() {
                                     "Tentar de novo"
                                 } else {
-                                    "Restaurar"
+                                    ask
                                 }
                             }}
                         </span>
@@ -145,7 +194,7 @@ mod tests {
     #[test]
     fn only_a_failure_that_changed_nothing_can_be_repeated() {
         let request = Request {
-            backup_id: "1".into(),
+            errand: Errand::Restore("1".into()),
             save_name: "Vale Torto".into(),
             game: Game::Terraria,
             question: None,
@@ -166,5 +215,26 @@ mod tests {
             assert_eq!(stage.text(&request), (title.into(), "reason".into()));
             assert_eq!(stage.can_run(), can_run);
         }
+    }
+    #[test]
+    fn accepting_asks_for_a_look_in_the_game_first_and_promises_a_copy() {
+        let request = Request::accept(&Save {
+            id: "a".into(),
+            game: Game::Terraria,
+            kind: heimdall_types::SaveKind::Character,
+            name: "Ravena".into(),
+            saved_at: 1,
+            size: 1,
+            details: None,
+            warning: None,
+        });
+        let (title, text) = Stage::Asking.text(&request);
+        assert_eq!(title, "Ravena está certo?");
+        for part in ["abra o Terraria", "feche o jogo", "guarda uma cópia"] {
+            assert!(text.contains(part), "{part}");
+        }
+        let failed = Stage::Failed(RestoreFailure::Unchanged("reason".into()));
+        assert_eq!(failed.text(&request).0, "O aviso continua");
+        assert!(failed.can_run());
     }
 }

@@ -185,6 +185,13 @@ async fn conduct(desk: &impl Desk) -> Result<bool, String> {
     }
 }
 
+/// Makes the key, which takes a while. Until [`pair`] is waiting for the code the person
+/// must stay in the app, or Android refuses the notification that takes it.
+#[tauri::command]
+pub async fn prepare_pairing(app: AppHandle) -> Result<(), String> {
+    pairing_key(&app).await.map(drop)
+}
+
 /// `false` when the person gave up.
 #[tauri::command]
 pub async fn pair(
@@ -196,17 +203,18 @@ pub async fn pair(
     let bridge = app.state::<Bridge<Wry>>();
     let result = pair_with_a_key(&app, &bridge).await;
     let is_paired = result == Ok(true);
+    // Before the end of the pairing, whose service keeps Android from freezing the app.
+    if is_paired {
+        grant(&app, &access).await;
+    }
     let payload = json!({ "paired": is_paired });
     if let Err(error) = bridge.call::<()>("endPairing", payload).await {
         eprintln!("adb: end of the pairing: {error:?}");
     }
-    if is_paired {
-        grant(&app, &access).await;
-    }
     result
 }
 
-async fn pair_with_a_key(app: &AppHandle, bridge: &Bridge<Wry>) -> Result<bool, String> {
+async fn pairing_key(app: &AppHandle) -> Result<(KeyStore, Key), String> {
     let store = key_store(app)?;
     // Making a key would hold back everything else on this thread.
     let making = tauri::async_runtime::spawn_blocking(move || {
@@ -218,6 +226,11 @@ async fn pair_with_a_key(app: &AppHandle, bridge: &Bridge<Wry>) -> Result<bool, 
         NO_KEY
     })?;
     let key = key.map_err(|error| explain(&error))?;
+    Ok((store, key))
+}
+
+async fn pair_with_a_key(app: &AppHandle, bridge: &Bridge<Wry>) -> Result<bool, String> {
+    let (store, key) = pairing_key(app).await?;
     let is_paired = conduct(&Window { bridge, key: &key }).await?;
     if is_paired {
         store.confirm(&key).map_err(|error| explain(&error))?;

@@ -19,11 +19,13 @@ use std::time::SystemTime;
 
 use heimdall_types::{Backups, Game, RestoreFailure, Restored};
 
-pub use pending::is_settled;
+pub use pending::{is_settled, unsettled, unsettled_saves};
 
+use crate::log;
 use disk::Disk;
-use failure::Failure;
+use failure::{Failure, still_in_pieces};
 use processes::Processes;
+use replace::Hopeless;
 use vault::Vault;
 
 /// Where the backups live on the phone, out of what uninstalling the app deletes.
@@ -31,24 +33,53 @@ use vault::Vault;
 pub const STORE: &str = "/sdcard/Documents/Heimdall/backups";
 
 /// Where they lived until 0.3.
-const OLD_STORE: &str = "/sdcard/Android/data/dev.hades.heimdall/files/backups";
+pub const OLD_STORE: &str = "/sdcard/Android/data/dev.hades.heimdall/files/backups";
 
 /// Copies kept per save; the oldest goes first.
 pub const KEPT_PER_SAVE: usize = 10;
 
-/// Moves the backups left by earlier versions, and a restore left pending, to
-/// [`STORE`]. Costs next to nothing without them.
+/// What [`adopt_old_store`] could not do.
+#[derive(Debug)]
+pub struct Unadopted {
+    /// Games whose restore was left halfway by an earlier version. Empty when it may be
+    /// just under way.
+    pub games: Vec<Game>,
+    /// Ready for the person to read.
+    pub reason: String,
+}
+
+/// Moves the backups left by earlier versions in `old`, and a restore left pending, to
+/// `store`. Costs next to nothing without them. Returns how many backups cannot be read:
+/// those stay in the old folder, and each call tries again.
 ///
-/// To be called before anything else that uses the store. On an error, ready for
-/// the person to read, whatever was not moved is still in the old folder, where
-/// nothing else looks: only reading the saves should go on.
-pub fn adopt_old_store() -> Result<(), String> {
-    system(Path::new(crate::saves::ROOT), Path::new(STORE))
-        .adopt(Path::new(OLD_STORE))
-        .map_err(|failure| {
-            eprintln!("adopt: {failure:?}");
-            failure.message_for_adoption()
-        })
+/// To be called before anything else that uses the store. On an error, whatever was not
+/// moved is still in the old folder, where nothing else looks: only reading the saves
+/// should go on.
+pub fn adopt_old_store(root: &Path, store: &Path, old: &Path) -> Result<usize, Unadopted> {
+    adopt(root, store, old, Hopeless::Leave)
+}
+
+/// As above, before restoring, which is the way out when a journal in `store` that is of
+/// no use anymore blocks the one in `old`.
+pub fn adopt_to_restore(root: &Path, store: &Path, old: &Path) -> Result<usize, Unadopted> {
+    adopt(root, store, old, Hopeless::Forget)
+}
+
+fn adopt(root: &Path, store: &Path, old: &Path, hopeless: Hopeless) -> Result<usize, Unadopted> {
+    let failure = match system(root, store).adopt(old, hopeless) {
+        Ok(left) => return Ok(left),
+        Err(failure) => failure,
+    };
+    log(&format!("adopt: {failure:?}"));
+    let games = match failure {
+        Failure::Busy => Vec::new(),
+        _ => unsettled(root, &[store, old]),
+    };
+    let mut reason = failure.message_for_adoption();
+    if !games.is_empty() {
+        reason = still_in_pieces(&reason);
+    }
+    Err(Unadopted { games, reason })
 }
 
 /// The error is ready for the person to read.
@@ -68,6 +99,20 @@ pub fn restore(root: &Path, store: &Path, id: &str) -> Result<Restored, RestoreF
     system(root, store).restore(id).map_err(|failure| {
         let reason = failure.message("restaurar");
         if failure.keeps_the_save() {
+            RestoreFailure::Unchanged(reason)
+        } else {
+            RestoreFailure::Unsure(reason)
+        }
+    })
+}
+
+/// Takes the word of the person that the save `save_id`, left in pieces by a restore, is
+/// good. Keeps a copy of it first.
+pub fn accept(root: &Path, store: &Path, save_id: &str) -> Result<(), RestoreFailure> {
+    system(root, store).accept(save_id).map_err(|failure| {
+        let reason = failure.message("guardar uma cópia do save");
+        // Nothing else here touches the save, so it can be asked for again.
+        if failure.keeps_the_save() || matches!(failure, Failure::OverPieces(_)) {
             RestoreFailure::Unchanged(reason)
         } else {
             RestoreFailure::Unsure(reason)

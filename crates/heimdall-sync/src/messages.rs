@@ -56,10 +56,10 @@ pub const DIFFERENT: &str = "O save foi copiado, mas não ficou igual ao do outr
      backups. Compare de novo.";
 pub const UNCHECKED: &str = "O save foi copiado, mas não deu para conferir se ficou igual. Compare \
      de novo antes de jogar.";
-pub const INSTALL_TOO_SLOW: &str = "O Shizuku demorou demais e o Heimdall não sabe se o save foi \
-     trocado. Confira se o Shizuku está ativo e compare de novo antes de jogar.";
-pub const TOO_SLOW: &str = "O Shizuku demorou demais para responder. Confira se ele está ativo e \
-     compare de novo.";
+pub const INSTALL_TOO_SLOW: &str = "A gravação do save está demorando mais que o normal e pode \
+     ainda estar em andamento. Espere um minuto e compare de novo antes de jogar.";
+pub const TOO_SLOW: &str =
+    "A leitura dos saves demorou demais. Espere um minuto e compare de novo.";
 
 pub fn not_found(name: &str) -> String {
     format!(

@@ -62,14 +62,18 @@ pub struct Manifest {
     version: u32,
     pub save: Save,
     pub files: Vec<StoredFile>,
+    /// The files may be of two versions, mixed by a restore that died halfway.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_pieces: bool,
 }
 
 impl Manifest {
-    pub fn new(save: Save, files: Vec<StoredFile>) -> Self {
+    pub fn new(save: Save, files: Vec<StoredFile>, in_pieces: bool) -> Self {
         Self {
             version: VERSION,
             save,
             files,
+            in_pieces,
         }
     }
 
@@ -136,6 +140,9 @@ impl Manifest {
             save.details = None;
             save.warning = Some(Warning::UnknownFormat);
         }
+        if self.in_pieces {
+            save.warning = Some(Warning::Incomplete);
+        }
         Backup {
             id: id.to_string(),
             created_at: id.0,
@@ -153,6 +160,9 @@ pub struct Journal {
     save_id: String,
     pub makes_folder: bool,
     pub changes: Vec<Change>,
+    /// The version coming in is a copy of a save in pieces.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_pieces: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -163,12 +173,18 @@ pub struct Change {
 }
 
 impl Journal {
-    pub fn new(location: &Location, makes_folder: bool, changes: Vec<Change>) -> Self {
+    pub fn new(
+        location: &Location,
+        makes_folder: bool,
+        changes: Vec<Change>,
+        in_pieces: bool,
+    ) -> Self {
         Self {
             version: VERSION,
             save_id: location.id(),
             makes_folder,
             changes,
+            in_pieces,
         }
     }
 
@@ -181,9 +197,13 @@ impl Journal {
 
     pub fn write(&self, disk: &Disk, store: &Folder, game: Game) -> io::Result<()> {
         const DRAFT: &str = ".pending-draft";
-        write(disk, store, DRAFT, self, Look::default())?;
+        self.write_as(disk, store, DRAFT)?;
         disk.rename(store, DRAFT, Self::name(game))?;
         disk.sync(store)
+    }
+
+    pub fn write_as(&self, disk: &Disk, folder: &Folder, name: &str) -> io::Result<()> {
+        write(disk, folder, name, self, Look::default())
     }
 
     pub fn exists(store: &Folder, game: Game) -> io::Result<bool> {
@@ -191,10 +211,18 @@ impl Journal {
     }
 
     pub fn read(store: &Folder, game: Game) -> io::Result<(Self, Location)> {
-        let journal: Self = read(store, Self::name(game))?;
+        let (journal, location) = Self::read_as(store, Self::name(game))?;
+        if location.game() == game {
+            Ok((journal, location))
+        } else {
+            Err(invalid("journal"))
+        }
+    }
+
+    pub fn read_as(folder: &Folder, name: &str) -> io::Result<(Self, Location)> {
+        let journal: Self = read(folder, name)?;
         let location = Location::parse(&journal.save_id).ok_or_else(|| invalid("save id"))?;
         if journal.version != VERSION
-            || location.game() != game
             || !are_valid(&location, journal.changes.iter().map(|change| &change.part))
         {
             return Err(invalid("journal"));

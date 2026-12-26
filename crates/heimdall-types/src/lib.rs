@@ -152,6 +152,10 @@ pub struct GameSaves {
     /// A restore of this game died halfway and is still pending.
     #[serde(default)]
     pub interrupted: bool,
+    /// Ids of the saves it may have left in pieces. Empty with `interrupted` when nothing
+    /// tells which.
+    #[serde(default)]
+    pub interrupted_saves: Vec<String>,
     /// Newest first, with characters before worlds.
     pub saves: Vec<Save>,
 }
@@ -183,6 +187,12 @@ pub struct Backup {
 #[serde(rename_all = "camelCase", default)]
 pub struct Backups {
     pub backups: Vec<Backup>,
+    /// Backups that could not be read to leave the app's own folder, which Android
+    /// deletes with the app.
+    pub left_behind: u32,
+    /// Why the backups of an earlier version are not all here, ready for the person to
+    /// read.
+    pub not_moved: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -315,6 +325,8 @@ pub enum Request {
     Backups,
     /// Answers `Reply<Restored>`.
     Restore { backup_id: String },
+    /// The person says that a save left in pieces is good. Answers `Reply<()>`.
+    Accept { save_id: String },
     /// Answers `Reply<Catalog>`.
     Catalog,
     /// Copies a save to the outbox. Answers `Reply<Parcel>`.

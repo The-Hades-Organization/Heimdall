@@ -3,7 +3,7 @@
 pub mod link;
 pub mod shortcuts;
 
-use heimdall_types::{Action, Backup, Backups, Colors, RestoreFailure, Restored, Snapshot, Status};
+use heimdall_types::{Action, Backups, Colors, RestoreFailure, Restored, Snapshot, Status};
 use leptos::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -27,6 +27,7 @@ const OUTSIDE_APP: &str = "Abra o Heimdall no celular.";
 const UNEXPECTED_REPLY: &str = "O Heimdall não entendeu a resposta. Atualize o app.";
 const TOOK_TOO_LONG: &str = "A resposta demorou demais.";
 const RESTORE_UNKNOWN: &str = "O Heimdall ficou sem resposta e não sabe se a restauração terminou. Confira o save na lista antes de abrir o jogo.";
+const ACCEPT_UNKNOWN: &str = "O Heimdall ficou sem resposta e não sabe se terminou. Atualize a lista e confira se o aviso continua.";
 
 enum CallError {
     /// The error of the command, in the shape it has in the app.
@@ -63,12 +64,12 @@ impl From<CallError> for String {
 }
 
 /// Without a clear answer, the save may or may not have changed.
-fn restore_failure(error: CallError) -> RestoreFailure {
-    let unknown = || RestoreFailure::Unsure(RESTORE_UNKNOWN.into());
+fn change_failure(error: CallError, unknown: &str) -> RestoreFailure {
+    let unknown = || RestoreFailure::Unsure(unknown.into());
     match error {
         CallError::Refused(reason) => serde_wasm_bindgen::from_value(reason.clone())
             .unwrap_or_else(|_| {
-                log("restore", &reason);
+                log("change of a save", &reason);
                 unknown()
             }),
         CallError::Outside => RestoreFailure::Unchanged(OUTSIDE_APP.into()),
@@ -162,13 +163,16 @@ pub async fn read_saves() -> Result<Snapshot, String> {
 }
 
 /// Newest copy first.
-pub async fn backups() -> Result<Vec<Backup>, String> {
+pub async fn backups() -> Result<Backups, String> {
     #[cfg(feature = "samples")]
     if !in_app() {
-        return crate::samples::backups().await;
+        return crate::samples::backups().await.map(|backups| Backups {
+            backups,
+            left_behind: crate::samples::left_behind(),
+            not_moved: None,
+        });
     }
-    let reply: Backups = call("backups", NoArgs {}, Some(TIMEOUT_MS)).await?;
-    Ok(reply.backups)
+    Ok(call("backups", NoArgs {}, Some(TIMEOUT_MS)).await?)
 }
 
 pub async fn restore(id: String) -> Result<Restored, RestoreFailure> {
@@ -182,7 +186,31 @@ pub async fn restore(id: String) -> Result<Restored, RestoreFailure> {
     }
     call("restore", Args { id }, Some(RESTORE_TIMEOUT_MS))
         .await
-        .map_err(restore_failure)
+        .map_err(|error| change_failure(error, RESTORE_UNKNOWN))
+}
+
+/// The person says that the save `id`, left in pieces, is good.
+pub async fn accept(id: String) -> Result<(), RestoreFailure> {
+    #[derive(Serialize)]
+    struct Args {
+        id: String,
+    }
+    #[cfg(feature = "samples")]
+    if !in_app() {
+        return crate::samples::accept().await;
+    }
+    call("accept", Args { id }, Some(RESTORE_TIMEOUT_MS))
+        .await
+        .map_err(|error| change_failure(error, ACCEPT_UNKNOWN))
+}
+
+/// The person must not leave the app before this ends.
+pub async fn prepare_pairing() -> Result<(), String> {
+    #[cfg(feature = "samples")]
+    if !in_app() {
+        return Ok(());
+    }
+    Ok(call("prepare_pairing", NoArgs {}, None).await?)
 }
 
 /// Pairs with the Android of this phone. `false` when the person gave up.

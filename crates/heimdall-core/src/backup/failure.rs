@@ -16,6 +16,8 @@ pub enum Failure {
     /// Names that the phone's storage would take for the same file.
     NamesCollide,
     SaveNotFound,
+    /// Without its main file, the save cannot be declared good.
+    IncompleteSave,
     SaveChanged,
     SavesFolderMissing(Game),
     GameOpen(Game),
@@ -32,6 +34,10 @@ pub enum Failure {
     },
     /// A previous restore died halfway and could not be undone.
     Interrupted(Game),
+    /// It changed nothing, but what is in place is a save in pieces.
+    OverPieces(Box<Self>),
+    /// A previous restore was finished or undone just now, but this one failed.
+    Settled(Game),
     /// A previous restore died halfway, and the disk refused to finish or undo it.
     Pending(
         Game,
@@ -52,13 +58,19 @@ impl Failure {
     pub fn keeps_the_save(&self) -> bool {
         match self {
             // What holds the store may be another restore of the same save.
-            Self::Busy | Self::NotUndone { .. } | Self::Interrupted(_) | Self::Pending(..) => false,
+            Self::Busy
+            | Self::NotUndone { .. }
+            | Self::OverPieces(_)
+            | Self::Interrupted(_)
+            | Self::Settled(_)
+            | Self::Pending(..) => false,
             Self::StoreUnavailable
             | Self::UnknownBackup
             | Self::DamagedBackup
             | Self::IncompleteBackup
             | Self::NamesCollide
             | Self::SaveNotFound
+            | Self::IncompleteSave
             | Self::SaveChanged
             | Self::SavesFolderMissing(_)
             | Self::GameOpen(_)
@@ -76,6 +88,7 @@ impl Failure {
             | Self::NotUndone { game, .. }
             | Self::Interrupted(game)
             | Self::Pending(game, _) => Some(*game),
+            Self::OverPieces(failure) => failure.pending_game(),
             Self::Busy
             | Self::StoreUnavailable
             | Self::UnknownBackup
@@ -83,9 +96,11 @@ impl Failure {
             | Self::IncompleteBackup
             | Self::NamesCollide
             | Self::SaveNotFound
+            | Self::IncompleteSave
             | Self::SaveChanged
             | Self::SavesFolderMissing(_)
             | Self::Disk(_)
+            | Self::Settled(_)
             | Self::Undone => None,
         }
     }
@@ -112,9 +127,8 @@ impl Failure {
                            tente de novo."
                 .into(),
             Self::StoreUnavailable => {
-                "Não deu para abrir a pasta de backups, Documents/Heimdall/backups. Nada foi \
-                 alterado. Se houver um arquivo com um desses nomes no lugar da pasta, mude o \
-                 nome dele e tente de novo."
+                "Não deu para abrir a pasta de backups, Documents/Heimdall/backups. Se houver um \
+                 arquivo com um desses nomes no lugar da pasta, mude o nome dele e tente de novo."
                     .into()
             }
             Self::UnknownBackup => "Esse backup não existe mais ou está danificado. Nada foi \
@@ -137,6 +151,12 @@ impl Failure {
             Self::SaveNotFound => "Esse save não está mais no celular. Nada foi alterado. \
                                    Atualize a lista de saves."
                 .into(),
+            Self::IncompleteSave => {
+                "Falta o arquivo principal deste save, e o jogo não o abriria. Restaure um backup \
+                 dele ou apague-o no jogo."
+                    .into()
+            }
+            Self::OverPieces(failure) => still_in_pieces(&failure.message(action)),
             Self::SaveChanged => "O save mudou durante a cópia. Nada foi alterado. Feche o jogo e \
                                   tente de novo."
                 .into(),
@@ -181,8 +201,13 @@ impl Failure {
                 game.name()
             ),
             Self::Interrupted(game) => format!(
-                "Uma restauração do {} parou no meio, e o save pode estar incompleto. A versão \
-                 anterior está na lista de backups: restaure-a.",
+                "Uma restauração do {} parou no meio, e o save pode estar incompleto. Não abra o \
+                 jogo. Na lista de saves, restaure um backup dele ou diga que ele está certo.",
+                game.name()
+            ),
+            Self::Settled(game) => format!(
+                "Uma restauração anterior do {} tinha parado no meio e foi resolvida agora, mas a \
+                 nova falhou. Confira o save na lista e tente de novo.",
                 game.name()
             ),
             Self::Pending(game, _) => format!(
@@ -191,6 +216,17 @@ impl Failure {
                 game.name()
             ),
         }
+    }
+}
+
+/// Beside a save in pieces, "nothing changed" would pass for "all is well".
+pub fn still_in_pieces(message: &str) -> String {
+    const STATE: &str = "O save continua incompleto.";
+    let told = message.replace("Nada foi alterado.", STATE);
+    if told.contains(STATE) {
+        told
+    } else {
+        format!("{told} {STATE}")
     }
 }
 

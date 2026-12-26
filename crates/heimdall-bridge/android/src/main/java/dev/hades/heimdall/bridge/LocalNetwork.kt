@@ -1,6 +1,7 @@
 package dev.hades.heimdall.bridge
 
 import android.content.Context
+import android.content.res.Configuration
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -20,8 +21,29 @@ import java.util.concurrent.CompletableFuture
 private const val NO_NETWORK_SERVICE =
     "O Android não respondeu ao pedido de rede. Reinicie o celular e tente de novo."
 
+/** Takes the place of one that got stuck. Only for the main thread, like the two below. */
+private var freshManager: NsdManager? = null
+
+@MainThread
 internal fun nsdManager(context: Context): NsdManager =
-    context.getSystemService(NsdManager::class.java) ?: throw ReadableFailure(NO_NETWORK_SERVICE)
+    freshManager
+        ?: context.applicationContext.getSystemService(NsdManager::class.java)
+        ?: throw ReadableFailure(NO_NETWORK_SERVICE)
+
+/**
+ * Before Android 14, a manager resolves one service at a time, with no time limit and
+ * no way to stop: a service that is gone would hold back all the next ones. Android
+ * keeps one manager for each context, so a new context brings a new one.
+ */
+@MainThread
+internal fun replaceStuck(context: Context, stuck: NsdManager) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+    if (nsdManager(context) !== stuck) return
+    Log.i(LOG_TAG, "A resolution got stuck")
+    freshManager = context.applicationContext
+        .createConfigurationContext(Configuration())
+        .getSystemService(NsdManager::class.java)
+}
 
 /** Of a service already resolved. */
 internal fun NsdServiceInfo.addresses(): List<InetAddress> =
@@ -198,6 +220,7 @@ internal class LocalNetwork(private val context: Context) {
     ) : NsdManager.DiscoveryListener {
         val addresses = CompletableFuture<List<String>>()
         private var resolving = false
+        private var resolver: NsdManager? = null
         private val giveUp = Runnable { end(emptyList()) }
 
         @MainThread
@@ -215,6 +238,7 @@ internal class LocalNetwork(private val context: Context) {
         private fun close() {
             mainHandler.removeCallbacks(giveUp)
             searches.remove(this)
+            resolver?.let { replaceStuck(context, it) }
             try {
                 discovery.stopServiceDiscovery(this)
             } catch (e: IllegalArgumentException) {
@@ -238,16 +262,22 @@ internal class LocalNetwork(private val context: Context) {
             val listener = object : NsdManager.ResolveListener {
                 override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                     val found = reachable(serviceInfo)
-                    mainHandler.post { if (found.isEmpty()) retry(service) else end(found) }
+                    mainHandler.post {
+                        resolver = null
+                        if (found.isEmpty()) retry(service) else end(found)
+                    }
                 }
 
                 override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
                     Log.i(LOG_TAG, "Could not resolve the other phone: error $errorCode")
-                    mainHandler.post { retry(service) }
+                    mainHandler.post {
+                        resolver = null
+                        retry(service)
+                    }
                 }
             }
             @Suppress("DEPRECATION") // The replacement does not exist before Android 14.
-            discovery.resolveService(service, listener)
+            discovery().also { resolver = it }.resolveService(service, listener)
         }
 
         /** Older versions resolve one service at a time and refuse the rest. */

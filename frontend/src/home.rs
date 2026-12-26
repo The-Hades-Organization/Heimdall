@@ -12,6 +12,7 @@ use crate::icons::{Icon, draw};
 use crate::outlook::{BadgeTone, Mark};
 use crate::panel::{self, Group, Panel, PanelAction, Progress, Shape, Tone};
 use crate::problem::warning_badge;
+use crate::restore::{ACCEPT, Request};
 use crate::{bridge, clock, text};
 
 /// Takes focus back when the Backups screen closes.
@@ -176,6 +177,11 @@ fn GroupContent(group: Memo<Group>) -> impl IntoView {
                 />
             </ul>
         </Show>
+        <For
+            each=move || group.with(|g| g.interrupted.clone())
+            key=|save| save.id.clone()
+            children=move |save| view! { <InterruptedNote save /> }
+        />
         {move || {
             group
                 .with(|g| g.notice)
@@ -197,6 +203,46 @@ fn GroupContent(group: Memo<Group>) -> impl IntoView {
                 </span>
             </div>
         </Show>
+    }
+}
+
+/// Which save a restore left in pieces, and the two ways out.
+#[component]
+fn InterruptedNote(save: Save) -> impl IntoView {
+    let app = expect_context::<App>();
+    let text = panel::interrupted_text(&save);
+    let save = StoredValue::new(save);
+    let has_backup = Memo::new(move |_| {
+        app.backups.with(|backups| {
+            save.with_value(|save| backups.iter().flatten().any(|b| b.save.id == save.id))
+        })
+    });
+    view! {
+        <div class="item note">
+            <p class="body-large">{panel::INTERRUPTED.0}</p>
+            <p class="body-medium">{text}</p>
+            <div class="ways-out">
+                <Show when=move || has_backup.get()>
+                    <button
+                        class="text-button label-large pressable"
+                        on:click=move |_| {
+                            app.open(Layer::Backups(Some(save.with_value(|s| s.id.clone()))));
+                        }
+                    >
+                        {draw(Icon::Restore)}
+                        <span>"Restaurar um backup"</span>
+                    </button>
+                </Show>
+                <button
+                    class="text-button label-large pressable"
+                    aria-haspopup="dialog"
+                    on:click=move |_| app.ask_restore(save.with_value(Request::accept))
+                >
+                    {draw(Icon::Check)}
+                    <span>{ACCEPT}</span>
+                </button>
+            </div>
+        </div>
     }
 }
 

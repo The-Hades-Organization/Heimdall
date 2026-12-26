@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use heimdall_types::{Action, Backup, Game, Glance, SETUP_STEPS, Snapshot, Status};
+use heimdall_types::{Action, Backup, Backups, Game, Glance, SETUP_STEPS, Snapshot, Status};
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
@@ -16,7 +16,7 @@ use crate::link::{COPY_CONTINUES, Link};
 use crate::outlook::{Outlook, Phase};
 use crate::pairing::{MenuPopup, Pairing, UnpairDialog};
 use crate::panel::{self, Failure, Panel, PanelAction};
-use crate::restore::{Request, RestoreDialog, Stage};
+use crate::restore::{Errand, Request, RestoreDialog, Stage};
 use crate::setup::{CodePairing, Setup};
 use crate::sheet::Sheets;
 use crate::shortcuts::Tap;
@@ -91,6 +91,10 @@ pub struct App {
     pub failure: RwSignal<Option<Failure>>,
     /// `None` until the first read that works.
     pub backups: RwSignal<Option<Vec<Backup>>>,
+    /// How many old ones Android would delete with the app.
+    pub left_behind: RwSignal<u32>,
+    /// Why some old ones are not in the list.
+    pub not_moved: RwSignal<Option<String>>,
     pub backups_failure: RwSignal<Option<String>>,
     /// The user asked for a reload and the backups have not arrived yet.
     pub backups_busy: RwSignal<bool>,
@@ -140,6 +144,8 @@ impl App {
             snapshot,
             failure,
             backups: RwSignal::new(None),
+            left_behind: RwSignal::new(0),
+            not_moved: RwSignal::new(None),
             backups_failure: RwSignal::new(None),
             backups_busy: RwSignal::new(false),
             restore_stage: RwSignal::new(Stage::default()),
@@ -347,9 +353,15 @@ impl App {
         matches!(untrack(|| self.screen()), Screen::Backups(_))
     }
 
-    fn receive_backups(self, backups: Result<Vec<Backup>, String>) {
+    fn receive_backups(self, backups: Result<Backups, String>) {
         match backups {
-            Ok(backups) => {
+            Ok(Backups {
+                backups,
+                left_behind,
+                not_moved,
+            }) => {
+                self.left_behind.set(left_behind);
+                self.not_moved.set(not_moved);
                 self.backups.set(Some(backups));
                 self.backups_failure.set(None);
             }
@@ -517,8 +529,13 @@ impl App {
             return;
         }
         self.dismiss_notice();
-        self.code_pairing.set(CodePairing::Waiting);
+        self.code_pairing.set(CodePairing::Preparing);
         spawn_local(async move {
+            if let Err(reason) = bridge::prepare_pairing().await {
+                self.code_pairing.set(CodePairing::Failed(reason));
+                return;
+            }
+            self.code_pairing.set(CodePairing::Waiting);
             let next = match bridge::pair().await {
                 Ok(true) => CodePairing::Checking,
                 Ok(false) => CodePairing::Idle,
@@ -597,11 +614,15 @@ impl App {
         }
         self.restore_stage.set(Stage::Running);
         spawn_local(async move {
-            match bridge::restore(request.backup_id.clone()).await {
-                Ok(restored) => {
+            let result = match &request.errand {
+                Errand::Restore(id) => bridge::restore(id.clone()).await.map(|r| r.replaced),
+                Errand::Accept(id) => bridge::accept(id.clone()).await.map(|()| None),
+            };
+            match result {
+                Ok(replaced) => {
                     self.restore_stage.set(Stage::Done);
                     self.close();
-                    self.notify_restored(request, restored.replaced);
+                    self.notify_restored(request, replaced);
                 }
                 Err(failure) => self.restore_stage.set(Stage::Failed(failure)),
             }
@@ -612,6 +633,10 @@ impl App {
 
     fn notify_restored(self, request: Request, replaced: Option<String>) {
         let name = &request.save_name;
+        if matches!(request.errand, Errand::Accept(_)) {
+            self.notify(format!("Aviso de {name} resolvido"));
+            return;
+        }
         if request.question.is_none() {
             self.notify(format!("Restauração de {name} desfeita"));
             return;
@@ -619,7 +644,7 @@ impl App {
         self.show_notice(Notice {
             text: format!("Backup de {name} restaurado"),
             undo: replaced.map(|backup_id| Request {
-                backup_id,
+                errand: Errand::Restore(backup_id),
                 question: None,
                 ..request
             }),

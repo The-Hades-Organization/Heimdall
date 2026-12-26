@@ -136,7 +136,7 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
         val port = if (WirelessDebugging.isOn(context) == false) {
             CompletableFuture.completedFuture<Int?>(null)
         } else {
-            AdbSearch.findPort(nsdManager(context))
+            AdbSearch.findPort(context)
         }
         respond(invoke, port) { invoke.resolve(JSObject().put("port", it ?: JSONObject.NULL)) }
     }

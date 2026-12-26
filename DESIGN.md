@@ -56,6 +56,7 @@ Principal, preparo, pareamento, progresso e avisos são telas de passagem: uma m
 | Não chegou | a cópia falhou |
 | Vira backup | a versão que será substituída |
 | Mais novo | salvo por último |
+| O save está certo | a pessoa conferiu no jogo um save que uma restauração deixou pela metade; o Heimdall guarda uma cópia e tira o aviso |
 | Parear com código | o Heimdall com o Android deste celular |
 | Parear este celular | o mesmo, de novo, a partir do painel. "Parear" com QR é sempre com o outro celular |
 
@@ -134,7 +135,7 @@ Material Symbols Rounded, peso 500. Uma ação tem sempre o mesmo ícone.
 | Escolher versão | `call_split` |
 | Procurar ou verificar de novo | `refresh` |
 | Parar | `stop` |
-| Já fechei, manter | `check` |
+| Já fechei, manter, o save está certo | `check` |
 | Abrir outro app ou tela do sistema | `open_in_new` |
 | Backups, vira backup | `history` |
 | Restaurar | `settings_backup_restore` |

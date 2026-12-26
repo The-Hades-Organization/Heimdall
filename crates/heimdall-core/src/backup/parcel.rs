@@ -61,7 +61,7 @@ impl Vault<'_> {
             self.disk.remove(&outbox, &name).ok();
         }
 
-        let (id, manifest) = self.copy_save(&outbox, &spot, SHARED)?;
+        let (id, manifest) = self.copy_save(&outbox, &spot, SHARED, spot.is_in_pieces()?)?;
         let id = id.to_string();
         let parcel = self.describe(&outbox, &id, &location, &manifest);
         if parcel.is_err() {
@@ -79,7 +79,7 @@ impl Vault<'_> {
         manifest: &Manifest,
     ) -> Result<Parcel> {
         let folder = outbox.subfolder(id.as_bytes())?;
-        if !is_whole(&folder, location, manifest) {
+        if manifest.in_pieces || !is_whole(&folder, location, manifest) {
             return Err(Refusal::IncompleteSave);
         }
         // Opened during the copy, it may be about to write a newer version.
@@ -143,7 +143,7 @@ impl Vault<'_> {
         if manifest.save.id != save_id {
             return Err(Refusal::OtherSave);
         }
-        if !is_whole(&source, &location, &manifest) {
+        if manifest.in_pieces || !is_whole(&source, &location, &manifest) {
             return Err(Refusal::DamagedParcel);
         }
         let replacement = Replacement {

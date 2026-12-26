@@ -203,6 +203,7 @@ mod tests {
                 game: Game::Stardew,
                 folder,
                 interrupted: false,
+                interrupted_saves: Vec::new(),
                 saves: vec![save("a"); saves],
             }],
         };

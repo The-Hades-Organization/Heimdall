@@ -20,6 +20,8 @@ const PAIRING_STEP: usize = SETUP_STEPS - 1;
 pub enum CodePairing {
     #[default]
     Idle,
+    /// Not yet the time to leave the app.
+    Preparing,
     /// The person is after the code, probably outside the app.
     Waiting,
     /// Paired; the next status tells whether the phone answers.
@@ -30,7 +32,7 @@ pub enum CodePairing {
 
 impl CodePairing {
     pub fn is_running(&self) -> bool {
-        matches!(self, Self::Waiting | Self::Checking)
+        matches!(self, Self::Preparing | Self::Waiting | Self::Checking)
     }
 }
 
@@ -287,7 +289,10 @@ fn PairingStep(step: Memo<Step>) -> impl IntoView {
     let failure = move || {
         app.code_pairing.with(|pairing| match pairing {
             CodePairing::Failed(reason) => Some(reason.clone()),
-            CodePairing::Idle | CodePairing::Waiting | CodePairing::Checking => None,
+            CodePairing::Idle
+            | CodePairing::Preparing
+            | CodePairing::Waiting
+            | CodePairing::Checking => None,
         })
     };
     let no_answer = Memo::new(move |_| {
@@ -302,6 +307,12 @@ fn PairingStep(step: Memo<Step>) -> impl IntoView {
                         view! { <p class="failure-note body-medium">{draw(Icon::Error)} <span>{reason}</span></p> }
                     })
             }}
+            <Show when=move || app.code_pairing.with(|p| *p == CodePairing::Preparing)>
+                <p class="under-way title-medium">
+                    <i class="spinner"></i>
+                    "Preparando o pareamento"
+                </p>
+            </Show>
             <Show when=move || app.code_pairing.with(|p| *p == CodePairing::Checking)>
                 <p class="under-way title-medium">
                     <i class="spinner"></i>

@@ -24,6 +24,9 @@ const UNREADABLE_LIST: &str =
 const UNREADABLE_RESTORE: &str = "O Heimdall não entendeu a resposta da restauração e não sabe se \
      ela terminou. Confira o save na lista antes de abrir o jogo.";
 
+const UNREADABLE_ACCEPT: &str = "O Heimdall não entendeu a resposta e não sabe se terminou. \
+     Atualize a lista e confira se o aviso continua.";
+
 /// JSON of the `Reply` to a request, from the program with the shell uid.
 async fn ask(app: &AppHandle, request: &Request) -> Result<String, Failure> {
     let phone = ThisPhone::new(app).map_err(Failure::NotStarted)?;
@@ -69,6 +72,13 @@ async fn restore(app: AppHandle, id: String) -> Result<Restored, RestoreFailure>
     parse_restored(ask(&app, &Request::Restore { backup_id: id }).await)
 }
 
+/// The person says that a save left in pieces is good.
+#[tauri::command]
+async fn accept(app: AppHandle, id: String) -> Result<(), RestoreFailure> {
+    let answer = ask(&app, &Request::Accept { save_id: id }).await;
+    parse_change(answer, UNREADABLE_ACCEPT)
+}
+
 #[tauri::command]
 async fn colors(bridge: State<'_, Bridge<Wry>>) -> Result<Colors, String> {
     Ok(bridge.call("colors", ()).await?)
@@ -93,15 +103,23 @@ fn parse_or<T: DeserializeOwned>(json: &str, unreadable: &str) -> Result<T, Stri
 }
 
 fn parse_restored(json: Result<String, Failure>) -> Result<Restored, RestoreFailure> {
+    parse_change(json, UNREADABLE_RESTORE)
+}
+
+/// For what may change a save. `unreadable` is as in [`parse_or`].
+fn parse_change<T: DeserializeOwned>(
+    json: Result<String, Failure>,
+    unreadable: &str,
+) -> Result<T, RestoreFailure> {
     let json = json.map_err(|failure| match failure {
         Failure::NotStarted(message) => RestoreFailure::Unchanged(message),
         Failure::Unsure(message) => RestoreFailure::Unsure(message),
     })?;
     match parse_reply(&json) {
-        Some(Reply::Ok(restored)) => Ok(restored),
+        Some(Reply::Ok(value)) => Ok(value),
         Some(Reply::Error(message)) => Err(RestoreFailure::Unchanged(message)),
         Some(Reply::Unsure(message)) => Err(RestoreFailure::Unsure(message)),
-        None => Err(RestoreFailure::Unsure(UNREADABLE_RESTORE.into())),
+        None => Err(RestoreFailure::Unsure(unreadable.into())),
     }
 }
 
@@ -129,10 +147,12 @@ pub fn run() {
         .on_window_event(connection::on_window_event)
         .invoke_handler(tauri::generate_handler![
             status,
+            android::prepare_pairing,
             android::pair,
             read_saves,
             backups,
             restore,
+            accept,
             colors,
             perform,
             connection::link_state,
@@ -195,5 +215,13 @@ mod tests {
         ] {
             assert_eq!(parse_restored(reply), expected);
         }
+    }
+
+    #[test]
+    fn an_accepted_save_has_nothing_to_tell() {
+        let parse = |json| parse_change::<()>(raw(json), UNREADABLE_ACCEPT);
+        assert_eq!(parse(r#"{"ok":null}"#), Ok(()));
+        let unsure = RestoreFailure::Unsure(UNREADABLE_ACCEPT.into());
+        assert_eq!(parse(r#"{"ok"#), Err(unsure));
     }
 }

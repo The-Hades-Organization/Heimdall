@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::clock;
 use crate::icons::{Icon, draw};
 use crate::outlook::{Body, Decision, Outlook, Story, direction_label, newest};
-use crate::restore::Request;
+use crate::restore::{Errand, Request};
 use crate::text::{self, Current};
 
 const HERE: &str = "Neste celular";
@@ -285,7 +285,7 @@ pub fn UndoButton(backup_id: String, save: Save) -> impl IntoView {
         });
         app.ask_restore_from_sheet(Request {
             question: Some(undo_question(backup.as_ref(), &save, now)),
-            backup_id: backup_id.clone(),
+            errand: Errand::Restore(backup_id.clone()),
             save_name: save.name.clone(),
             game: save.game,
         });

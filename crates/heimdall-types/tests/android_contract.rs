@@ -363,4 +363,5 @@ fn a_list_saved_by_an_older_version_still_opens() {
     let json = r#"{"games":[{"game":"terraria","folder":"read","saves":[]}]}"#;
     let snapshot: Snapshot = serde_json::from_str(json).unwrap();
     assert!(!snapshot.games[0].interrupted);
+    assert!(snapshot.games[0].interrupted_saves.is_empty());
 }

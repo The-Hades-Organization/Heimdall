@@ -1,5 +1,6 @@
 package dev.hades.heimdall.bridge
 
+import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
@@ -23,10 +24,11 @@ import java.util.concurrent.CompletableFuture
  * one, and so do the calls to [onPort], which gets null when the port closes.
  */
 internal class AdbSearch(
-    private val discovery: NsdManager,
+    private val context: Context,
     private val type: String,
     private val onPort: (Int?) -> Unit,
 ) : NsdManager.DiscoveryListener {
+    private val discovery = nsdManager(context)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val candidates = HashMap<String, Candidate>()
     private var port: Int? = null
@@ -89,12 +91,13 @@ internal class AdbSearch(
         private var isDropped = false
         private var openPort: Int? = null
         private var resolution: NsdManager.ResolveListener? = null
+        private var patience = RESOLVE_LIMIT_MS
 
         fun drop() {
             isDropped = true
             close()
             val pending = resolution ?: return
-            // Older versions cannot stop one. Later searches wait for it to end.
+            // Older versions cannot stop one: see [replaceStuck].
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
             try {
                 discovery.stopServiceResolution(pending)
@@ -107,21 +110,34 @@ internal class AdbSearch(
             val listener = object : NsdManager.ResolveListener {
                 override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
                     val found = serviceInfo.port.takeIf { isHere(serviceInfo) && isOpen(it) }
-                    settle { if (found == null) later(::resolve) else accept(found) }
+                    settle(this) { if (found == null) later(::resolve) else accept(found) }
                 }
 
                 /** Older versions resolve one service at a time and refuse the rest. */
                 override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                    settle { later(::resolve) }
+                    settle(this) { later(::resolve) }
                 }
             }
+            val resolver = nsdManager(context)
             resolution = listener
             @Suppress("DEPRECATION") // The replacement does not exist before Android 14.
-            discovery.resolveService(service, listener)
+            resolver.resolveService(service, listener)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                mainHandler.postDelayed({ giveUp(listener, resolver) }, patience)
+            }
         }
 
-        private fun settle(next: () -> Unit) {
+        /** Even after [drop], for the sake of the next searches. */
+        private fun giveUp(listener: NsdManager.ResolveListener, resolver: NsdManager) {
+            if (resolution !== listener) return
+            replaceStuck(context, resolver)
+            patience *= 2
+            settle(listener) { later(::resolve) }
+        }
+
+        private fun settle(listener: NsdManager.ResolveListener, next: () -> Unit) {
             mainHandler.post {
+                if (resolution !== listener) return@post
                 resolution = null
                 if (!isDropped) next()
             }
@@ -163,12 +179,13 @@ internal class AdbSearch(
         const val PAIRING = "_adb-tls-pairing._tcp"
         private const val RETRY_MS = 500L
         private const val FIND_TIMEOUT_MS = 4_000L
+        private const val RESOLVE_LIMIT_MS = 2_000L
 
         /** Null when Wireless debugging is off or does not show up in time. */
         @MainThread
-        fun findPort(discovery: NsdManager): CompletableFuture<Int?> {
+        fun findPort(context: Context): CompletableFuture<Int?> {
             val found = CompletableFuture<Int?>()
-            val search = AdbSearch(discovery, CONNECT) { if (it != null) found.complete(it) }
+            val search = AdbSearch(context, CONNECT) { if (it != null) found.complete(it) }
             val handler = Handler(Looper.getMainLooper())
             val giveUp = Runnable { found.complete(null) }
             found.whenComplete { _, _ ->

@@ -1,5 +1,6 @@
 //! Bringing over the store of earlier versions, which went away with the app.
 
+use super::super::replace::Hopeless;
 use super::*;
 
 const OLD: &str = "old/backups";
@@ -11,7 +12,9 @@ impl Phone {
     }
 
     fn adopt(&self, before: &dyn Fn(Step) -> io::Result<()>) -> Result<(), Failure> {
-        self.vault(before).adopt(&self.old())
+        self.vault(before)
+            .adopt(&self.old(), Hopeless::Leave)
+            .map(drop)
     }
 
     /// Backs up `content` as a world, `now` being when, as an earlier version would.
@@ -252,9 +255,14 @@ fn a_journal_never_replaces_a_different_one() {
     assert_eq!(phone.files("app/backups")[".pending-stardew"], journal);
     assert!(phone.old().join(".pending-stardew").exists());
 
+    // The one in the old store is out of reach, but the save has another next to it.
     phone.vault(&never_fails).recover().unwrap();
+    assert_eq!(phone.files(FARMS), farm.old);
+    assert_eq!(phone.pending(), 0);
     phone.adopt(&never_fails).unwrap();
     assert_eq!(phone.pending(), 1);
+    phone.vault(&never_fails).recover().unwrap();
+    assert_eq!(phone.files(FARMS), farm.old);
     assert!(phone.has_backup_of(&farm.old));
 }
 
@@ -283,4 +291,117 @@ fn a_file_in_place_of_the_store_costs_nothing() {
     assert!(matches!(failure, Failure::StoreUnavailable));
     assert!(phone.old().join("100").exists());
     assert_eq!(fs::read(&phone.store).unwrap(), b"a file of the person");
+}
+
+/// As 0.3 wrote it, with files that were not there before.
+const JOURNAL_OF_A_CHARACTER: &str = r#"{"version":1,"saveId":"terraria/Players/ada.plr","makesFolder":false,"changes":[{"part":{"map":"a.map"},"old":{"size":5,"sha256":"eda24220aaabb967c3198b14fad462ab6215f7fac85ae789a90a07e1ad77ec3f"},"new":{"size":5,"sha256":"fbb6b30b41732026a9073fd355103e207f6b3c7c1adc086724df42e286417adf"}},{"part":{"map":"b.map"},"old":{"size":5,"sha256":"91b6a472439e5d3e1bbc69be3c736b08ad00ed8c04e04a73ec8b38b2ccc5b94d"},"new":null},{"part":{"map":"c.map"},"old":null,"new":{"size":5,"sha256":"acbfca7972017c98b4be2b2ff728b4e511445bbb70734e039762cd56d5049d95"}},{"part":"main","old":{"size":3,"sha256":"cba06b5736faf67e54b07b561eae94395e774c517a7d910a54369e1263ccfbd4"},"new":{"size":3,"sha256":"11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437"}}]}"#;
+const JOURNAL_OF_A_NEW_FARM: &str = r#"{"version":1,"saveId":"stardew/Saves/Sun_1","makesFolder":true,"changes":[{"part":"summary","old":null,"new":{"size":8,"sha256":"fd68963b66334f7703e1560383132dec512157c5555627c3901cc2d0d81f3a9a"}},{"part":"main","old":null,"new":{"size":3,"sha256":"11507a0e2f5e69d5dfa40a62a1bd7b6ee57e6bcd85c67c9b8431b36fff21c437"}}]}"#;
+
+/// A phone where 0.3 died after replacing every file but the main one.
+fn left_by_0_3(test: &str) -> Phone {
+    let phone = Phone::new(test);
+    phone
+        .write(&format!("{OLD}/.pending-terraria"), JOURNAL_OF_A_CHARACTER)
+        .write(&format!("{PLAYERS}/ada.plr"), "old")
+        .write(&format!("{PLAYERS}/.heimdall-3.old"), "old")
+        .write(&format!("{PLAYERS}/.heimdall-3.new"), "new")
+        .write(&format!("{PLAYERS}/ada/a.map"), "new a")
+        .write(&format!("{PLAYERS}/ada/.heimdall-0.old"), "old a")
+        .write(&format!("{PLAYERS}/ada/.heimdall-1.old"), "old b")
+        .write(&format!("{PLAYERS}/ada/c.map"), "new c")
+        .write(&format!("{OLD}/.pending-stardew"), JOURNAL_OF_A_NEW_FARM)
+        .write(&format!("{FARMS}/Sun_1/SaveGameInfo"), "new info")
+        .write(&format!("{FARMS}/Sun_1/.heimdall-1.new"), "new");
+    phone
+}
+
+#[test]
+fn a_restore_0_3_left_halfway_is_undone_even_where_it_added_files() {
+    for at in 0.. {
+        let phone = left_by_0_3("adopt-0-3");
+        let step = Cell::new(0);
+        let kill = |_| {
+            if step.replace(step.get() + 1) == at {
+                resume_unwind(Box::new("killed"));
+            }
+            Ok(())
+        };
+        let died = catch_unwind(AssertUnwindSafe(|| phone.adopt(&kill))).is_err();
+        phone.adopt(&never_fails).unwrap();
+        phone.vault(&never_fails).recover().unwrap();
+        let old = files(&[
+            ("ada.plr", "old"),
+            ("ada/a.map", "old a"),
+            ("ada/b.map", "old b"),
+        ]);
+        assert_eq!(phone.files(PLAYERS), old, "at {at}");
+        assert!(!phone.root.join(FARMS).join("Sun_1").exists(), "at {at}");
+        assert_eq!(phone.pending(), 0, "at {at}");
+        if !died {
+            assert!(at > 10, "too few steps were injected");
+            break;
+        }
+    }
+}
+
+#[test]
+fn a_damaged_journal_of_0_3_does_not_make_the_pieces_pass_for_a_save() {
+    let phone = left_by_0_3("adopt-0-3-damaged");
+    phone.write(&format!("{OLD}/.pending-terraria"), "{\"version\":1,");
+    phone.adopt(&never_fails).unwrap();
+    let failures = phone.vault(&never_fails).recover().unwrap_err();
+    assert!(matches!(
+        failures[..],
+        [Failure::Interrupted(Game::Terraria)]
+    ));
+}
+
+/// Readable by nobody, like a bad sector: root would still read it.
+fn close(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+}
+
+fn open(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+#[test]
+fn a_backup_that_cannot_be_read_stays_and_stops_nobody() {
+    for file in ["0", "manifest.json"] {
+        let phone = Phone::new("adopt-unreadable");
+        phone.create_old(WORLD, "first", 100);
+        phone.create_old(WORLD, "second", 200);
+        phone.create_old(WORLD, "third", 300);
+        let bad = phone.old().join("200").join(file);
+        close(&bad);
+        for _ in 0..2 {
+            phone.adopt(&never_fails).unwrap();
+            assert_eq!(phone.ids(), ["300", "100"], "{file}");
+        }
+        phone.restore("100").unwrap();
+        for n in 0..KEPT_PER_SAVE {
+            phone.create_new(WORLD, &format!("new {n}"), 400);
+        }
+        open(&bad);
+        assert_eq!(vault::list(&phone.old()).unwrap().backups[0].id, "200");
+        phone.adopt(&never_fails).unwrap();
+        assert!(!phone.old().exists(), "{file}");
+    }
+}
+
+#[test]
+fn junk_that_cannot_be_deleted_stops_nothing() {
+    let phone = Phone::new("adopt-junk");
+    phone.create_old(WORLD, "world", 100);
+    let junk = phone.old().join(".incoming");
+    fs::create_dir(&junk).unwrap();
+    fs::write(junk.join("0"), "half").unwrap();
+    fs::set_permissions(&junk, fs::Permissions::from_mode(0o500)).unwrap();
+    for _ in 0..2 {
+        phone.adopt(&never_fails).unwrap();
+        assert_eq!(phone.ids(), ["100"]);
+    }
+    fs::set_permissions(&junk, fs::Permissions::from_mode(0o700)).unwrap();
+    phone.adopt(&never_fails).unwrap();
+    assert!(!phone.old().exists());
 }
