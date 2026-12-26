@@ -4,7 +4,7 @@
 use std::io;
 use std::path::Path;
 
-use heimdall_types::{Parcel, Restored};
+use heimdall_types::{Game, Parcel, Restored};
 
 use super::disk::Look;
 use super::failure::Failure;
@@ -187,6 +187,15 @@ impl Refusal {
             }
             Self::MissingParcel | Self::DamagedParcel | Self::OtherSave => DAMAGED.into(),
             Self::Failed(failure) => failure.message("copiar o save"),
+        }
+    }
+
+    pub fn open_game(&self) -> Option<Game> {
+        match self {
+            Self::Failed(failure) => failure.open_game(),
+            Self::IncompleteSave | Self::MissingParcel | Self::DamagedParcel | Self::OtherSave => {
+                None
+            }
         }
     }
 

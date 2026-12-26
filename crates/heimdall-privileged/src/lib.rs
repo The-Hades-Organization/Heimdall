@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use heimdall_core::backup::Unadopted;
 pub use heimdall_core::log;
-use heimdall_core::{backup, saves, transfer};
+use heimdall_core::{backup, closing, saves, transfer};
 use heimdall_types::{
     Backups, Catalog, Game, Parcel, Reply, Request, RestoreFailure, Restored, Snapshot,
 };
@@ -160,6 +160,13 @@ const STAGE: Failures = Failures {
 const STAGE_FAILED: &str = "O Heimdall falhou ao preparar o envio do save. \
      Tente de novo; se continuar, atualize o app.";
 
+const CLOSE: Failures = Failures {
+    as_reply: Reply::Error,
+    too_large: CLOSE_FAILED,
+    internal: CLOSE_FAILED,
+};
+const CLOSE_FAILED: &str = "O Heimdall falhou ao fechar o jogo.";
+
 /// As in [`RESTORE`], the save may already have been replaced.
 const INSTALL: Failures = Failures {
     as_reply: Reply::Unsure,
@@ -204,6 +211,7 @@ pub fn answer(phone: &Phone, argument: &[u8]) -> String {
         } => reply(&INSTALL, || {
             install(phone, &save_id, &parcel_id, expected.as_deref()).into()
         }),
+        Request::CloseGame { game } => reply(&CLOSE, || closing::close(game).into()),
     }
 }
 
@@ -284,18 +292,20 @@ fn settled_catalog(phone: &Phone) -> Catalog {
     catalog
 }
 
-fn stage(phone: &Phone, id: &str) -> Result<Parcel, String> {
+fn stage(phone: &Phone, id: &str) -> Result<Parcel, RestoreFailure> {
     if !is_plausible(id) {
-        return Err(INVALID_SAVE.into());
+        return Err(RestoreFailure::Unchanged(INVALID_SAVE.into()));
     }
     alone(&phone.lock, phone.lock_patience, || {
-        phone.adopt().map_err(|unadopted| unadopted.reason)?;
+        phone
+            .adopt()
+            .map_err(|unadopted| RestoreFailure::Unchanged(unadopted.reason))?;
         backup::settle(&phone.saves, &phone.store, id)?;
         transfer::stage(&phone.saves, &phone.outbox, id)
     })
     .map_err(|refused| match refused {
-        Refused::Taken => ALREADY_RUNNING,
-        Refused::Failed => LOCK_FAILED,
+        Refused::Taken => RestoreFailure::Unchanged(ALREADY_RUNNING.into()),
+        Refused::Failed => RestoreFailure::Unchanged(LOCK_FAILED.into()),
     })?
 }
 
@@ -676,7 +686,10 @@ mod tests {
             assert_eq!(restore(phone, id), unchanged(INVALID_ID));
             let refused = RestoreFailure::Unchanged(INVALID_SAVE.into());
             assert_eq!(accept(phone, id), Err(refused));
-            assert_eq!(stage(phone, id), Err(INVALID_SAVE.into()));
+            assert_eq!(
+                stage(phone, id).map(drop),
+                Err(RestoreFailure::Unchanged(INVALID_SAVE.into()))
+            );
             let save = "terraria/Worlds/x.wld";
             assert_eq!(install(phone, id, "1", None), unchanged(INVALID_SAVE));
             assert_eq!(install(phone, save, id, None), unchanged(INVALID_PARCEL));
@@ -747,7 +760,8 @@ mod tests {
         let listed = ask::<Backups>(phone, &Request::Backups);
         assert_eq!(listed, Reply::Error(stuck.clone()));
         assert_eq!(catalog(phone), Err(stuck.clone()));
-        assert_eq!(stage(phone, "a"), Err(stuck.clone()));
+        let unchanged = Err(RestoreFailure::Unchanged(stuck.clone()));
+        assert_eq!(stage(phone, "a"), unchanged);
         let unchanged = Err(RestoreFailure::Unchanged(stuck));
         assert_eq!(restore(phone, "a"), unchanged);
         assert_eq!(install(phone, "a", "1", None), unchanged);

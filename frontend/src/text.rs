@@ -33,7 +33,7 @@ const WEEKDAYS: [&str; 7] = [
 
 impl Moment {
     /// Days since 1970-01-01 in the Gregorian calendar.
-    fn day_number(self) -> i64 {
+    pub fn day_number(self) -> i64 {
         let month = i64::from(self.month);
         // The year starts in March so the leap day falls at the end.
         let year = i64::from(self.year) - i64::from(month <= 2);
@@ -65,20 +65,25 @@ impl Moment {
         }
     }
 
+    /// "21:40"
+    pub fn time(self) -> String {
+        format!("{:02}:{:02}", self.hour, self.minute)
+    }
+
     /// "Hoje, 21:40"
     pub fn full(self, now: Self) -> String {
-        format!(
-            "{}, {:02}:{:02}",
-            self.day_label(now),
-            self.hour,
-            self.minute
-        )
+        format!("{}, {}", self.day_label(now), self.time())
     }
 
     /// "Hoje 21:40", for the supporting line in the list.
     pub fn short(self, now: Self) -> String {
         self.full(now).replace(',', "")
     }
+}
+
+/// Names a day in the list of backups. `None` when the date of the copy is not known.
+pub fn day_title(day: Option<Moment>, now: Moment) -> String {
+    day.map_or_else(|| "Sem data".into(), |day| day.day_label(now))
 }
 
 /// "Lido hoje, 21:40"
@@ -312,18 +317,12 @@ fn farm_date(details: Option<&Details>) -> Option<String> {
     }
 }
 
-/// The two lines of a backup in the list: what identifies it, then the rest.
-pub fn backup_row(backup: &Backup, created: Moment, now: Moment) -> (String, String) {
-    let save = &backup.save;
-    let created = if backup.created_at == 0 {
-        "Sem data".into()
-    } else {
-        created.full(now)
-    };
+/// How far the save was when it was copied, which tells its backups apart.
+pub fn backup_progress(save: &Save) -> String {
     if let Some(date) = farm_date(save.details.as_ref()) {
-        return (date.replacen('d', "D", 1), with_size(created, save.size));
+        return date.replacen('d', "D", 1);
     }
-    let support = match &save.details {
+    match &save.details {
         Some(Details::Character { played_ms, .. }) => format!("{} de jogo", duration(*played_ms)),
         Some(Details::World { times_saved: 1, .. }) => "Salvo 1 vez".into(),
         Some(Details::World { times_saved, .. }) => {
@@ -331,8 +330,7 @@ pub fn backup_row(backup: &Backup, created: Moment, now: Moment) -> (String, Str
         }
         Some(Details::Farm { .. }) | None if save.size == 0 => "Sem detalhes".into(),
         Some(Details::Farm { .. }) | None => size(save.size),
-    };
-    (created, support)
+    }
 }
 
 /// The version on the phone that a restore would replace.
@@ -581,8 +579,7 @@ mod tests {
     }
 
     #[test]
-    fn backup_row_shows_what_tells_versions_apart() {
-        let created = moment(2026, 12, 22);
+    fn backup_progress_tells_versions_apart() {
         let character = save(
             SaveKind::Character,
             Some(Details::Character {
@@ -594,20 +591,16 @@ mod tests {
             size: 0,
             ..save(SaveKind::World, None)
         };
-        for (save, title, support) in [
-            (farm(), "Dia 8 do outono, ano 2", "Terça, 09:05, 3,4 MB"),
-            (character, "Terça, 09:05", "40 h 30 min de jogo"),
-            (world(1), "Terça, 09:05", "Salvo 1 vez"),
-            (world(1_208), "Terça, 09:05", "Salvo 1.208 vezes"),
-            (save(SaveKind::World, None), "Terça, 09:05", "3,4 MB"),
-            (without_size, "Terça, 09:05", "Sem detalhes"),
+        for (save, progress) in [
+            (farm(), "Dia 8 do outono, ano 2"),
+            (character, "40 h 30 min de jogo"),
+            (world(1), "Salvo 1 vez"),
+            (world(1_208), "Salvo 1.208 vezes"),
+            (save(SaveKind::World, None), "3,4 MB"),
+            (without_size, "Sem detalhes"),
         ] {
-            assert_eq!(
-                backup_row(&backup(1, save), created, NOW),
-                (title.into(), support.into())
-            );
+            assert_eq!(backup_progress(&save), progress);
         }
-        assert_eq!(backup_row(&backup(0, world(2)), created, NOW).0, "Sem data");
     }
 
     #[test]

@@ -1,25 +1,23 @@
-//! Backups screen: the copies kept on this phone, grouped by save.
+//! Backups screen: the copies kept on this phone, by game and by day.
 
-use heimdall_types::{Backup, FolderState, Save, Snapshot, Status};
+mod groups;
+
+use heimdall_types::{FolderState, Save, Snapshot, Status};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::app::{App, focus_heading};
 use crate::clock;
-use crate::home::BACKUPS_BUTTON;
+use crate::home::{BACKUPS_BUTTON, GameSection};
 use crate::icons::{Icon, draw};
+use crate::outlook::BadgeTone;
 use crate::panel::{self, Failure, PanelAction};
 use crate::problem::{Problem, ProblemCard, warning_badge};
 use crate::restore::{Errand, Request};
+use crate::storage::GameList;
 use crate::text::{self, Current};
-
-#[derive(Clone, Debug, PartialEq)]
-struct Group {
-    save_id: String,
-    title: String,
-    backups: Vec<Backup>,
-}
+use groups::{Day, GameGroup, Row, groups, newest_of};
 
 pub fn find_save<'a>(snapshot: &'a Snapshot, id: &str) -> Option<&'a Save> {
     snapshot
@@ -27,47 +25,6 @@ pub fn find_save<'a>(snapshot: &'a Snapshot, id: &str) -> Option<&'a Save> {
         .iter()
         .flat_map(|game| &game.saves)
         .find(|save| save.id == id)
-}
-
-/// In the order of the main list; saves no longer on the phone come last.
-fn groups(backups: &[Backup], snapshot: Option<&Snapshot>) -> Vec<Group> {
-    let on_phone: Vec<&Save> = snapshot
-        .iter()
-        .flat_map(|snapshot| &snapshot.games)
-        .flat_map(|game| &game.saves)
-        .collect();
-    let mut groups: Vec<(usize, &Save, Vec<Backup>)> = Vec::new();
-    for backup in backups {
-        let id = &backup.save.id;
-        if let Some((.., kept)) = groups.iter_mut().find(|(_, save, _)| save.id == *id) {
-            kept.push(backup.clone());
-            continue;
-        }
-        let position = on_phone.iter().position(|save| save.id == *id);
-        let save = position.map_or(&backup.save, |i| on_phone[i]);
-        let position = position.unwrap_or(on_phone.len());
-        groups.push((position, save, vec![backup.clone()]));
-    }
-    groups.sort_by_key(|(position, ..)| *position);
-    let repeated = |save: &Save| {
-        groups
-            .iter()
-            .filter(|(_, s, _)| s.name == save.name)
-            .count()
-            > 1
-    };
-    groups
-        .iter()
-        .map(|(_, save, backups)| Group {
-            save_id: save.id.clone(),
-            title: if repeated(save) {
-                format!("{}, {}", save.name, text::kind_label(save.kind))
-            } else {
-                save.name.clone()
-            },
-            backups: backups.clone(),
-        })
-        .collect()
 }
 
 /// Whether there is a version on the phone for the restore to replace.
@@ -136,9 +93,11 @@ pub fn BackupsScreen(
     let list = Memo::new(move |_| {
         app.backups.with(|backups| {
             let backups = backups.as_ref()?;
+            // Also after a trip to another time zone, which changes the days.
+            app.now.track();
             Some(
                 app.snapshot
-                    .with(|snapshot| groups(backups, snapshot.as_ref())),
+                    .with(|snapshot| groups(backups, snapshot.as_ref(), clock::moment)),
             )
         })
     });
@@ -227,14 +186,7 @@ pub fn BackupsScreen(
                     </div>
                 </Show>
                 <Show when=has_groups>
-                    <For
-                        each=move || list.get().unwrap_or_default()
-                        key=|group| group.save_id.clone()
-                        children=move |group| {
-                            let is_target = target.with_value(|t| t.as_ref() == Some(&group.save_id));
-                            view! { <SaveBackups initial=group list is_target /> }
-                        }
-                    />
+                    <Shelf list landing=target.with_value(|t| land(app, t.as_deref())) />
                     <p class="closing-note body-medium">
                         "O Heimdall guarda uma cópia antes de substituir um save. Os 10 mais recentes de cada save ficam em Documentos/Heimdall, mesmo se você desinstalar o app."
                     </p>
@@ -244,59 +196,147 @@ pub fn BackupsScreen(
     }
 }
 
+/// Finds the newest backup of the save whose details opened the screen, and opens its game
+/// without changing what the person chose for the next time. Only once: a restore makes a
+/// newer copy of the same save, and the focus stays.
+fn land(app: App, target: Option<&str>) -> Option<String> {
+    let (id, game) = app.backups.with_untracked(|backups| {
+        let backup = newest_of(backups.as_ref()?, target?)?;
+        Some((backup.id.clone(), backup.save.game))
+    })?;
+    if app
+        .collapsed_backups
+        .with_untracked(|games| games.contains(&game))
+    {
+        app.collapsed_backups.update(|games| {
+            games.remove(&game);
+        });
+    }
+    Some(id)
+}
+
+/// `landing` is the backup that takes the focus.
 #[component]
-fn SaveBackups(initial: Group, list: Memo<Option<Vec<Group>>>, is_target: bool) -> impl IntoView {
-    let id = StoredValue::new(initial.save_id.clone());
-    // The group stays in place when a reload changes it, so its rows keep focus.
-    let group = Memo::new(move |before: Option<&Group>| {
+fn Shelf(list: Memo<Option<Vec<GameGroup>>>, landing: Option<String>) -> impl IntoView {
+    let landing = StoredValue::new(landing);
+    view! {
+        <For
+            each=move || list.get().unwrap_or_default()
+            key=|group| group.game
+            children=move |group| view! { <GameBackups initial=group list landing /> }
+        />
+    }
+}
+
+/// The groups, days and rows below stay in place when a reload changes them, so that the
+/// focus stays too.
+#[component]
+fn GameBackups(
+    initial: GameGroup,
+    list: Memo<Option<Vec<GameGroup>>>,
+    landing: StoredValue<Option<String>>,
+) -> impl IntoView {
+    let game = initial.game;
+    let group = Memo::new(move |before: Option<&GameGroup>| {
         list.with(|list| {
             list.iter()
                 .flatten()
-                .find(|g| id.with_value(|id| *id == g.save_id))
+                .find(|group| group.game == game)
                 .or(before)
                 .unwrap_or(&initial)
                 .clone()
         })
     });
-    let heading = NodeRef::<html::H2>::new();
-    if is_target {
-        Effect::new(move || {
-            let Some(heading) = heading.get() else { return };
-            // One frame after the closing sheet and the new screen settle their own focus.
-            request_animation_frame(move || {
-                request_animation_frame(move || {
-                    heading.scroll_into_view();
-                    // Focus fails only if the screen is already gone.
-                    heading.focus().ok();
-                });
-            });
-        });
-    }
+    let summary = Signal::derive(move || {
+        (
+            BadgeTone::Quiet,
+            text::backups(group.with(GameGroup::count)),
+        )
+    });
     view! {
-        <section>
-            <h2 class="group-title label-large" tabindex="-1" node_ref=heading>
-                {move || group.with(|g| g.title.clone())}
-            </h2>
-            <ul class="kept">
-                <For
-                    each=move || group.with(|g| g.backups.clone())
-                    key=|backup| backup.id.clone()
-                    children=move |backup| view! { <BackupRow backup group /> }
-                />
-            </ul>
-        </section>
+        <GameSection list=GameList::Backups game summary>
+            <For
+                each=move || group.with(|group| group.days.clone())
+                key=Day::key
+                children=move |day| view! { <DayBackups initial=day group landing /> }
+            />
+        </GameSection>
     }
 }
 
 #[component]
-fn BackupRow(backup: Backup, group: Memo<Group>) -> impl IntoView {
+fn DayBackups(
+    initial: Day,
+    group: Memo<GameGroup>,
+    landing: StoredValue<Option<String>>,
+) -> impl IntoView {
     let app = expect_context::<App>();
-    let warning = backup.save.warning;
-    let backup = StoredValue::new(backup);
-    let row = Memo::new(move |_| {
-        let now = clock::moment(app.now.get());
-        backup.with_value(|b| text::backup_row(b, clock::moment(b.created_at), now))
+    let key = initial.key();
+    let day = Memo::new(move |before: Option<&Day>| {
+        group.with(|group| {
+            group
+                .days
+                .iter()
+                .find(|day| day.key() == key)
+                .or(before)
+                .unwrap_or(&initial)
+                .clone()
+        })
     });
+    let title = move || text::day_title(day.with(|d| d.moment), clock::moment(app.now.get()));
+    view! {
+        <h3 class="group-title label-large">{title}</h3>
+        <ul class="kept">
+            <For
+                each=move || day.with(|day| day.rows.clone())
+                key=|row| row.backup.id.clone()
+                children=move |row| view! { <BackupRow initial=row day landing /> }
+            />
+        </ul>
+    }
+}
+
+#[component]
+fn BackupRow(initial: Row, day: Memo<Day>, landing: StoredValue<Option<String>>) -> impl IntoView {
+    let app = expect_context::<App>();
+    let Row { backup, title } = initial;
+    let warning = backup.save.warning;
+    let progress = text::backup_progress(&backup.save);
+    let time = (backup.created_at > 0).then(|| {
+        let created_at = backup.created_at;
+        move || {
+            app.now.track();
+            clock::moment(created_at).time()
+        }
+    });
+    let is_landing = landing.with_value(|id| id.as_ref() == Some(&backup.id));
+    let backup = StoredValue::new(backup);
+    // The save may have another name after a reload.
+    let title = Memo::new(move |before: Option<&String>| {
+        day.with(|day| {
+            backup.with_value(|backup| {
+                let mut rows = day.rows.iter();
+                rows.find(|row| row.backup.id == backup.id)
+                    .map(|row| &row.title)
+                    .or(before)
+                    .unwrap_or(&title)
+                    .clone()
+            })
+        })
+    });
+    let button = NodeRef::<html::Button>::new();
+    if is_landing {
+        Effect::new(move || {
+            let Some(button) = button.get() else { return };
+            // One frame after the closing sheet and the new screen settle their own focus.
+            request_animation_frame(move || {
+                request_animation_frame(move || {
+                    // Focus also scrolls; it fails only if the screen is already gone.
+                    button.focus().ok();
+                });
+            });
+        });
+    }
     let ask = move |_| {
         let now = clock::moment(app.now.get_untracked());
         let up_to_date = app.failure.with_untracked(Option::is_none);
@@ -306,7 +346,7 @@ fn BackupRow(backup: Backup, group: Memo<Group>) -> impl IntoView {
                 .with_untracked(|s| current(&b.save, s.as_ref(), up_to_date));
             Request {
                 errand: Errand::Restore(b.id.clone()),
-                save_name: group.with_untracked(|g| g.title.clone()),
+                save_name: title.get_untracked(),
                 game: b.save.game,
                 question: Some(text::restore_question(
                     b,
@@ -319,10 +359,18 @@ fn BackupRow(backup: Backup, group: Memo<Group>) -> impl IntoView {
     };
     view! {
         <li>
-            <button class="item pressable" aria-haspopup="dialog" on:click=ask>
+            <button
+                class="item pressable"
+                class:landing=is_landing
+                aria-haspopup="dialog"
+                node_ref=button
+                on:click=ask
+            >
                 <span class="text">
-                    <span class="body-large name">{move || row.with(|r| r.0.clone())}</span>
-                    <span class="support body-medium tabular">{move || row.with(|r| r.1.clone())}</span>
+                    <span class="body-large name">{title}</span>
+                    <span class="support body-medium tabular">
+                        {time.map(|time| view! { <span>{time}</span> })} <span>{progress}</span>
+                    </span>
                     {warning.map(warning_badge)}
                 </span>
                 <span class="row-action label-large">{draw(Icon::Restore)} "Restaurar"</span>
@@ -354,14 +402,6 @@ mod tests {
         }
     }
 
-    fn backup(id: &str, save: Save) -> Backup {
-        Backup {
-            id: id.into(),
-            created_at: 1,
-            save,
-        }
-    }
-
     fn snapshot(folder: FolderState, saves: Vec<Save>) -> Snapshot {
         Snapshot {
             taken_at: 1,
@@ -373,45 +413,6 @@ mod tests {
                 saves,
             }],
         }
-    }
-
-    #[test]
-    fn groups_follow_the_main_list_and_gone_saves_come_last() {
-        let snapshot = snapshot(
-            FolderState::Read,
-            vec![save("c1", "Ana"), save("c2", "Bia")],
-        );
-        let backups = [
-            backup("1", save("gone", "Caio")),
-            backup("2", save("c2", "Bia")),
-            backup("3", save("c1", "Ana")),
-            backup("4", save("c2", "Bia")),
-        ];
-        let order: Vec<_> = groups(&backups, Some(&snapshot))
-            .into_iter()
-            .map(|g| (g.title, g.backups.into_iter().map(|b| b.id).collect()))
-            .collect();
-        let expected: Vec<(String, Vec<String>)> = vec![
-            ("Ana".into(), vec!["3".into()]),
-            ("Bia".into(), vec!["2".into(), "4".into()]),
-            ("Caio".into(), vec!["1".into()]),
-        ];
-        assert_eq!(order, expected);
-    }
-
-    #[test]
-    fn the_current_name_wins_and_a_repeated_one_carries_the_kind() {
-        let snapshot = snapshot(FolderState::Read, vec![save("c1", "Ana")]);
-        let backups = [
-            backup("1", save("c1", "Old name")),
-            backup("2", save("w1", "Ana")),
-        ];
-        let titles: Vec<_> = groups(&backups, Some(&snapshot))
-            .into_iter()
-            .map(|g| g.title)
-            .collect();
-        assert_eq!(titles, ["Ana, personagem", "Ana, mundo"]);
-        assert!(groups(&[], None).is_empty());
     }
 
     #[test]

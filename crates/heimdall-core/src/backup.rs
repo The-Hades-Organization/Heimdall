@@ -6,7 +6,7 @@ mod failure;
 pub(crate) mod fingerprint;
 mod parcel;
 mod pending;
-mod processes;
+pub(crate) mod processes;
 mod records;
 mod replace;
 mod spot;
@@ -98,7 +98,9 @@ pub fn create(root: &Path, store: &Path, save_id: &str) -> Result<String, String
 pub fn restore(root: &Path, store: &Path, id: &str) -> Result<Restored, RestoreFailure> {
     system(root, store).restore(id).map_err(|failure| {
         let reason = failure.message("restaurar");
-        if failure.keeps_the_save() {
+        if let Some(game) = failure.open_game() {
+            RestoreFailure::GameOpen { game, reason }
+        } else if failure.keeps_the_save() {
             RestoreFailure::Unchanged(reason)
         } else {
             RestoreFailure::Unsure(reason)
@@ -112,7 +114,9 @@ pub fn accept(root: &Path, store: &Path, save_id: &str) -> Result<(), RestoreFai
     system(root, store).accept(save_id).map_err(|failure| {
         let reason = failure.message("guardar uma cópia do save");
         // Nothing else here touches the save, so it can be asked for again.
-        if failure.keeps_the_save() || matches!(failure, Failure::OverPieces(_)) {
+        if let Some(game) = failure.open_game() {
+            RestoreFailure::GameOpen { game, reason }
+        } else if failure.keeps_the_save() || matches!(failure, Failure::OverPieces(_)) {
             RestoreFailure::Unchanged(reason)
         } else {
             RestoreFailure::Unsure(reason)
@@ -143,10 +147,14 @@ pub fn recover(root: &Path, store: &Path) -> Result<(), Unrecovered> {
 
 /// Finishes or undoes a restore of `save_id` that died halfway. Until this
 /// succeeds, the files in place may belong to two versions.
-pub fn settle(root: &Path, store: &Path, save_id: &str) -> Result<(), String> {
-    system(root, store)
-        .settle_save(save_id)
-        .map_err(|e| e.message("copiar o save"))
+pub fn settle(root: &Path, store: &Path, save_id: &str) -> Result<(), RestoreFailure> {
+    system(root, store).settle_save(save_id).map_err(|failure| {
+        let reason = failure.message("copiar o save");
+        match failure.open_game() {
+            Some(game) => RestoreFailure::GameOpen { game, reason },
+            None => RestoreFailure::Unchanged(reason),
+        }
+    })
 }
 
 pub(crate) fn system<'a>(root: &'a Path, store: &'a Path) -> Vault<'a> {

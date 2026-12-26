@@ -1,11 +1,13 @@
 //! This phone, as the connection with the other one sees it.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::{Mutex, PoisonError};
 
 use heimdall_bridge::Bridge;
 use heimdall_sync::{Phone, Result};
-use heimdall_types::{Catalog, LINK_EVENT, LinkState, Parcel, Request, Restored};
+use heimdall_types::{Catalog, Game, LINK_EVENT, LinkState, Parcel, Reply, Request, Restored};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 
@@ -28,6 +30,22 @@ struct About {
 #[derive(Deserialize)]
 struct Found {
     addresses: Vec<SocketAddr>,
+}
+
+/// The game that stopped this phone from copying during the sync under way.
+#[derive(Default)]
+pub struct OpenHere(Mutex<Option<Game>>);
+
+impl OpenHere {
+    pub fn take(&self) -> Option<Game> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+    }
+
+    fn note(&self, json: &str) {
+        if let Ok(Reply::<IgnoredAny>::GameOpen { game, .. }) = serde_json::from_str(json) {
+            *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(game);
+        }
+    }
 }
 
 pub struct AndroidPhone {
@@ -62,7 +80,9 @@ impl Phone for AndroidPhone {
         let request = Request::Stage {
             save_id: save_id.into(),
         };
-        parse_or(&ask(&self.app, &request).await?, UNREADABLE_PARCEL)
+        let json = ask(&self.app, &request).await?;
+        self.app.state::<OpenHere>().note(&json);
+        parse_or(&json, UNREADABLE_PARCEL)
     }
 
     async fn install(
@@ -76,7 +96,11 @@ impl Phone for AndroidPhone {
             parcel_id: parcel_id.into(),
             expected: expected.map(Into::into),
         };
-        parse_installed(ask(&self.app, &request).await)
+        let json = ask(&self.app, &request).await;
+        if let Ok(json) = &json {
+            self.app.state::<OpenHere>().note(json);
+        }
+        parse_installed(json)
     }
 
     async fn announce(&self, id: &str, port: u16) -> Result<()> {
@@ -141,6 +165,17 @@ mod tests {
             serde_json::from_str(r#"{"addresses":["192.168.0.7:4000","[fd00::1]:4000"]}"#).unwrap();
         assert!(found.addresses[0].is_ipv4() && found.addresses[1].is_ipv6());
         assert!(found.addresses.iter().all(|address| address.port() == 4000));
+    }
+
+    #[test]
+    fn only_an_open_game_is_noted() {
+        let open = OpenHere::default();
+        open.note(r#"{"error":"O Terraria está aberto."}"#);
+        open.note(r#"{"ok":{"id":"a"}}"#);
+        assert_eq!(open.take(), None);
+        open.note(r#"{"gameOpen":{"game":"terraria","reason":"reason"}}"#);
+        assert_eq!(open.take(), Some(Game::Terraria));
+        assert_eq!(open.take(), None);
     }
 
     #[test]

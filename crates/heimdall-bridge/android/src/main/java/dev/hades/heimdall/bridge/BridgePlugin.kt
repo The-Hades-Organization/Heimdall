@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
@@ -422,6 +423,20 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
             WirelessDebugging.screen(),
             WirelessDebugging.developerScreen(),
             Intent(Settings.ACTION_SETTINGS),
+        )
+        invoke.resolve()
+    }
+
+    /** Has the button that force stops the game. */
+    @Command
+    fun openGameInfo(invoke: Invoke) = attempt(invoke) {
+        val packageName = InstalledGames.packageOf(invoke.getArgs().getString("game"))
+        openFirst(
+            "Não foi possível abrir as informações do jogo. Abra as Configurações e procure por Apps.",
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            ),
         )
         invoke.resolve()
     }

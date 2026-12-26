@@ -4,6 +4,7 @@ mod app;
 mod backups;
 mod bridge;
 mod clock;
+mod closing;
 mod compare;
 mod glance;
 mod home;

@@ -104,6 +104,12 @@ const INSTALL: Terms = Terms {
          Com o Wi-Fi ligado, confira o save na lista antes de abrir o jogo.",
 };
 
+const CLOSE: Terms = Terms {
+    time: Duration::from_secs(20),
+    took_too_long: "O jogo demorou demais para fechar.",
+    unconfirmed: "O Heimdall não conseguiu confirmar se o jogo fechou.",
+};
+
 fn terms(request: &Request) -> &'static Terms {
     match request {
         Request::ReadSaves => &SAVES,
@@ -113,6 +119,7 @@ fn terms(request: &Request) -> &'static Terms {
         Request::Restore { .. } => &RESTORE,
         Request::Accept { .. } => &ACCEPT,
         Request::Install { .. } => &INSTALL,
+        Request::CloseGame { .. } => &CLOSE,
     }
 }
 
@@ -208,7 +215,11 @@ impl Access {
                 let _turn = self.writing.lock().await;
                 self.run(door, request).await
             }
-            Request::Restore { .. } | Request::Accept { .. } | Request::Install { .. } => {
+            // A game may save while it closes.
+            Request::Restore { .. }
+            | Request::Accept { .. }
+            | Request::Install { .. }
+            | Request::CloseGame { .. } => {
                 let _turn = self.writing.lock().await;
                 let _outdated = Outdated(self);
                 self.run(door, request).await
@@ -241,7 +252,8 @@ impl Access {
             Request::ReadSaves
             | Request::Backups
             | Request::Restore { .. }
-            | Request::Accept { .. } => false,
+            | Request::Accept { .. }
+            | Request::CloseGame { .. } => false,
         };
         if needs_boxes {
             door.make_boxes().await.map_err(Failure::NotStarted)?;

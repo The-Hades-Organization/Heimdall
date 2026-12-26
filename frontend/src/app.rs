@@ -11,6 +11,7 @@ use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 
 use crate::backups::BackupsScreen;
+use crate::closing::{CloseGameDialog, Closing};
 use crate::home::Home;
 use crate::link::{COPY_CONTINUES, Link};
 use crate::outlook::{Outlook, Phase};
@@ -20,6 +21,7 @@ use crate::restore::{Errand, Request, RestoreDialog, Stage};
 use crate::setup::{CodePairing, Setup};
 use crate::sheet::Sheets;
 use crate::shortcuts::Tap;
+use crate::storage::GameList;
 use crate::{bridge, clock, storage};
 
 /// Before this, an automatic reload changes nothing on screen.
@@ -54,6 +56,8 @@ pub enum Layer {
     /// With the save to show first, when it came from the details.
     Backups(Option<String>),
     Restore(Request),
+    /// Asks whether to close this game, open on this phone.
+    CloseGame(Game),
     Menu,
     Pair,
     Unpair,
@@ -99,10 +103,12 @@ pub struct App {
     /// The user asked for a reload and the backups have not arrived yet.
     pub backups_busy: RwSignal<bool>,
     pub restore_stage: RwSignal<Stage>,
+    pub closing: RwSignal<Closing>,
     /// A read is in progress and has taken long enough to show.
     pub busy: RwSignal<bool>,
     pub now: RwSignal<u64>,
     pub collapsed: RwSignal<BTreeSet<Game>>,
+    pub collapsed_backups: RwSignal<BTreeSet<Game>>,
     pub confirmed_wifi: RwSignal<bool>,
     pub undone: RwSignal<Option<usize>>,
     pub code_pairing: RwSignal<CodePairing>,
@@ -149,9 +155,11 @@ impl App {
             backups_failure: RwSignal::new(None),
             backups_busy: RwSignal::new(false),
             restore_stage: RwSignal::new(Stage::default()),
+            closing: RwSignal::new(Closing::default()),
             busy: RwSignal::new(false),
             now: RwSignal::new(clock::now()),
-            collapsed: RwSignal::new(storage::collapsed()),
+            collapsed: RwSignal::new(storage::collapsed(GameList::Saves)),
+            collapsed_backups: RwSignal::new(storage::collapsed(GameList::Backups)),
             confirmed_wifi: RwSignal::new(false),
             undone: RwSignal::new(None),
             code_pairing: RwSignal::new(CodePairing::Idle),
@@ -207,7 +215,13 @@ impl App {
     fn is_covered(self) -> bool {
         matches!(
             self.top(),
-            Some(Layer::Sheet(_) | Layer::Restore(_) | Layer::Menu | Layer::Unpair)
+            Some(
+                Layer::Sheet(_)
+                    | Layer::Restore(_)
+                    | Layer::CloseGame(_)
+                    | Layer::Menu
+                    | Layer::Unpair
+            )
         )
     }
 
@@ -226,6 +240,7 @@ impl App {
                     Layer::Setup
                     | Layer::Sheet(_)
                     | Layer::Restore(_)
+                    | Layer::CloseGame(_)
                     | Layer::Menu
                     | Layer::Unpair
                     | Layer::CopyGuard => None,
@@ -403,6 +418,7 @@ impl App {
                     layer,
                     Layer::Backups(_)
                         | Layer::Restore(_)
+                        | Layer::CloseGame(_)
                         | Layer::Menu
                         | Layer::Pair
                         | Layer::Unpair
@@ -432,6 +448,7 @@ impl App {
             )
             | Layer::Backups(_)
             | Layer::Restore(_)
+            | Layer::CloseGame(_)
             | Layer::Menu
             | Layer::Pair
             | Layer::Unpair
@@ -571,6 +588,7 @@ impl App {
             }
             PanelAction::OpenDebugging => self.perform(Action::OpenWirelessDebugging),
             PanelAction::PairThisPhone => self.pair_again(),
+            PanelAction::CloseGame(game) => self.ask_close_game(game, false),
             PanelAction::HowToFix => self.open(Layer::Sheet(Sheet::HowToFix)),
             PanelAction::HowToConnect => self.open(Layer::Sheet(Sheet::HowToConnect)),
             PanelAction::Pair => self.open_pairing(false),
@@ -695,13 +713,21 @@ impl App {
         self.notice.set(None);
     }
 
-    pub fn toggle_group(self, game: Game) {
-        self.collapsed.update(|games| {
+    pub fn collapsed_in(self, list: GameList) -> RwSignal<BTreeSet<Game>> {
+        match list {
+            GameList::Saves => self.collapsed,
+            GameList::Backups => self.collapsed_backups,
+        }
+    }
+
+    pub fn toggle_group(self, list: GameList, game: Game) {
+        let collapsed = self.collapsed_in(list);
+        collapsed.update(|games| {
             if !games.remove(&game) {
                 games.insert(game);
             }
         });
-        self.collapsed.with_untracked(storage::save_collapsed);
+        collapsed.with_untracked(|games| storage::save_collapsed(list, games));
     }
 
     pub fn show_saves(self) {
@@ -1017,6 +1043,10 @@ pub fn Root() -> impl IntoView {
         <Show when=move || popup.get() == Some(Layer::Unpair)>
             <UnpairDialog />
         </Show>
+        {move || match popup.get() {
+            Some(Layer::CloseGame(game)) => Some(view! { <CloseGameDialog game /> }),
+            _ => None,
+        }}
         {move || restore_request.get().map(|request| view! { <RestoreDialog request /> })}
         <div
             class="snackbar-slot"

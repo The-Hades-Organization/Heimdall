@@ -51,6 +51,8 @@ internal object InstalledGames {
         }
     }
 
+    fun packageOf(game: String): String = PACKAGES.first { it.first == game }.second
+
     /** Id, package and name of each game on this phone. */
     fun names(context: Context): List<Triple<String, String, String>> =
         PACKAGES.mapNotNull { (game, packageName) ->

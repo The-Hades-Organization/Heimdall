@@ -1036,8 +1036,24 @@ dd {
   color: var(--primary);
 }
 
-section:first-of-type > .group-title {
-  padding-top: 8px;
+.game .group-title {
+  padding: 16px 16px 8px;
+}
+
+.game .kept {
+  border-radius: 0;
+}
+
+/* The backup that the details of a save led to. */
+.kept .item.landing {
+  /* Focus scrolls no further than this, and the day should show too. */
+  scroll-margin: 64px;
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.kept .item.landing :is(.support, .row-action) {
+  color: inherit;
 }
 
 .kept {
@@ -1057,6 +1073,10 @@ section:first-of-type > .group-title {
 
 .kept .support {
   display: block;
+}
+
+.game .kept .support {
+  display: flex;
 }
 
 .row-action {

@@ -13,6 +13,7 @@ use crate::outlook::{BadgeTone, Mark};
 use crate::panel::{self, Group, Panel, PanelAction, Progress, Shape, Tone};
 use crate::problem::warning_badge;
 use crate::restore::{ACCEPT, Request};
+use crate::storage::GameList;
 use crate::{bridge, clock, text};
 
 /// Takes focus back when the Backups screen closes.
@@ -100,24 +101,39 @@ fn GameGroup(game: Game) -> impl IntoView {
                 .unwrap_or((BadgeTone::Quiet, own_problem.1))
         })
     });
+    view! {
+        <GameSection list=GameList::Saves game summary>
+            <GroupContent group />
+        </GameSection>
+    }
+}
+
+/// One game with what belongs to it, which the person opens and closes. `summary` stands
+/// for it while closed.
+#[component]
+pub fn GameSection(
+    list: GameList,
+    game: Game,
+    #[prop(into)] summary: Signal<(BadgeTone, String)>,
+    children: Children,
+) -> impl IntoView {
+    let app = expect_context::<App>();
     let summary_icon = move || match summary.with(|s| s.0) {
         BadgeTone::Problem => Some(draw(Icon::Error)),
         BadgeTone::Question => Some(draw(Icon::Choose)),
         BadgeTone::Quiet | BadgeTone::Moving => None,
     };
-    let collapsed = Memo::new(move |_| app.collapsed.with(|m| m.contains(&game)));
-    let id = match game {
-        Game::Stardew => "group-stardew",
-        Game::Terraria => "group-terraria",
-    };
+    let games = app.collapsed_in(list);
+    let collapsed = Memo::new(move |_| games.with(|games| games.contains(&game)));
+    let id = format!("{list:?}-{game:?}").to_lowercase();
     view! {
         <section class="game" class:collapsed=move || collapsed.get()>
             <h2>
                 <button
                     class="game-header pressable"
                     aria-expanded=move || (!collapsed.get()).to_string()
-                    aria-controls=id
-                    on:click=move |_| app.toggle_group(game)
+                    aria-controls=id.clone()
+                    on:click=move |_| app.toggle_group(list, game)
                 >
                     <GameIcon game />
                     <span class="text">
@@ -132,9 +148,7 @@ fn GameGroup(game: Game) -> impl IntoView {
                 </button>
             </h2>
             <div class="fold" id=id inert=move || collapsed.get()>
-                <div>
-                    <GroupContent group />
-                </div>
+                <div>{children()}</div>
             </div>
         </section>
     }

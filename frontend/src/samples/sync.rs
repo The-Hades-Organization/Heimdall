@@ -514,6 +514,7 @@ pub async fn sync(_plan_id: String, choices: Vec<Choice>) -> Result<Report, Sync
     };
     let is_queued = |c: &Comparison| queue.iter().any(|(id, ..)| *id == c.save_id);
     Ok(Report {
+        open_here: None,
         others_same: scene != "sync-unread"
             && comparisons(&scene)
                 .iter()

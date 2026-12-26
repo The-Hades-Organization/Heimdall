@@ -230,6 +230,7 @@ mod tests {
                 report: Report {
                     copied: copied.collect(),
                     others_same,
+                    open_here: None,
                 },
                 plan,
             })

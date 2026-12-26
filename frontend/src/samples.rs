@@ -20,6 +20,7 @@ use wasm_bindgen_futures::JsFuture;
 pub use shortcuts::{add_shortcut, add_widget, on_shortcut, shortcuts, show_glance, take_shortcut};
 
 use crate::app::{App, Layer, Sheet};
+use crate::storage::GameList;
 use crate::{bridge, clock, storage};
 
 const MINUTE: u64 = 60_000;
@@ -89,10 +90,13 @@ pub fn prepare() {
                 ..snapshot()
             });
         }
+        "backups-collapsed" | "backups-target-collapsed" => {
+            storage::save_collapsed(GameList::Backups, &Game::ALL.into_iter().collect());
+        }
         name if matches!(name, "collapsed-warning" | "collapsed-interrupted")
             || name.ends_with("collapsed") =>
         {
-            storage::save_collapsed(&Game::ALL.into_iter().collect());
+            storage::save_collapsed(GameList::Saves, &Game::ALL.into_iter().collect());
         }
         _ => {}
     }
@@ -111,10 +115,11 @@ pub fn stage(app: App) {
         name if let Some(id) = sync::sheet_of(name) => sheet(Sheet::Save(id.into())),
         "silent-help" => sheet(Sheet::HowToFix),
         "check-steps" | "check-steps-wifi" | "check-steps-forgotten" => Some(Layer::Setup),
-        "backups-target" => Some(Layer::Backups(Some("vale".into()))),
+        "backups-target" | "backups-target-collapsed" => Some(Layer::Backups(Some("vale".into()))),
         name if name.starts_with("shortcuts") => sheet(Sheet::Shortcuts),
         // The tap has to bring the list back.
         "sync-shortcut-running" => Some(Layer::Backups(None)),
+        name if name.starts_with("close-game") => Some(Layer::CloseGame(Game::Terraria)),
         "menu" | "menu-unpaired" => Some(Layer::Menu),
         "unpair" | "unpair-failure" => Some(Layer::Unpair),
         name if name.starts_with("backups") || name.starts_with("restore") => {
@@ -144,6 +149,7 @@ pub fn stage(app: App) {
                         sync::click(".choices button", 1);
                     }
                 }
+                "close-game-failure" => sync::click(".choices button", 1),
                 "unpair-failure" => sync::click(".choices button", 1),
                 "shortcuts-asking" | "shortcuts-refused" | "shortcuts-by-hand" => {
                     sync::click(".shortcuts button", 0);
@@ -277,6 +283,18 @@ pub async fn perform(action: Action) -> Result<(), String> {
             REACHED.set(true);
         }
         Action::OpenWirelessDebugging => STEP.set(Some(2)),
+        Action::OpenGameInfo(_) => {}
+    }
+    Ok(())
+}
+
+pub async fn close_game(game: Game) -> Result<(), String> {
+    sleep(400).await;
+    if scene() == "close-game-failure" {
+        return Err(format!(
+            "O {} continua aberto. Nas informações do jogo, toque em Forçar parada.",
+            game.name()
+        ));
     }
     Ok(())
 }
@@ -335,9 +353,10 @@ pub async fn restore(_id: String) -> Result<Restored, RestoreFailure> {
     match scene().as_str() {
         "restore-running" => sleep(FOREVER).await,
         "restore-game-open" => {
-            return Err(RestoreFailure::Unchanged(
-                "O Stardew Valley está aberto. Nada foi alterado. Feche o jogo, tire-o da lista de apps recentes e tente de novo.".into(),
-            ));
+            return Err(RestoreFailure::GameOpen {
+                game: Game::Stardew,
+                reason: "O Stardew Valley está aberto. Nada foi alterado. Feche o jogo, tire-o da lista de apps recentes e tente de novo.".into(),
+            });
         }
         "restore-no-answer" => {
             return Err(RestoreFailure::Unsure(
@@ -362,9 +381,10 @@ pub async fn accept() -> Result<(), RestoreFailure> {
     match scene().as_str() {
         "accept-running" => sleep(FOREVER).await,
         "accept-game-open" => {
-            return Err(RestoreFailure::Unchanged(
-                "O Stardew Valley está aberto. O save continua incompleto. Feche o jogo, tire-o da lista de apps recentes e tente de novo.".into(),
-            ));
+            return Err(RestoreFailure::GameOpen {
+                game: Game::Stardew,
+                reason: "O Stardew Valley está aberto. O save continua incompleto. Feche o jogo, tire-o da lista de apps recentes e tente de novo.".into(),
+            });
         }
         _ => sleep(400).await,
     }
@@ -412,6 +432,10 @@ fn kept() -> Vec<Backup> {
         copy("ravena", 4 * DAY + HOUR, |_| {}),
         copy("vale", 4 * DAY + 2 * HOUR, |s| times(s, 208)),
         copy("vale", 6 * DAY, |s| times(s, 199)),
+        copy("ravena", 10 * MINUTE, |_| {}),
+        copy("vale", 11 * MINUTE, |s| times(s, 213)),
+        copy("ravena", DAY + 10 * MINUTE, |_| {}),
+        copy("vale", 30 * DAY, |s| times(s, 150)),
     ]);
     if scene() == "restore-warning" {
         kept[1].save.warning = Some(Warning::Incomplete);

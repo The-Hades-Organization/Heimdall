@@ -2,6 +2,7 @@
 
 use heimdall_types::{Action, FolderState, Game, GameSaves, SETUP_STEPS, Save, Snapshot, Status};
 
+use crate::closing::close_label;
 use crate::icons::Icon;
 use crate::text;
 
@@ -60,6 +61,8 @@ pub enum PanelAction {
     CompareVersions,
     /// About a save that is gone from one of the phones.
     Decide,
+    /// Asks before closing a game that is open on this phone.
+    CloseGame(Game),
 }
 
 impl PanelAction {
@@ -78,6 +81,7 @@ impl PanelAction {
             Self::SyncOthers(n) => return format!("Sincronizar os outros {n}"),
             Self::CompareVersions => "Comparar versões",
             Self::Decide => "Escolher o que fazer",
+            Self::CloseGame(game) => return close_label(game),
         }
         .into()
     }
@@ -98,7 +102,9 @@ impl PanelAction {
             | Self::HowToFix
             | Self::PairThisPhone
             | Self::Pair
-            | Self::HowToConnect => false,
+            | Self::HowToConnect
+            // Never from a widget, where nothing would ask first.
+            | Self::CloseGame(_) => false,
         }
     }
 
@@ -112,6 +118,7 @@ impl PanelAction {
             Self::Pair => Icon::QrCode,
             Self::CompareVersions => Icon::Details,
             Self::Decide => Icon::Choose,
+            Self::CloseGame(_) => Icon::Stop,
         }
     }
 }

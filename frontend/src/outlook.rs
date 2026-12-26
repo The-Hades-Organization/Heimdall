@@ -860,7 +860,12 @@ impl Outlook {
                 list_note: (!same_reason).then(|| SEE_EACH_REASON.into()),
                 ..Panel::new(Tone::Failure, title, "Cópia com problema")
             }
-            .with_actions(PanelAction::Retry, None);
+            .with_actions(
+                report
+                    .open_here
+                    .map_or(PanelAction::Retry, PanelAction::CloseGame),
+                report.open_here.map(|_| PanelAction::Retry),
+            );
         }
         if missing > 0 {
             return Panel::new(

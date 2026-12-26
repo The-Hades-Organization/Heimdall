@@ -35,10 +35,16 @@ pub fn catalog(root: &Path) -> Catalog {
 /// is open. The error is ready for the person to read.
 ///
 /// The caller must call [`backup::settle`] first.
-pub fn stage(root: &Path, outbox: &Path, save_id: &str) -> Result<Parcel, String> {
+pub fn stage(root: &Path, outbox: &Path, save_id: &str) -> Result<Parcel, RestoreFailure> {
     backup::system(root, outbox)
         .stage(save_id)
-        .map_err(|refusal| refusal.message_for_stage())
+        .map_err(|refusal| {
+            let reason = refusal.message_for_stage();
+            match refusal.open_game() {
+                Some(game) => RestoreFailure::GameOpen { game, reason },
+                None => RestoreFailure::Unchanged(reason),
+            }
+        })
 }
 
 /// Puts the parcel `parcel_id` in place, after backing up the current version.
@@ -59,7 +65,12 @@ pub fn install(
         .install(inbox, save_id, parcel_id, expected)
         .map_err(|refusal| {
             let message = refusal.message_for_install();
-            if refusal.keeps_the_save() {
+            if let Some(game) = refusal.open_game() {
+                RestoreFailure::GameOpen {
+                    game,
+                    reason: message,
+                }
+            } else if refusal.keeps_the_save() {
                 RestoreFailure::Unchanged(message)
             } else {
                 RestoreFailure::Unsure(message)

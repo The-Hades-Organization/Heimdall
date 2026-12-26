@@ -66,6 +66,7 @@ fn finished(comparisons: Vec<Comparison>, copied: Vec<Copied>) -> Outlook {
         report: Report {
             copied,
             others_same: false,
+            open_here: None,
         },
     })
 }
@@ -567,4 +568,23 @@ fn a_bad_or_unknown_result_waits_for_the_person() {
 fn a_version_in_doubt_is_not_called_the_newest() {
     let comparison = compared("a", Verdict::Ask(Conflict::WentBack));
     assert_eq!(newest(&comparison), None);
+}
+
+#[test]
+fn a_game_open_here_offers_to_close_it() {
+    let mut outlook = finished(
+        vec![compared("a", Verdict::Go(Direction::Send))],
+        vec![result("a", Some("Motivo."))],
+    );
+    // Open on the other phone, or any other failure: nothing here to close.
+    assert_eq!(panel(&outlook).primary, Some(PanelAction::Retry));
+    let Phase::Finished { report, .. } = &mut outlook.phase else {
+        panic!("not finished");
+    };
+    report.open_here = Some(Game::Terraria);
+    let panel = panel(&outlook);
+    let close = PanelAction::CloseGame(Game::Terraria);
+    assert_eq!(panel.primary, Some(close));
+    assert_eq!(panel.secondary, Some(PanelAction::Retry));
+    assert!(!close.works_outside());
 }

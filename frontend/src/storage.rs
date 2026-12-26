@@ -13,6 +13,7 @@ use crate::record::Record;
 const SNAPSHOT: &str = "heimdall-snapshot";
 const RECORD: &str = "heimdall-comparison";
 const COLLAPSED: &str = "heimdall-collapsed";
+const COLLAPSED_BACKUPS: &str = "heimdall-collapsed-backups";
 
 /// Without storage the app still works, it just forgets, so the failure goes to the console.
 fn notify(what: &str, reason: &JsValue) {
@@ -78,10 +79,26 @@ pub fn save_record(record: Option<&Record>) {
     }
 }
 
-pub fn collapsed() -> BTreeSet<Game> {
-    read(COLLAPSED).unwrap_or_default()
+/// The two lists of games that open and close, each with its own memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GameList {
+    Saves,
+    Backups,
 }
 
-pub fn save_collapsed(games: &BTreeSet<Game>) {
-    write(COLLAPSED, games);
+impl GameList {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Saves => COLLAPSED,
+            Self::Backups => COLLAPSED_BACKUPS,
+        }
+    }
+}
+
+pub fn collapsed(list: GameList) -> BTreeSet<Game> {
+    read(list.key()).unwrap_or_default()
+}
+
+pub fn save_collapsed(list: GameList, games: &BTreeSet<Game>) {
+    write(list.key(), games);
 }

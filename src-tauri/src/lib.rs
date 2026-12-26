@@ -14,7 +14,7 @@ use android::{Pairing, ThisPhone};
 use connection::Connection;
 use heimdall_bridge::Bridge;
 use heimdall_types::{
-    Action, Backups, Colors, Reply, Request, RestoreFailure, Restored, Snapshot, Status,
+    Action, Backups, Colors, Game, Reply, Request, RestoreFailure, Restored, Snapshot, Status,
 };
 use serde::de::DeserializeOwned;
 use tauri::{AppHandle, Manager, State, Wry};
@@ -26,6 +26,8 @@ const UNREADABLE_RESTORE: &str = "O Heimdall não entendeu a resposta da restaur
 
 const UNREADABLE_ACCEPT: &str = "O Heimdall não entendeu a resposta e não sabe se terminou. \
      Atualize a lista e confira se o aviso continua.";
+
+const UNREADABLE_CLOSE: &str = "O Heimdall não sabe se o jogo fechou.";
 
 /// JSON of the `Reply` to a request, from the program with the shell uid.
 async fn ask(app: &AppHandle, request: &Request) -> Result<String, Failure> {
@@ -79,6 +81,16 @@ async fn accept(app: AppHandle, id: String) -> Result<(), RestoreFailure> {
     parse_change(answer, UNREADABLE_ACCEPT)
 }
 
+/// Only for a tap of the person who was told what may be lost: nothing else here asks
+/// for it.
+#[tauri::command]
+async fn close_game(app: AppHandle, game: Game) -> Result<(), String> {
+    parse_or(
+        &ask(&app, &Request::CloseGame { game }).await?,
+        UNREADABLE_CLOSE,
+    )
+}
+
 #[tauri::command]
 async fn colors(bridge: State<'_, Bridge<Wry>>) -> Result<Colors, String> {
     Ok(bridge.call("colors", ()).await?)
@@ -86,7 +98,12 @@ async fn colors(bridge: State<'_, Bridge<Wry>>) -> Result<Colors, String> {
 
 #[tauri::command]
 async fn perform(bridge: State<'_, Bridge<Wry>>, action: Action) -> Result<(), String> {
-    Ok(bridge.call(action.command(), ()).await?)
+    let game = match action {
+        Action::OpenGameInfo(game) => Some(game),
+        Action::OpenAboutPhone | Action::OpenWirelessDebugging => None,
+    };
+    let payload = serde_json::json!({ "game": game });
+    Ok(bridge.call(action.command(), payload).await?)
 }
 
 fn parse_list<T: DeserializeOwned>(json: &str) -> Result<T, String> {
@@ -97,7 +114,13 @@ fn parse_list<T: DeserializeOwned>(json: &str) -> Result<T, String> {
 fn parse_or<T: DeserializeOwned>(json: &str, unreadable: &str) -> Result<T, String> {
     match parse_reply(json) {
         Some(Reply::Ok(value)) => Ok(value),
-        Some(Reply::Error(message) | Reply::Unsure(message)) => Err(message),
+        Some(
+            Reply::Error(message)
+            | Reply::Unsure(message)
+            | Reply::GameOpen {
+                reason: message, ..
+            },
+        ) => Err(message),
         None => Err(unreadable.into()),
     }
 }
@@ -119,6 +142,7 @@ fn parse_change<T: DeserializeOwned>(
         Some(Reply::Ok(value)) => Ok(value),
         Some(Reply::Error(message)) => Err(RestoreFailure::Unchanged(message)),
         Some(Reply::Unsure(message)) => Err(RestoreFailure::Unsure(message)),
+        Some(Reply::GameOpen { game, reason }) => Err(RestoreFailure::GameOpen { game, reason }),
         None => Err(RestoreFailure::Unsure(unreadable.into())),
     }
 }
@@ -136,6 +160,7 @@ pub fn run() {
         .plugin(heimdall_bridge::init())
         .manage(Connection::default())
         .manage(Access::default())
+        .manage(phone::OpenHere::default())
         .manage(Pairing::default())
         .manage(shortcuts::Press::default())
         .manage(shortcuts::LastList::default())
@@ -154,6 +179,7 @@ pub fn run() {
             backups,
             restore,
             accept,
+            close_game,
             colors,
             perform,
             connection::link_state,

@@ -382,6 +382,7 @@ pub mod tests {
         Report {
             copied: copied.collect(),
             others_same,
+            open_here: None,
         }
     }
 

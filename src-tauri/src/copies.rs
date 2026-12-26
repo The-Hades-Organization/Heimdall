@@ -390,6 +390,7 @@ mod tests {
             lead.finish(&Ok(Report {
                 copied: vec![copied],
                 others_same: false,
+                open_here: None,
             }));
         })
         .await;

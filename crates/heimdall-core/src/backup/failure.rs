@@ -80,6 +80,15 @@ impl Failure {
         }
     }
 
+    /// The game that has to be closed first. Nothing was changed because of it.
+    pub fn open_game(&self) -> Option<Game> {
+        match self {
+            Self::GameOpen(game) => Some(*game),
+            Self::OverPieces(failure) => failure.open_game(),
+            _ => None,
+        }
+    }
+
     /// The game this failure, found while recovering, leaves with a restore pending.
     pub fn pending_game(&self) -> Option<Game> {
         match self {

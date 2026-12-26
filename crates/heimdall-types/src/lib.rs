@@ -213,6 +213,11 @@ pub enum Reply<T> {
     Error(String),
     /// It failed or may still be running, and the save may have changed.
     Unsure(String),
+    /// Nothing was done because the game is open on this phone.
+    GameOpen {
+        game: Game,
+        reason: String,
+    },
 }
 
 impl<T> From<Result<T, String>> for Reply<T> {
@@ -227,6 +232,7 @@ impl<T> From<Result<T, RestoreFailure>> for Reply<T> {
             Ok(value) => Self::Ok(value),
             Err(RestoreFailure::Unchanged(reason)) => Self::Error(reason),
             Err(RestoreFailure::Unsure(reason)) => Self::Unsure(reason),
+            Err(RestoreFailure::GameOpen { game, reason }) => Self::GameOpen { game, reason },
         }
     }
 }
@@ -239,6 +245,8 @@ pub enum RestoreFailure {
     Unchanged(String),
     /// The save may have changed, or be about to.
     Unsure(String),
+    /// The save is as it was, because the game is open on this phone.
+    GameOpen { game: Game, reason: String },
 }
 
 /// Heimdall as an ADB client of this same phone. Known by the app, not by Kotlin.
@@ -300,6 +308,8 @@ impl Status {
 pub enum Action {
     OpenAboutPhone,
     OpenWirelessDebugging,
+    /// The screen of Android where the person can stop the game.
+    OpenGameInfo(Game),
 }
 
 impl Action {
@@ -308,6 +318,7 @@ impl Action {
         match self {
             Self::OpenAboutPhone => "openAboutPhone",
             Self::OpenWirelessDebugging => "openWirelessDebugging",
+            Self::OpenGameInfo(_) => "openGameInfo",
         }
     }
 }
@@ -337,6 +348,8 @@ pub enum Request {
         parcel_id: String,
         expected: Option<String>,
     },
+    /// Stops a game, only when the person asks. Answers `Reply<()>`.
+    CloseGame { game: Game },
 }
 
 /// Material roles (`primary`, `on-primary-container`, ...) as `#rrggbb`, per

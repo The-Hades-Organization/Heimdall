@@ -1,0 +1,371 @@
+//! Arranges the backups by game and, within each game, by the day of the copy.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use heimdall_types::{Backup, Game, Save, Snapshot};
+
+use super::find_save;
+use crate::text::{self, Moment};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameGroup {
+    pub game: Game,
+    /// The newest first.
+    pub days: Vec<Day>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Day {
+    /// Any moment of the day, in the time zone of the phone. `None` for the copies
+    /// without a date.
+    pub moment: Option<Moment>,
+    /// The newest first.
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub backup: Backup,
+    /// The current name of the save, with its kind when another one has the same name.
+    pub title: String,
+}
+
+impl GameGroup {
+    pub fn count(&self) -> usize {
+        self.days.iter().map(|day| day.rows.len()).sum()
+    }
+}
+
+impl Day {
+    /// Tells the days of a game apart.
+    pub fn key(&self) -> Option<i64> {
+        self.moment.map(Moment::day_number)
+    }
+}
+
+/// In the order of the main list, with only the games that have backups, installed or
+/// not. `moment_of` converts to the time zone of the phone.
+pub fn groups(
+    backups: &[Backup],
+    snapshot: Option<&Snapshot>,
+    moment_of: impl Fn(u64) -> Moment,
+) -> Vec<GameGroup> {
+    Game::ALL
+        .into_iter()
+        .filter_map(|game| {
+            let mut kept: Vec<&Backup> = backups.iter().filter(|b| b.save.game == game).collect();
+            kept.sort_by_key(|backup| std::cmp::Reverse(backup.created_at));
+            let days = days(titled(kept, snapshot), &moment_of);
+            (!days.is_empty()).then_some(GameGroup { game, days })
+        })
+        .collect()
+}
+
+fn titled(backups: Vec<&Backup>, snapshot: Option<&Snapshot>) -> Vec<Row> {
+    // The first copy found is the newest, so its name is the best one for a save that is
+    // no longer on the phone.
+    let mut saves: BTreeMap<&str, &Save> = BTreeMap::new();
+    for backup in &backups {
+        let id = backup.save.id.as_str();
+        saves.entry(id).or_insert_with(|| {
+            snapshot
+                .and_then(|snapshot| find_save(snapshot, id))
+                .unwrap_or(&backup.save)
+        });
+    }
+    let mut seen = BTreeSet::new();
+    let repeated: BTreeSet<&str> = saves
+        .values()
+        .map(|save| save.name.as_str())
+        .filter(|name| !seen.insert(*name))
+        .collect();
+    backups
+        .into_iter()
+        .map(|backup| {
+            let save = saves[backup.save.id.as_str()];
+            let title = if repeated.contains(save.name.as_str()) {
+                format!("{}, {}", save.name, text::kind_label(save.kind))
+            } else {
+                save.name.clone()
+            };
+            Row {
+                backup: backup.clone(),
+                title,
+            }
+        })
+        .collect()
+}
+
+/// `rows` come with the newest first, so the copies without a date are the last.
+fn days(rows: Vec<Row>, moment_of: impl Fn(u64) -> Moment) -> Vec<Day> {
+    let mut days: Vec<Day> = Vec::new();
+    for row in rows {
+        let created_at = row.backup.created_at;
+        let moment = (created_at > 0).then(|| moment_of(created_at));
+        let day = Day {
+            moment,
+            rows: vec![row],
+        };
+        match days.last_mut() {
+            Some(last) if last.key() == day.key() => last.rows.extend(day.rows),
+            _ => days.push(day),
+        }
+    }
+    days
+}
+
+/// The newest backup of the save, which is where who comes from its details lands.
+pub fn newest_of<'a>(backups: &'a [Backup], save_id: &str) -> Option<&'a Backup> {
+    backups
+        .iter()
+        .filter(|backup| backup.save.id == save_id)
+        // On a tie, the first one listed.
+        .rev()
+        .max_by_key(|backup| backup.created_at)
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_types::{FolderState, GameSaves, SaveKind};
+
+    use super::*;
+
+    const MINUTE: u64 = 60_000;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    /// 2026-12-26 00:00 in UTC.
+    const DEC_26: u64 = 20_813 * DAY;
+
+    fn save(game: Game, id: &str, name: &str) -> Save {
+        Save {
+            id: id.into(),
+            game,
+            kind: if id.starts_with('w') {
+                SaveKind::World
+            } else {
+                SaveKind::Character
+            },
+            name: name.into(),
+            saved_at: 1,
+            size: 1,
+            details: None,
+            warning: None,
+        }
+    }
+
+    fn backup(id: &str, created_at: u64, save: Save) -> Backup {
+        Backup {
+            id: id.into(),
+            created_at,
+            save,
+        }
+    }
+
+    fn ana() -> Save {
+        save(Game::Terraria, "c1", "Ana")
+    }
+
+    /// A clock `offset_hours` away from UTC, by the algorithm of `days_from_civil`
+    /// turned around.
+    fn clock(offset_hours: i64) -> impl Fn(u64) -> Moment {
+        move |ms| {
+            let minutes = i64::try_from(ms / MINUTE).unwrap() + offset_hours * 60;
+            let shifted = minutes.div_euclid(24 * 60) + 719_468;
+            let era = shifted.div_euclid(146_097);
+            let of_era = shifted.rem_euclid(146_097);
+            let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+            let of_year = of_era - (365 * year + year / 4 - year / 100);
+            let shifted_month = (5 * of_year + 2) / 153;
+            let month = (shifted_month + 2) % 12 + 1;
+            Moment {
+                year: i32::try_from(year + era * 400 + i64::from(month <= 2)).unwrap(),
+                month: u32::try_from(month).unwrap(),
+                day: u32::try_from(of_year - (153 * shifted_month + 2) / 5 + 1).unwrap(),
+                hour: u32::try_from(minutes.rem_euclid(24 * 60) / 60).unwrap(),
+                minute: u32::try_from(minutes.rem_euclid(60)).unwrap(),
+            }
+        }
+    }
+
+    /// The titles of the days with the ids in each, for a single game.
+    fn shelf(created: &[(&str, u64)], now: u64, offset_hours: i64) -> Vec<(String, Vec<String>)> {
+        let backups: Vec<_> = created
+            .iter()
+            .map(|(id, at)| backup(id, *at, ana()))
+            .collect();
+        let clock = clock(offset_hours);
+        let groups = groups(&backups, None, &clock);
+        assert_eq!(groups.len(), 1);
+        groups[0]
+            .days
+            .iter()
+            .map(|day| {
+                let ids = day.rows.iter().map(|row| row.backup.id.clone()).collect();
+                (text::day_title(day.moment, clock(now)), ids)
+            })
+            .collect()
+    }
+
+    fn day(title: &str, ids: &[&str]) -> (String, Vec<String>) {
+        (title.into(), ids.iter().map(|id| (*id).into()).collect())
+    }
+
+    #[test]
+    fn midnight_parts_today_from_yesterday() {
+        let created = [
+            ("after", DEC_26 + MINUTE),
+            ("midnight", DEC_26),
+            ("before", DEC_26 - 1),
+            ("morning", DEC_26 - 20 * HOUR),
+            ("older", DEC_26 - DAY - 1),
+        ];
+        assert_eq!(
+            shelf(&created, DEC_26 + 2 * MINUTE, 0),
+            [
+                day("Hoje", &["after", "midnight"]),
+                day("Ontem", &["before", "morning"]),
+                day("Quinta", &["older"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_day_is_the_one_of_the_time_zone_of_the_phone() {
+        let created = [("late", DEC_26 + 2 * HOUR), ("early", DEC_26 - 2 * HOUR)];
+        let now = DEC_26 + 12 * HOUR;
+        assert_eq!(
+            shelf(&created, now, 0),
+            [day("Hoje", &["late"]), day("Ontem", &["early"])]
+        );
+        // In Brasília both were made on the 25th.
+        assert_eq!(shelf(&created, now, -3), [day("Ontem", &["late", "early"])]);
+        assert_eq!(shelf(&created, now, 3), [day("Hoje", &["late", "early"])]);
+    }
+
+    #[test]
+    fn months_and_years_turn_without_mixing_days() {
+        // 2027-01-01 00:30.
+        let new_year = DEC_26 + 6 * DAY + 30 * MINUTE;
+        let created = [
+            ("new", new_year),
+            ("eve", new_year - HOUR),
+            ("dec 1", DEC_26 - 25 * DAY),
+            ("nov 30", DEC_26 - 25 * DAY - HOUR),
+            ("a year before", DEC_26 - 365 * DAY),
+        ];
+        assert_eq!(
+            shelf(&created, new_year + MINUTE, 0),
+            [
+                day("Hoje", &["new"]),
+                day("Ontem", &["eve"]),
+                day("1 de dezembro de 2026", &["dec 1"]),
+                day("30 de novembro de 2026", &["nov 30"]),
+                day("26 de dezembro de 2025", &["a year before"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_newest_come_first_and_the_ones_without_a_date_last() {
+        let created = [
+            ("no date", 0),
+            ("old", DEC_26 - 10 * DAY),
+            ("new", DEC_26 + HOUR),
+            ("newer", DEC_26 + 2 * HOUR),
+        ];
+        assert_eq!(
+            shelf(&created, DEC_26 + 3 * HOUR, 0),
+            [
+                day("Hoje", &["newer", "new"]),
+                day("16 de dezembro", &["old"]),
+                day("Sem data", &["no date"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn games_follow_the_main_list_even_off_the_phone() {
+        let snapshot = Snapshot {
+            taken_at: 1,
+            games: vec![GameSaves {
+                game: Game::Terraria,
+                folder: FolderState::Read,
+                interrupted: false,
+                interrupted_saves: Vec::new(),
+                saves: vec![ana()],
+            }],
+        };
+        let backups = [
+            backup("3", DEC_26 + 3, save(Game::Terraria, "gone", "Caio")),
+            backup("2", DEC_26 + 2, ana()),
+            // This game is not on the phone at all.
+            backup("1", DEC_26 + 1, save(Game::Stardew, "farm", "Cambucá")),
+        ];
+        let groups = groups(&backups, Some(&snapshot), clock(0));
+        let found: Vec<_> = groups
+            .iter()
+            .map(|group| {
+                let rows = group.days.iter().flat_map(|day| &day.rows);
+                let titles: Vec<_> = rows.map(|row| row.title.as_str()).collect();
+                (group.game, group.count(), titles)
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (Game::Stardew, 1, vec!["Cambucá"]),
+                (Game::Terraria, 2, vec!["Caio", "Ana"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_kept_makes_no_group() {
+        assert!(groups(&[], None, clock(0)).is_empty());
+        assert_eq!(newest_of(&[], "c1"), None);
+    }
+
+    #[test]
+    fn the_current_name_wins_and_a_repeated_one_carries_the_kind() {
+        let snapshot = Snapshot {
+            taken_at: 1,
+            games: vec![GameSaves {
+                game: Game::Terraria,
+                folder: FolderState::Read,
+                interrupted: false,
+                interrupted_saves: Vec::new(),
+                saves: vec![ana()],
+            }],
+        };
+        let old_name = save(Game::Terraria, "c1", "Old name");
+        let backups = [
+            backup("4", 4, old_name.clone()),
+            backup("3", 3, save(Game::Terraria, "w1", "Ana")),
+            backup("2", 2, old_name),
+            // The same name in another game confuses nobody.
+            backup("1", 1, save(Game::Stardew, "s1", "Ana")),
+        ];
+        let titles: Vec<_> = groups(&backups, Some(&snapshot), clock(0))
+            .into_iter()
+            .flat_map(|group| group.days)
+            .flat_map(|day| day.rows)
+            .map(|row| row.title)
+            .collect();
+        assert_eq!(
+            titles,
+            ["Ana", "Ana, personagem", "Ana, mundo", "Ana, personagem"]
+        );
+    }
+
+    #[test]
+    fn who_comes_from_a_save_lands_on_its_newest_backup() {
+        let backups = [
+            backup("other", 9, save(Game::Terraria, "c2", "Bia")),
+            backup("old", 1, ana()),
+            backup("new", 5, ana()),
+            backup("same time", 5, ana()),
+        ];
+        assert_eq!(newest_of(&backups, "c1").unwrap().id, "new");
+        assert_eq!(newest_of(&backups, "gone"), None);
+    }
+}

@@ -155,6 +155,8 @@ pub struct Report {
     pub copied: Vec<Copied>,
     /// Right before copying, every save left out of the copy was equal on both phones.
     pub others_same: bool,
+    /// A copy was refused because this game is open on this phone.
+    pub open_here: Option<Game>,
 }
 
 /// Name of the Tauri event that carries [`LinkState`].

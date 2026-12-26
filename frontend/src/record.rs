@@ -326,6 +326,7 @@ mod tests {
         Report {
             copied: copied.collect(),
             others_same: false,
+            open_here: None,
         }
     }
 

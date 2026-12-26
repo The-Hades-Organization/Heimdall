@@ -6,6 +6,7 @@ use leptos::html;
 use leptos::prelude::*;
 
 use crate::app::{App, hold_focus};
+use crate::closing::close_label;
 use crate::icons::{Icon, draw};
 
 /// The same words in the notice and in the dialog it opens.
@@ -77,9 +78,9 @@ impl Stage {
                 format!("Guardando uma cópia de {name}"),
                 format!("Não feche o Heimdall nem abra o {game}."),
             ),
-            Self::Failed(RestoreFailure::Unchanged(reason)) if is_accepting => {
-                ("O aviso continua".into(), reason.clone())
-            }
+            Self::Failed(
+                RestoreFailure::Unchanged(reason) | RestoreFailure::GameOpen { reason, .. },
+            ) if is_accepting => ("O aviso continua".into(), reason.clone()),
             Self::Asking => (
                 format!("Restaurar {name}?"),
                 request.question.clone().unwrap_or_default(),
@@ -88,12 +89,19 @@ impl Stage {
                 format!("Restaurando {name}"),
                 format!("Não feche o Heimdall nem abra o {game}."),
             ),
-            Self::Failed(RestoreFailure::Unchanged(reason)) => {
-                ("O save não mudou".into(), reason.clone())
-            }
+            Self::Failed(
+                RestoreFailure::Unchanged(reason) | RestoreFailure::GameOpen { reason, .. },
+            ) => ("O save não mudou".into(), reason.clone()),
             Self::Failed(RestoreFailure::Unsure(reason)) => {
                 ("O save pode ter mudado".into(), reason.clone())
             }
+        }
+    }
+
+    fn open_game(&self) -> Option<Game> {
+        match self {
+            Self::Failed(RestoreFailure::GameOpen { game, .. }) => Some(*game),
+            _ => None,
         }
     }
 
@@ -117,6 +125,7 @@ pub fn RestoreDialog(request: Request) -> impl IntoView {
     let running =
         Memo::new(move |_| matches!(app.restore_stage.get(), Stage::Running | Stage::Done));
     let failed = Memo::new(move |_| matches!(app.restore_stage.get(), Stage::Failed(_)));
+    let open_game = Memo::new(move |_| app.restore_stage.with(Stage::open_game));
     let can_run = Memo::new(move |_| app.restore_stage.with(Stage::can_run));
     // The pressed button may be gone in the next stage.
     Effect::new(move |before: Option<bool>| {
@@ -153,9 +162,25 @@ pub fn RestoreDialog(request: Request) -> impl IntoView {
             <div class="choices">
                 <Show when=move || !running.get()>
                     <button class="text-button label-large pressable" on:click=move |_| app.close()>
-                        {move || if failed.get() { "Fechar" } else { "Cancelar" }}
+                        {move || if failed.get() { "Voltar" } else { "Cancelar" }}
                     </button>
                 </Show>
+                {move || {
+                    open_game
+                        .get()
+                        .map(|game| {
+                            view! {
+                                <button
+                                    class="text-button label-large pressable"
+                                    aria-haspopup="dialog"
+                                    on:click=move |_| app.ask_close_game(game, true)
+                                >
+                                    {draw(Icon::Stop)}
+                                    <span>{close_label(game)}</span>
+                                </button>
+                            }
+                        })
+                }}
                 <Show when=move || can_run.get()>
                     <button
                         class="text-button label-large pressable"
@@ -202,6 +227,14 @@ mod tests {
         for (failure, title, can_run) in [
             (
                 RestoreFailure::Unchanged("reason".into()),
+                "O save não mudou",
+                true,
+            ),
+            (
+                RestoreFailure::GameOpen {
+                    game: Game::Terraria,
+                    reason: "reason".into(),
+                },
                 "O save não mudou",
                 true,
             ),

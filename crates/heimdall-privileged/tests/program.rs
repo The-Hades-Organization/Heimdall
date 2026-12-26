@@ -348,3 +348,13 @@ fn backups_that_cannot_be_read_are_counted() {
     let listed: Backups = ok(phone.ask(&Request::Backups));
     assert_eq!((listed.backups.len(), listed.left_behind), (2, 0));
 }
+
+/// This computer runs no game, so nothing is stopped.
+#[test]
+fn closing_a_closed_game_is_a_success() {
+    let phone = Phone::new("close");
+    let request = Request::CloseGame {
+        game: Game::Terraria,
+    };
+    ok(phone.ask::<()>(&request));
+}

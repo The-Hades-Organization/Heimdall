@@ -44,7 +44,11 @@ const COLORS: &str = kotlin!("SystemColors.kt");
 
 #[test]
 fn every_command_exists_in_the_plugin() {
-    let actions = [Action::OpenAboutPhone, Action::OpenWirelessDebugging];
+    let actions = [
+        Action::OpenAboutPhone,
+        Action::OpenWirelessDebugging,
+        Action::OpenGameInfo(Game::Terraria),
+    ];
     let commands = actions.map(Action::command);
     let others = [
         "status",
@@ -423,6 +427,13 @@ fn an_uncertain_restore_has_one_shape_everywhere() {
             RestoreFailure::Unsure("reason".into()),
             r#"{"unsure":"reason"}"#,
         ),
+        (
+            RestoreFailure::GameOpen {
+                game: Game::Terraria,
+                reason: "reason".into(),
+            },
+            r#"{"gameOpen":{"game":"terraria","reason":"reason"}}"#,
+        ),
     ] {
         assert_eq!(serde_json::to_string(&failure).unwrap(), json);
     }
@@ -434,4 +445,10 @@ fn a_list_saved_by_an_older_version_still_opens() {
     let snapshot: Snapshot = serde_json::from_str(json).unwrap();
     assert!(!snapshot.games[0].interrupted);
     assert!(snapshot.games[0].interrupted_saves.is_empty());
+}
+
+#[test]
+fn kotlin_takes_the_game_by_its_name_and_not_by_its_package() {
+    assert!(PLUGIN.contains(r#"packageOf(invoke.getArgs().getString("game"))"#));
+    assert!(PLUGIN.contains("Settings.ACTION_APPLICATION_DETAILS_SETTINGS"));
 }

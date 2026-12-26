@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager, State, Window, WindowEvent, Wry};
 use tokio::sync::{OnceCell, watch};
 
 use crate::copies::Copies;
-use crate::phone::AndroidPhone;
+use crate::phone::{AndroidPhone, OpenHere};
 use crate::presence::{self, Presence, Reception};
 use crate::sentences::Queue;
 use crate::shortcuts;
@@ -225,7 +225,16 @@ pub async fn sync(
     let lead = connection.copies.lead(queue, connection.presence.cover());
     shortcuts::ask_for_notifications(&app);
     let result = match connection.link(&app).await {
-        Ok(link) => link.sync(&plan_id, &choices).await,
+        Ok(link) => {
+            let open_here = app.state::<OpenHere>();
+            // What was noted before belongs to a copy that the other phone asked for.
+            open_here.take();
+            let result = link.sync(&plan_id, &choices).await;
+            result.map(|report| Report {
+                open_here: open_here.take(),
+                ..report
+            })
+        }
         Err(reason) => Err(reason),
     };
     lead.finish(&result);

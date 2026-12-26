@@ -3,7 +3,7 @@
 pub mod link;
 pub mod shortcuts;
 
-use heimdall_types::{Action, Backups, Colors, RestoreFailure, Restored, Snapshot, Status};
+use heimdall_types::{Action, Backups, Colors, Game, RestoreFailure, Restored, Snapshot, Status};
 use leptos::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -202,6 +202,19 @@ pub async fn accept(id: String) -> Result<(), RestoreFailure> {
     call("accept", Args { id }, Some(RESTORE_TIMEOUT_MS))
         .await
         .map_err(|error| change_failure(error, ACCEPT_UNKNOWN))
+}
+
+/// Stops a game of this phone. Only after the person confirmed it.
+pub async fn close_game(game: Game) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Args {
+        game: Game,
+    }
+    #[cfg(feature = "samples")]
+    if !in_app() {
+        return crate::samples::close_game(game).await;
+    }
+    Ok(call("close_game", Args { game }, Some(TIMEOUT_MS)).await?)
 }
 
 /// The person must not leave the app before this ends.

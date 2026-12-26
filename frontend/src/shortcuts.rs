@@ -80,7 +80,11 @@ impl App {
             || self.in_setup()
             || self.layers.with(|layers| {
                 layers.iter().any(|layer| match layer {
-                    Layer::Restore(_) | Layer::Pair | Layer::Unpair | Layer::Setup => true,
+                    Layer::Restore(_)
+                    | Layer::CloseGame(_)
+                    | Layer::Pair
+                    | Layer::Unpair
+                    | Layer::Setup => true,
                     Layer::Sheet(_) | Layer::Backups(_) | Layer::Menu | Layer::CopyGuard => false,
                 })
             })
