@@ -1,6 +1,7 @@
 //! Made-up data to open each state in a browser with `?screen=`.
 //! `?font=2` mimics Android's enlarged font.
 
+mod shortcuts;
 pub mod sync;
 
 use std::cell::Cell;
@@ -15,6 +16,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
+
+pub use shortcuts::{add_shortcut, on_shortcut, shortcuts, show_glance, take_shortcut};
 
 use crate::app::{App, Layer, Sheet};
 use crate::{bridge, clock, storage};
@@ -102,6 +105,9 @@ pub fn stage(app: App) {
         "stopped-help" => sheet(Sheet::HowToFix),
         "check-steps" => Some(Layer::Setup),
         "backups-target" => Some(Layer::Backups(Some("vale".into()))),
+        name if name.starts_with("shortcuts") => sheet(Sheet::Shortcuts),
+        // The tap has to bring the list back.
+        "sync-shortcut-running" => Some(Layer::Backups(None)),
         "menu" | "menu-unpaired" => Some(Layer::Menu),
         "unpair" | "unpair-failure" => Some(Layer::Unpair),
         name if name.starts_with("backups") || name.starts_with("restore") => {
@@ -124,6 +130,11 @@ pub fn stage(app: App) {
                     press_restore(!matches!(name, "restore" | "restore-warning"));
                 }
                 "unpair-failure" => sync::click(".choices button", 1),
+                "shortcuts-asking" | "shortcuts-refused" | "shortcuts-by-hand" => {
+                    sync::click(".shortcuts button", 0);
+                }
+                "shortcuts-widget-refused" => sync::click(".shortcuts button", 1),
+                "sync-shortcut-running" => shortcuts::tap_later(),
                 name if name.starts_with("sync-") || name.starts_with("pair") => {
                     sync::stage(app, name);
                 }

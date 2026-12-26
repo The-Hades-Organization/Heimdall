@@ -7,6 +7,7 @@ use crate::text;
 
 pub const NO_STATUS: &str = "O Android não respondeu";
 pub const SHIZUKU_STOPPED: &str = "O Shizuku parou";
+const OLD_LIST: &str = "Esta lista é antiga, da última leitura.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
@@ -93,7 +94,11 @@ impl PanelAction {
 pub struct Panel {
     pub tone: Tone,
     pub title: String,
+    /// The title in a few words, for the tile of the Quick Settings.
+    pub short: String,
     pub support: Option<String>,
+    /// More support, about the list above the panel, so it stays inside the app.
+    pub list_note: Option<String>,
     pub primary: Option<PanelAction>,
     pub secondary: Option<PanelAction>,
     pub shape: Option<Shape>,
@@ -101,11 +106,13 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(tone: Tone, title: impl Into<String>) -> Self {
+    pub fn new(tone: Tone, title: impl Into<String>, short: impl Into<String>) -> Self {
         Self {
             tone,
             title: title.into(),
+            short: short.into(),
             support: None,
+            list_note: None,
             primary: None,
             secondary: None,
             shape: None,
@@ -118,6 +125,30 @@ impl Panel {
             support: Some(support.into()),
             ..self
         }
+    }
+
+    pub fn with_list_note(self, note: impl Into<String>) -> Self {
+        Self {
+            list_note: Some(note.into()),
+            ..self
+        }
+    }
+
+    /// Everything that goes under the title in the app.
+    pub fn whole_support(&self) -> Option<String> {
+        let parts: Vec<&str> = [&self.support, &self.list_note]
+            .into_iter()
+            .filter_map(Option::as_deref)
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" "))
+    }
+
+    /// A save waits for an answer.
+    pub fn is_question(&self) -> bool {
+        matches!(
+            self.primary,
+            Some(PanelAction::CompareVersions | PanelAction::Decide)
+        )
     }
 
     pub fn with_shape(self, shape: Shape) -> Self {
@@ -171,31 +202,36 @@ pub fn panel(
     failure: Option<&Failure>,
 ) -> Panel {
     if let Some(Failure::Status(reason)) = failure {
-        return Panel::new(Tone::Attention, NO_STATUS)
+        return Panel::new(Tone::Attention, NO_STATUS, "Sem resposta")
             .with_support(reason)
             .with_actions(PanelAction::Retry, None);
     }
     if status.is_some_and(|e| !shizuku_running(e)) {
-        return Panel::new(Tone::Attention, SHIZUKU_STOPPED)
-            .with_support(if snapshot.is_some() {
-                "Esta lista é antiga, da última leitura."
-            } else {
-                "Normal depois de reiniciar o celular."
-            })
+        let stopped = Panel::new(Tone::Attention, SHIZUKU_STOPPED, "Shizuku parado")
             .with_actions(PanelAction::OpenShizuku, Some(PanelAction::HowToFix));
+        return if snapshot.is_some() {
+            stopped.with_list_note(OLD_LIST)
+        } else {
+            stopped.with_support("Normal depois de reiniciar o celular.")
+        };
     }
     if let Some(Failure::Read(reason)) = failure {
-        let support = if snapshot.is_some() {
-            format!("{reason} Esta lista é antiga, da última leitura.")
+        let failed = Panel::new(
+            Tone::Attention,
+            "Não deu para ler os saves",
+            "Saves não lidos",
+        )
+        .with_support(reason)
+        .with_actions(PanelAction::Retry, Some(PanelAction::OpenShizuku));
+        return if snapshot.is_some() {
+            failed.with_list_note(OLD_LIST)
         } else {
-            reason.clone()
+            failed
         };
-        return Panel::new(Tone::Attention, "Não deu para ler os saves")
-            .with_support(support)
-            .with_actions(PanelAction::Retry, Some(PanelAction::OpenShizuku));
     }
     let Some(snapshot) = snapshot else {
-        return Panel::new(Tone::Neutral, "Lendo os saves").with_shape(Shape::Working);
+        return Panel::new(Tone::Neutral, "Lendo os saves", "Lendo os saves")
+            .with_shape(Shape::Working);
     };
     save_count(status, snapshot)
 }
@@ -218,16 +254,20 @@ fn save_count(status: Option<&Status>, snapshot: &Snapshot) -> Panel {
             [game] => format!("A pasta do {game} não abriu."),
             _ => "As pastas dos jogos não abriram.".into(),
         };
-        return Panel::new(Tone::Attention, title)
+        return Panel::new(Tone::Attention, title, "Pasta não abriu")
             .with_support(support)
             .with_actions(PanelAction::Retry, None);
     }
     if total == 0 && status.is_some_and(|e| e.games.is_empty()) {
-        return Panel::new(Tone::Neutral, "Nenhum jogo instalado")
+        return Panel::new(Tone::Neutral, "Nenhum jogo instalado", "Sem jogos")
             .with_support("Instale o Stardew Valley ou o Terraria.")
             .with_actions(PanelAction::Refresh, None);
     }
-    Panel::new(Tone::Neutral, on_this_phone(total)).with_actions(PanelAction::Refresh, None)
+    let short = match total {
+        0 => "Nenhum save".into(),
+        n => format!("{} aqui", text::saves(n)),
+    };
+    Panel::new(Tone::Neutral, on_this_phone(total), short).with_actions(PanelAction::Refresh, None)
 }
 
 fn on_this_phone(total: usize) -> String {
@@ -242,6 +282,11 @@ pub fn all_folders_read(snapshot: &Snapshot) -> bool {
         .games
         .iter()
         .all(|game| game.folder != FolderState::Failed)
+}
+
+/// Every folder was read and no restore of a game is left halfway.
+pub fn is_sound(snapshot: &Snapshot) -> bool {
+    all_folders_read(snapshot) && snapshot.games.iter().all(|game| !game.interrupted)
 }
 
 pub fn shizuku_running(status: &Status) -> bool {
@@ -565,10 +610,10 @@ mod tests {
         let e = status(false, &Game::ALL);
         let p = panel(Some(&e), Some(&l), None);
         assert_eq!(p.title, "O Shizuku parou");
-        assert!(p.support.unwrap().contains("antiga"));
+        assert!(p.whole_support().unwrap().contains("antiga"));
         assert!(
             !panel(Some(&e), None, None)
-                .support
+                .whole_support()
                 .unwrap()
                 .contains("antiga")
         );

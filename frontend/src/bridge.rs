@@ -1,6 +1,7 @@
 //! Calls to the app. With the `samples` feature, replies come from made-up data.
 
 pub mod link;
+pub mod shortcuts;
 
 use heimdall_types::{Action, Backup, Backups, Colors, RestoreFailure, Restored, Snapshot, Status};
 use leptos::prelude::*;
@@ -13,6 +14,8 @@ use wasm_bindgen_futures::JsFuture;
 extern "C" {
     #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"], js_name = invoke, catch)]
     fn invoke(command: &str, args: JsValue) -> Result<js_sys::Promise, JsValue>;
+    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "event"], js_name = listen, catch)]
+    fn listen(event: &str, handler: &js_sys::Function) -> Result<js_sys::Promise, JsValue>;
 }
 
 /// Longer than the Kotlin limits combined (binder, service and read: 83 s), so
@@ -31,6 +34,18 @@ enum CallError {
     Outside,
     Unexpected,
     TimedOut,
+}
+
+impl CallError {
+    /// For the log.
+    fn describe(&self) -> JsValue {
+        match self {
+            Self::Refused(reason) => reason.clone(),
+            Self::Outside => "outside the app".into(),
+            Self::Unexpected => "unexpected reply".into(),
+            Self::TimedOut => "timed out".into(),
+        }
+    }
 }
 
 impl From<CallError> for String {
@@ -97,6 +112,18 @@ async fn call<T: DeserializeOwned>(
         None => JsFuture::from(request).await,
     };
     serde_wasm_bindgen::from_value(reply.map_err(rejected)?).map_err(unexpected)
+}
+
+/// Listens for as long as the app is open.
+async fn subscribe(event: &str, handler: Closure<dyn FnMut(JsValue)>) {
+    let listening = match listen(event, handler.as_ref().unchecked_ref()) {
+        Ok(promise) => JsFuture::from(promise).await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = listening {
+        log(event, &error);
+    }
+    handler.forget();
 }
 
 /// Rejects with `undefined` when the time runs out, which the app never does.

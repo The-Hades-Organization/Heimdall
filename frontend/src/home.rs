@@ -10,7 +10,7 @@ use wasm_bindgen::prelude::*;
 use crate::app::{App, Layer, Sheet, reduced_motion};
 use crate::icons::{Icon, draw};
 use crate::outlook::{BadgeTone, Mark};
-use crate::panel::{self, Failure, Group, Panel, PanelAction, Progress, Shape, Tone};
+use crate::panel::{self, Group, Panel, PanelAction, Progress, Shape, Tone};
 use crate::problem::warning_badge;
 use crate::{bridge, clock, text};
 
@@ -311,26 +311,7 @@ fn place_snackbar(panel_height: f64) {
 #[component]
 fn StatusPanel() -> impl IntoView {
     let app = expect_context::<App>();
-    let panel = Memo::new(move |_| {
-        app.status.with(|status| {
-            app.snapshot.with(|snapshot| {
-                app.failure.with(|failure: &Option<Failure>| {
-                    let base = panel::panel(status.as_ref(), snapshot.as_ref(), failure.as_ref());
-                    let readable =
-                        failure.is_none() && status.as_ref().is_none_or(panel::shizuku_running);
-                    let all_read = snapshot.as_ref().is_some_and(panel::all_folders_read);
-                    app.outlook.with(|outlook| match outlook {
-                        Some(outlook) => outlook.panel(base, readable, all_read),
-                        None if app.link.is_unpaired() => base.offering_to_pair(),
-                        None => app
-                            .link
-                            .peer_failure
-                            .with(|reason| base.without_peer(reason.as_deref())),
-                    })
-                })
-            })
-        })
-    });
+    let panel = app.panel;
     let section = NodeRef::<html::Section>::new();
     let content = NodeRef::<html::Div>::new();
     let heading = NodeRef::<html::H2>::new();
@@ -436,7 +417,7 @@ fn StatusPanel() -> impl IntoView {
                         <h2 class="headline-medium" tabindex="-1" node_ref=heading>{move || panel.with(|p| p.title.clone())}</h2>
                         {move || {
                             panel
-                                .with(|p| p.support.clone())
+                                .with(Panel::whole_support)
                                 .map(|support| view! { <p class="body-large">{support}</p> })
                         }}
                     </div>

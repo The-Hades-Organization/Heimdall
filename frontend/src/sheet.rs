@@ -1,4 +1,4 @@
-//! Modal sheets: a save's details, with the comparison if there is one, and the two help texts.
+//! Modal sheets: a save's details, with the comparison if there is one, and the help texts.
 
 use heimdall_types::{Action, Comparison, Save};
 use leptos::html;
@@ -8,6 +8,7 @@ use crate::app::{App, Layer, Sheet, hold_focus};
 use crate::compare::{Decisions, FailureNote, Sides, UndoButton};
 use crate::icons::{Icon, draw};
 use crate::outlook::{Body, Decision, Story};
+use crate::shortcuts::ShortcutsSheet;
 use crate::{backups, clock, compare, outlook, panel, text};
 
 #[component]
@@ -19,13 +20,14 @@ pub fn Sheets() -> impl IntoView {
             Sheet::Save(id) => view! { <Details id /> }.into_any(),
             Sheet::HowTo => view! { <HowTo /> }.into_any(),
             Sheet::HowToFix => view! { <HowToFix /> }.into_any(),
+            Sheet::Shortcuts => view! { <ShortcutsSheet /> }.into_any(),
             Sheet::HowToConnect => view! { <HowToConnect /> }.into_any(),
         })
     }
 }
 
 #[component]
-fn SheetFrame(#[prop(into)] name: Signal<String>, children: Children) -> impl IntoView {
+pub fn SheetFrame(#[prop(into)] name: Signal<String>, children: Children) -> impl IntoView {
     let app = expect_context::<App>();
     let dialog = NodeRef::<html::Div>::new();
     hold_focus(dialog);

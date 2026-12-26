@@ -6,15 +6,8 @@ use std::rc::Rc;
 use heimdall_types::{Choice, Invitation, LINK_EVENT, LinkState, Peer, Plan, Report};
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
-use wasm_bindgen_futures::JsFuture;
 
-use super::{CallError, NoArgs, call, in_app, log};
-
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "event"], js_name = listen, catch)]
-    fn listen(event: &str, handler: &js_sys::Function) -> Result<js_sys::Promise, JsValue>;
-}
+use super::{CallError, NoArgs, call, in_app, log, subscribe};
 
 /// These only read or write a file of the app itself.
 const QUICK_MS: i32 = 15_000;
@@ -150,16 +143,8 @@ pub async fn watch(handler: impl Fn(LinkState) + 'static) {
             Err(error) => log(LINK_EVENT, &error),
         }
     });
-    let listening = match listen(LINK_EVENT, received.as_ref().unchecked_ref()) {
-        Ok(promise) => JsFuture::from(promise).await,
-        Err(error) => Err(error),
-    };
     // Without the events the copy still works, it just shows no progress.
-    if let Err(error) = listening {
-        log(LINK_EVENT, &error);
-    }
-    // It listens for as long as the app is open.
-    received.forget();
+    subscribe(LINK_EVENT, received).await;
     let current = call::<LinkState>("link_state", NoArgs {}, Some(QUICK_MS)).await;
     // An event is newer than this answer.
     if heard.get() {

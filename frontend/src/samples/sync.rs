@@ -54,6 +54,7 @@ fn is_paired() -> bool {
     let scene = scene();
     PAIRED.get().unwrap_or_else(|| {
         scene.starts_with("sync-")
+            || scene.starts_with("shortcuts")
             || matches!(
                 scene.as_str(),
                 "menu" | "unpair" | "unpair-failure" | "pair-again" | "stopped-paired"
@@ -136,7 +137,9 @@ pub async fn scan_invitation() -> Result<Option<Peer>, String> {
 pub fn sheet_of(scene: &str) -> Option<&'static str> {
     Some(match scene {
         "sync-sheet-send" => "cambuca",
-        "sync-sheet-receive"
+        "sync-went-back-world-sheet"
+        | "sync-other-world-sheet"
+        | "sync-sheet-receive"
         | "sync-sheet-blocked"
         | "sync-sheet-one-side"
         | "sync-unrecognized-sheet" => "vale",
@@ -145,6 +148,8 @@ pub fn sheet_of(scene: &str) -> Option<&'static str> {
         | "sync-conflict-picked"
         | "sync-long-conflict-sheet"
         | "sync-never-sheet"
+        | "sync-went-back-sheet"
+        | "sync-went-back-picked"
         | "sync-hidden-difference" => "cambuca",
         "sync-deleted-there-sheet" | "sync-repeated-sheet" => "ravena",
         _ => return None,
@@ -163,7 +168,7 @@ pub fn stage(app: App, scene: &str) {
         }
         name if name.starts_with("pair") => app.open_pairing(false),
         "sync-unreachable-help" => click(".panel .actions button", 1),
-        "sync-conflict-picked" => {
+        "sync-conflict-picked" | "sync-went-back-picked" => {
             set_timeout(|| click(".side", 1), COMPARED);
         }
         "sync-serving" => serve(false),
@@ -329,12 +334,27 @@ fn comparisons(scene: &str) -> Vec<Comparison> {
             change(comparison);
         }
     };
+    // The version with less progress was written last, as a restored backup is.
+    let went_back = |c: &mut Comparison| {
+        c.verdict = Verdict::Ask(Conflict::WentBack);
+        // Whichever side the scene made newer has the most progress.
+        let newest = if c.save_id == "vale" {
+            &c.there
+        } else {
+            &c.here
+        };
+        if let Some(newest) = newest.clone() {
+            c.here = Some(older(&newest, 5 * MINUTE));
+            c.there = Some(newest);
+        }
+    };
     let ask = |conflict| move |c: &mut Comparison| c.verdict = Verdict::Ask(conflict);
     match scene {
         "sync-conflict"
         | "sync-conflict-sheet"
         | "sync-conflict-picked"
         | "sync-conflict-collapsed"
+        | "sync-shortcut-conflict"
         | "sync-long-conflict"
         | "sync-long-conflict-sheet"
         | "sync-questions-left" => {
@@ -348,6 +368,18 @@ fn comparisons(scene: &str) -> Vec<Comparison> {
         "sync-repeated" | "sync-repeated-sheet" => {
             change("ravena", &ask(Conflict::BothChanged));
         }
+        "sync-went-back" | "sync-went-back-sheet" | "sync-went-back-picked" => {
+            change("cambuca", &went_back);
+        }
+        "sync-went-back-world" | "sync-went-back-world-sheet" => change("vale", &went_back),
+        "sync-other-world" | "sync-other-world-sheet" => change("vale", &|c| {
+            went_back(c);
+            if let Some(Details::World { seed, .. }) =
+                c.here.as_mut().and_then(|save| save.details.as_mut())
+            {
+                seed.push_str(" of another world");
+            }
+        }),
         "sync-never" | "sync-never-sheet" => change("cambuca", &ask(Conflict::NeverSynced)),
         "sync-unrecognized" | "sync-unrecognized-sheet" => change("vale", &|c| {
             c.verdict = Verdict::Ask(Conflict::Unrecognized);

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use heimdall_types::{Action, Backup, Game, SETUP_STEPS, Snapshot, Status};
+use heimdall_types::{Action, Backup, Game, Glance, SETUP_STEPS, Snapshot, Status};
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
@@ -13,18 +13,24 @@ use wasm_bindgen::prelude::*;
 use crate::backups::BackupsScreen;
 use crate::home::Home;
 use crate::link::{COPY_CONTINUES, Link};
-use crate::outlook::Outlook;
+use crate::outlook::{Outlook, Phase};
 use crate::pairing::{MenuPopup, Pairing, UnpairDialog};
-use crate::panel::{self, Failure, PanelAction};
+use crate::panel::{self, Failure, Panel, PanelAction};
 use crate::restore::{Request, RestoreDialog, Stage};
 use crate::setup::Setup;
 use crate::sheet::Sheets;
+use crate::shortcuts::Tap;
 use crate::{bridge, clock, storage};
 
 /// Before this, an automatic reload changes nothing on screen.
 const SLOW_READ: Duration = Duration::from_millis(400);
 /// `visibilitychange` and `focus` arrive together when returning to the app.
 const SAME_RETURN_MS: f64 = 500.0;
+/// Opening the app and learning that a shortcut opened it take less than this.
+const RETURN_MS: f64 = 5_000.0;
+/// How long the result of a copy that ended off screen waits for the person before it
+/// needs a new comparison.
+const UNSEEN_RESULT_MS: u64 = 60_000;
 /// If the request only opened a dialog, the app never hides and no event signals the return.
 const RETURN_WAIT: Duration = Duration::from_secs(3);
 const NOTICE_TIME: Duration = Duration::from_secs(6);
@@ -40,6 +46,7 @@ pub enum Sheet {
     HowTo,
     HowToFix,
     HowToConnect,
+    Shortcuts,
 }
 
 /// What was opened over the root screen; each one is a history entry.
@@ -76,6 +83,12 @@ pub struct Notice {
 pub struct App {
     pub link: Link,
     pub outlook: Memo<Option<Outlook>>,
+    pub panel: Memo<Panel>,
+    /// The last sentence sent to the tile, the widget and the notifications.
+    pub shown: StoredValue<Option<Glance>>,
+    pub tap: StoredValue<Tap>,
+    /// When a copy ended with the app off screen or under a dialog of Android.
+    unseen_result: StoredValue<Option<u64>>,
     pub status: RwSignal<Option<Status>>,
     pub snapshot: RwSignal<Option<Snapshot>>,
     pub failure: RwSignal<Option<Failure>>,
@@ -112,12 +125,20 @@ pub struct App {
 impl App {
     fn new() -> Self {
         let link = Link::new();
+        let outlook = Memo::new(move |_| link.outlook());
+        let status = RwSignal::new(None);
+        let snapshot = RwSignal::new(storage::snapshot());
+        let failure = RwSignal::new(None);
         Self {
             link,
-            outlook: Memo::new(move |_| link.outlook()),
-            status: RwSignal::new(None),
-            snapshot: RwSignal::new(storage::snapshot()),
-            failure: RwSignal::new(None),
+            outlook,
+            panel: Memo::new(move |_| current_panel(link, outlook, (status, snapshot, failure))),
+            shown: StoredValue::new(None),
+            tap: StoredValue::new(Tap::None),
+            unseen_result: StoredValue::new(None),
+            status,
+            snapshot,
+            failure,
             backups: RwSignal::new(None),
             backups_failure: RwSignal::new(None),
             backups_busy: RwSignal::new(false),
@@ -218,6 +239,19 @@ impl App {
         })
     }
 
+    /// The saves of this phone could be read the last time.
+    pub fn is_readable(self) -> bool {
+        self.failure.with(|failure| {
+            self.status
+                .with(|status| is_readable(status.as_ref(), failure.as_ref()))
+        })
+    }
+
+    /// The saves, here or on both phones, are being read.
+    pub fn is_looking(self) -> bool {
+        self.in_progress.get() || self.link.phase.with(|phase| *phase == Phase::Searching)
+    }
+
     /// It is not known yet which screen to open.
     fn opening(self) -> bool {
         self.status.with(Option::is_none)
@@ -234,12 +268,16 @@ impl App {
     ///
     /// Then compares with the other phone, whose last comparison stops counting right away.
     pub fn reload(self, by_user: bool) {
+        self.tap.set_value(Tap::None);
+        self.unseen_result.set_value(None);
         self.link.expect_comparison();
         self.read(by_user, true);
     }
 
     /// Keeps the result of a sync on screen.
     pub fn reload_without_comparing(self) {
+        let is_seen = !document().hidden() && document().has_focus().unwrap_or(true);
+        self.unseen_result.set_value((!is_seen).then(clock::now));
         self.read(false, false);
     }
 
@@ -281,9 +319,10 @@ impl App {
             self.in_progress.set(false);
             self.busy.set(false);
             if compare && ready && self.failure.with_untracked(Option::is_none) {
-                spawn_local(self.link.compare(by_user));
+                spawn_local(self.compare(by_user));
             } else if compare {
                 self.link.give_up_comparison();
+                self.end_shortcut();
             }
             if ready {
                 let backups = bridge::backups().await;
@@ -377,7 +416,9 @@ impl App {
         self.leave_from(|layer| match layer {
             Layer::Setup => true,
             Layer::Sheet(Sheet::HowToFix) => true,
-            Layer::Sheet(Sheet::HowTo | Sheet::HowToConnect | Sheet::Save(_))
+            Layer::Sheet(
+                Sheet::HowTo | Sheet::HowToConnect | Sheet::Shortcuts | Sheet::Save(_),
+            )
             | Layer::Backups(_)
             | Layer::Restore(_)
             | Layer::Menu
@@ -408,18 +449,42 @@ impl App {
         }
     }
 
+    /// The first look at the screen after a copy that ended without the person.
+    fn takes_unseen_result(self) -> bool {
+        self.unseen_result
+            .try_update_value(Option::take)
+            .flatten()
+            .is_some_and(|ended| clock::now().saturating_sub(ended) < UNSEEN_RESULT_MS)
+    }
+
+    pub fn has_just_returned(self) -> bool {
+        instant() - self.returned_at.get_value() < RETURN_MS
+    }
+
     fn on_return(self) {
+        if document().hidden() && self.tap.get_value() == Tap::Comparing {
+            self.tap.set_value(Tap::None);
+        }
         // A restore and a copy reload everything when they end.
         if document().hidden() || self.is_restoring() || untrack(|| self.link.is_copying()) {
             return;
         }
-        let now = window().performance().map_or(0.0, |p| p.now());
-        if now - self.returned_at.get_value() < SAME_RETURN_MS {
+        let now = instant();
+        if now - self.returned_at.get_value() < SAME_RETURN_MS
+            && self.tap.get_value() != Tap::Waiting
+        {
             return;
         }
         self.returned_at.set_value(now);
         measure_font();
-        self.reload(false);
+        let unseen_result = self.takes_unseen_result();
+        match self.tap.get_value() {
+            Tap::Waiting => self.compare_for_shortcut(),
+            // The tap arrived before the event of the return, and is already comparing.
+            Tap::Comparing => {}
+            Tap::None if unseen_result => {}
+            Tap::None => self.reload(false),
+        }
     }
 
     pub fn perform(self, action: Action) {
@@ -579,6 +644,8 @@ impl App {
     }
 
     pub fn open(self, layer: Layer) {
+        // The person went on to something else.
+        self.tap.set_value(Tap::None);
         let depth = self.layers.with_untracked(Vec::len) + 1;
         // Its button would sit outside whatever opens now.
         if self
@@ -615,6 +682,11 @@ impl App {
 
     pub fn close(self) {
         self.go_back(1);
+    }
+
+    /// Closes everything that is over the list.
+    pub fn go_home(self) {
+        self.go_back(self.layers.with_untracked(Vec::len));
     }
 
     fn go_back(self, count: usize) {
@@ -659,6 +731,40 @@ impl App {
         if left > depth {
             self.notify(COPY_CONTINUES);
         }
+    }
+}
+
+pub fn instant() -> f64 {
+    window().performance().map_or(0.0, |p| p.now())
+}
+
+fn is_readable(status: Option<&Status>, failure: Option<&Failure>) -> bool {
+    failure.is_none() && status.is_none_or(panel::shizuku_running)
+}
+
+type OwnReading = (
+    RwSignal<Option<Status>>,
+    RwSignal<Option<Snapshot>>,
+    RwSignal<Option<Failure>>,
+);
+
+fn current_panel(
+    link: Link,
+    outlook: Memo<Option<Outlook>>,
+    (status, snapshot, failure): OwnReading,
+) -> Panel {
+    let (status, snapshot, failure) = (status.read(), snapshot.read(), failure.read());
+    let base = panel::panel(status.as_ref(), snapshot.as_ref(), failure.as_ref());
+    match &*outlook.read() {
+        Some(outlook) => outlook.panel(
+            base,
+            is_readable(status.as_ref(), failure.as_ref()),
+            snapshot.as_ref().is_some_and(panel::all_folders_read),
+        ),
+        None if link.is_unpaired() => base.offering_to_pair(),
+        None => link
+            .peer_failure
+            .with(|reason| base.without_peer(reason.as_deref())),
     }
 }
 
@@ -773,6 +879,7 @@ pub fn Root() -> impl IntoView {
         spawn_local(bridge::apply_colors());
         app.on_return();
         app.watch_link();
+        app.watch_shortcuts();
         #[cfg(feature = "samples")]
         crate::samples::stage(app);
     });

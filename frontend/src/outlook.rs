@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use heimdall_types::{
-    Comparison, Conflict, Copied, Direction, Game, Obstacle, Plan, Report, Save, SaveKind, Verdict,
+    Comparison, Conflict, Copied, Details, Direction, Game, Obstacle, Plan, Report, Save, SaveKind,
+    Verdict,
 };
 
 use crate::icons::Icon;
@@ -11,6 +12,8 @@ use crate::panel::{Panel, PanelAction, Progress, Shape, Tone};
 use crate::text;
 
 const NAMELESS: &str = "outro celular";
+const ALL_SAME: &str = "Tudo igual";
+const SEE_EACH_REASON: &str = "Toque em cada save com problema para ver o motivo.";
 const CHECK_BEFORE_PLAYING: &str = "Verifique de novo antes de abrir os jogos.";
 
 pub type Queue = Vec<(String, Direction)>;
@@ -233,6 +236,28 @@ fn spoken_name(plan: &Plan, save: &Save) -> String {
     }
 }
 
+fn are_different_worlds(comparison: &Comparison) -> bool {
+    let seed = |save: &Option<Save>| match save.as_ref()?.details.as_ref()? {
+        Details::World { seed, .. } => Some(seed.clone()),
+        Details::Farm { .. } | Details::Character { .. } => None,
+    };
+    seed(&comparison.here) != seed(&comparison.there)
+}
+
+/// What sets apart the version of a [`Conflict::WentBack`]. Terraria keeps no play time
+/// of a world, and two worlds with the same file name cannot be put in order.
+fn less_progress(comparison: &Comparison) -> &'static str {
+    if are_different_worlds(comparison) {
+        return "As duas versões são mundos diferentes.";
+    }
+    match any_version(comparison).map(|save| save.kind) {
+        Some(SaveKind::World) => "A versão que mudou foi salva menos vezes.",
+        Some(SaveKind::Farm | SaveKind::Character) | None => {
+            "A versão que mudou tem menos tempo jogado."
+        }
+    }
+}
+
 fn copied<'a>(report: &'a Report, id: &str) -> Option<&'a Copied> {
     report.copied.iter().find(|c| c.save_id == id)
 }
@@ -341,6 +366,23 @@ impl Outlook {
             .collect()
     }
 
+    /// There are saves to copy and nothing the person should see first: no question, no
+    /// save left out and no version that Heimdall could not read whole.
+    pub fn can_copy_unattended(&self) -> bool {
+        let Phase::Planned(plan) = &self.phase else {
+            return false;
+        };
+        let has_warning = |save: &Option<Save>| save.as_ref().is_some_and(|s| s.warning.is_some());
+        !self.queue().is_empty()
+            && self.questions().is_empty()
+            && self.count_blocked() == 0
+            && plan.unread_there.is_empty()
+            && !plan
+                .comparisons
+                .iter()
+                .any(|c| has_warning(&c.here) || has_warning(&c.there))
+    }
+
     fn count_blocked(&self) -> usize {
         self.plan().map_or(0, |plan| {
             plan.comparisons
@@ -434,7 +476,10 @@ impl Outlook {
                 Badge::quiet("Fica como está")
             }
             Verdict::Ask(
-                Conflict::BothChanged | Conflict::NeverSynced | Conflict::Unrecognized,
+                Conflict::BothChanged
+                | Conflict::NeverSynced
+                | Conflict::Unrecognized
+                | Conflict::WentBack,
             ) => question("Escolher versão"),
             Verdict::Ask(Conflict::DeletedHere) => question("Apagado neste celular"),
             Verdict::Ask(Conflict::DeletedThere) => question("Apagado no outro"),
@@ -532,16 +577,17 @@ impl Outlook {
         match &self.phase {
             Phase::Resting | Phase::Syncing { .. } | Phase::Serving => base,
             Phase::Searching => {
-                Panel::new(Tone::Neutral, format!("Procurando o {peer}")).with_shape(Shape::Working)
+                Panel::new(Tone::Neutral, format!("Procurando o {peer}"), "Procurando")
+                    .with_shape(Shape::Working)
             }
             Phase::NotCompared { reason, reached } => {
-                let title = if *reached {
-                    "Não deu para comparar os saves".into()
+                let (title, short) = if *reached {
+                    ("Não deu para comparar os saves".into(), "Sem comparação")
                 } else {
-                    format!("Sem ligação com o {peer}")
+                    (format!("Sem ligação com o {peer}"), "Sem ligação")
                 };
                 let (gist, rest) = at_a_glance(reason);
-                Panel::new(Tone::Neutral, title)
+                Panel::new(Tone::Neutral, title, short)
                     .with_support(gist)
                     .with_actions(
                         PanelAction::Search,
@@ -555,16 +601,22 @@ impl Outlook {
                 report,
             } => self.finished_panel(plan, queue, report, all_read),
             Phase::Stopped { reason, .. } => match reason {
-                Some(reason) => Panel::new(Tone::Failure, "A sincronização não começou")
-                    .with_support(format!("{reason} Nenhum save foi copiado."))
-                    .with_actions(PanelAction::Verify, None),
-                None => Panel::new(Tone::Attention, "Sem resposta da sincronização")
-                    .with_support(format!(
-                        "Não dá para saber quais saves mudaram. {CHECK_BEFORE_PLAYING}"
-                    ))
-                    .with_actions(PanelAction::Verify, None),
+                Some(reason) => {
+                    Panel::new(Tone::Failure, "A sincronização não começou", "Não começou")
+                        .with_support(format!("{reason} Nenhum save foi copiado."))
+                        .with_actions(PanelAction::Verify, None)
+                }
+                None => Panel::new(
+                    Tone::Attention,
+                    "Sem resposta da sincronização",
+                    "Sem resultado",
+                )
+                .with_support(format!(
+                    "Não dá para saber quais saves mudaram. {CHECK_BEFORE_PLAYING}"
+                ))
+                .with_actions(PanelAction::Verify, None),
             },
-            Phase::Served => Panel::new(Tone::Neutral, "Cópia encerrada")
+            Phase::Served => Panel::new(Tone::Neutral, "Cópia encerrada", "Cópia encerrada")
                 .with_support("Verifique de novo para ver como os saves ficaram.")
                 .with_actions(PanelAction::Verify, None),
         }
@@ -619,7 +671,7 @@ impl Outlook {
                     .join(", "),
                 position,
             }),
-            ..Panel::new(Tone::Action, title)
+            ..Panel::new(Tone::Action, title, "Copiando")
                 .with_support("Deixe o Heimdall aberto nos dois e os jogos fechados.")
         }
     }
@@ -634,16 +686,25 @@ impl Outlook {
         let send = queue.iter().filter(|(_, d)| *d == Direction::Send).count();
         let receive = queue.len() - send;
         if !queue.is_empty() {
-            let title = match (send, receive) {
-                (send, 0) => format!("{} para enviar", text::saves(send)),
-                (0, receive) => format!("{} para receber", text::saves(receive)),
-                (send, receive) => format!("{} para sincronizar", text::saves(send + receive)),
+            let (title, short) = match (send, receive) {
+                (send, 0) => (
+                    format!("{} para enviar", text::saves(send)),
+                    format!("{send} para enviar"),
+                ),
+                (0, receive) => (
+                    format!("{} para receber", text::saves(receive)),
+                    format!("{receive} para receber"),
+                ),
+                (send, receive) => (
+                    format!("{} para sincronizar", text::saves(send + receive)),
+                    format!("{} para copiar", send + receive),
+                ),
             };
             let both =
                 (send > 0 && receive > 0).then(|| format!("Enviar {send}, receber {receive}."));
             return Panel {
                 support: sentences([both, left_out(blocked)]),
-                ..Panel::new(Tone::Action, title)
+                ..Panel::new(Tone::Action, title, short)
             }
             .with_actions(PanelAction::Sync, None);
         }
@@ -653,38 +714,43 @@ impl Outlook {
         }
         if let Some(game) = plan.unread_there.first() {
             let peer = &self.peer;
-            return Panel::new(Tone::Attention, format!("Não deu para ver tudo no {peer}"))
-                .with_support(format!(
-                    "Pode haver outros saves do {} nele. Reinicie o Shizuku no {peer} e verifique \
+            return Panel::new(
+                Tone::Attention,
+                format!("Não deu para ver tudo no {peer}"),
+                "Leitura parcial",
+            )
+            .with_support(format!(
+                "Pode haver outros saves do {} nele. Reinicie o Shizuku no {peer} e verifique \
                      de novo.",
-                    game.name()
-                ))
-                .with_actions(PanelAction::Verify, None);
+                game.name()
+            ))
+            .with_actions(PanelAction::Verify, None);
         }
         if plan.comparisons.is_empty() {
-            return Panel::new(Tone::Neutral, "Nenhum save nos dois celulares")
-                .with_actions(PanelAction::Verify, None);
+            return Panel::new(
+                Tone::Neutral,
+                "Nenhum save nos dois celulares",
+                "Nenhum save",
+            )
+            .with_actions(PanelAction::Verify, None);
         }
         if plan.comparisons.iter().all(|c| c.verdict == Verdict::Same) {
-            return Panel::new(Tone::Neutral, "Tudo igual nos dois")
+            return Panel::new(Tone::Neutral, "Tudo igual nos dois", ALL_SAME)
                 .with_shape(Shape::Done)
                 .with_actions(PanelAction::Verify, None);
         }
-        let support = if blocked > 0 {
-            left_out(blocked).map(|out| format!("{out} Toque nele para ver o motivo."))
-        } else {
-            Some("O que você deixou como está não muda.".into())
+        let list_note = match blocked {
+            0 => None,
+            1 => Some("Toque nele para ver o motivo.".into()),
+            _ => Some(SEE_EACH_REASON.into()),
         };
+        let support =
+            left_out(blocked).unwrap_or_else(|| "O que você deixou como está não muda.".into());
         Panel {
-            support: support.map(|s| {
-                if blocked > 1 {
-                    s.replace("Toque nele", "Toque em cada um")
-                } else {
-                    s
-                }
-            }),
-            ..Panel::new(Tone::Neutral, "Nada para copiar agora")
+            list_note,
+            ..Panel::new(Tone::Neutral, "Nada para copiar agora", "Nada para copiar")
         }
+        .with_support(support)
         .with_actions(PanelAction::Verify, None)
     }
 
@@ -699,6 +765,11 @@ impl Outlook {
         let peer = &self.peer;
         let name = any_version(comparison).map_or(String::new(), |save| spoken_name(plan, save));
         let (title, support, action) = match conflict {
+            Conflict::WentBack => (
+                format!("Qual {name} vale?"),
+                less_progress(comparison).to_owned(),
+                PanelAction::CompareVersions,
+            ),
             Conflict::BothChanged => (
                 format!("Qual {name} vale?"),
                 "Você jogou nos dois celulares.".to_owned(),
@@ -725,10 +796,18 @@ impl Outlook {
                 PanelAction::Decide,
             ),
         };
+        let short = match conflict {
+            Conflict::BothChanged
+            | Conflict::NeverSynced
+            | Conflict::Unrecognized
+            | Conflict::WentBack => "Escolher versão",
+            Conflict::DeletedHere => "Receber de novo?",
+            Conflict::DeletedThere => "Enviar de novo?",
+        };
         let more = (questions > 1).then(|| format!("Faltam {questions} escolhas."));
         Panel {
             support: sentences([Some(support), more]),
-            ..Panel::new(Tone::Attention, title)
+            ..Panel::new(Tone::Attention, title, short)
         }
         .with_actions(
             action,
@@ -753,11 +832,7 @@ impl Outlook {
             } else {
                 format!("Problema ao copiar {}", text::saves(failures.len()))
             };
-            let why = if failures.iter().all(|(_, other)| other == reason) {
-                (*reason).clone()
-            } else {
-                "Toque em cada um para ver o motivo.".into()
-            };
+            let same_reason = failures.iter().all(|(_, other)| other == reason);
             let others = match arrived {
                 0 => None,
                 1 => Some("O outro chegou.".into()),
@@ -765,8 +840,9 @@ impl Outlook {
             }
             .filter(|_| missing == 0);
             return Panel {
-                support: sentences([Some(why), others]),
-                ..Panel::new(Tone::Failure, title)
+                support: sentences([same_reason.then(|| (*reason).clone()), others]),
+                list_note: (!same_reason).then(|| SEE_EACH_REASON.into()),
+                ..Panel::new(Tone::Failure, title, "Cópia com problema")
             }
             .with_actions(PanelAction::Retry, None);
         }
@@ -774,6 +850,7 @@ impl Outlook {
             return Panel::new(
                 Tone::Attention,
                 format!("Falta o resultado de {}", text::saves(missing)),
+                "Falta o resultado",
             )
             .with_support(CHECK_BEFORE_PLAYING)
             .with_actions(PanelAction::Verify, None);
@@ -783,17 +860,20 @@ impl Outlook {
                 .is_some_and(|c| destination(c, *direction).is_some())
         });
         let everything = all_read && report.others_same;
-        let title = match (everything, arrived) {
-            (true, _) => "Tudo igual nos dois".into(),
-            (false, 1) => "1 save sincronizado".into(),
-            (false, n) => format!("{n} saves sincronizados"),
+        let (title, short) = match (everything, arrived) {
+            (true, _) => ("Tudo igual nos dois".into(), ALL_SAME.into()),
+            (false, 1) => ("1 save sincronizado".into(), "1 sincronizado".into()),
+            (false, n) => (
+                format!("{n} saves sincronizados"),
+                format!("{n} sincronizados"),
+            ),
         };
         Panel {
             support: sentences([
                 replaced.then(|| "As versões antigas estão nos backups.".into()),
                 left_out(self.count_blocked()),
             ]),
-            ..Panel::new(Tone::Neutral, title)
+            ..Panel::new(Tone::Neutral, title, short)
         }
         .with_shape(Shape::Done)
         .with_actions(PanelAction::Verify, None)
@@ -864,14 +944,27 @@ impl Outlook {
                 }
             }
             Verdict::Ask(
-                conflict @ (Conflict::BothChanged | Conflict::NeverSynced | Conflict::Unrecognized),
+                conflict @ (Conflict::BothChanged
+                | Conflict::NeverSynced
+                | Conflict::Unrecognized
+                | Conflict::WentBack),
             ) => {
                 let origin = match conflict {
-                    Conflict::NeverSynced => "Estas versões nunca foram sincronizadas. ",
+                    Conflict::NeverSynced => "Estas versões nunca foram sincronizadas. ".into(),
                     Conflict::Unrecognized => {
                         "O Heimdall não reconhece a versão que mudou, e ela pode estar danificada. "
+                            .into()
                     }
-                    _ => "",
+                    Conflict::WentBack if are_different_worlds(comparison) => {
+                        format!("{} ", less_progress(comparison))
+                    }
+                    Conflict::WentBack => format!(
+                        "{} Pode ser um backup restaurado ou outro save com o mesmo nome. ",
+                        less_progress(comparison)
+                    ),
+                    Conflict::BothChanged | Conflict::DeletedHere | Conflict::DeletedThere => {
+                        String::new()
+                    }
                 };
                 let body = if planned {
                     Body::Choice

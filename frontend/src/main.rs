@@ -5,6 +5,7 @@ mod backups;
 mod bridge;
 mod clock;
 mod compare;
+mod glance;
 mod home;
 mod icons;
 mod link;
@@ -17,6 +18,7 @@ mod restore;
 mod samples;
 mod setup;
 mod sheet;
+mod shortcuts;
 mod storage;
 mod text;
 

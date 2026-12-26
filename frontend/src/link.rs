@@ -7,9 +7,10 @@ use heimdall_types::{Choice, Direction, LinkState, Peer, Plan, Report, Verdict};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::app::{App, Layer, Sheet};
+use crate::app::{App, Layer, Sheet, instant};
 use crate::bridge::link::{self as bridge, SyncFailure};
 use crate::outlook::{CopyStep, Copying, Decision, Outlook, Phase, Queue, peer_name};
+use crate::shortcuts::Tap;
 use crate::text;
 
 /// Longer than any single step of a copy, on either phone, so silence means nobody will answer.
@@ -43,10 +44,6 @@ pub struct Link {
     /// A copy may already be running when the screen appears, so comparing waits to know.
     state_known: StoredValue<bool>,
     compare_when_known: StoredValue<bool>,
-}
-
-fn instant() -> f64 {
-    window().performance().map_or(0.0, |p| p.now())
 }
 
 impl Link {
@@ -83,6 +80,16 @@ impl Link {
     /// It is certain that no phone is paired.
     pub fn is_unpaired(self) -> bool {
         self.peer_known.get() && self.peer.with(Option::is_none)
+    }
+
+    /// What the phones have in common is about to be known.
+    pub fn is_undecided(self) -> bool {
+        if self.peer.with(Option::is_some) {
+            self.phase
+                .with(|phase| matches!(phase, Phase::Resting | Phase::Searching))
+        } else {
+            !self.peer_known.get() && self.peer_failure.with(Option::is_none)
+        }
     }
 
     pub fn is_copying(self) -> bool {
@@ -157,14 +164,16 @@ impl Link {
     }
 
     /// `by_user` allows interrupting the person with a permission request.
-    pub async fn compare(self, by_user: bool) {
+    ///
+    /// Returns false when another call is the one that ends the comparison.
+    async fn compare(self, by_user: bool) -> bool {
         if !self.state_known.get_value() {
             self.compare_when_known.set_value(true);
-            return;
+            return false;
         }
         self.load_peer().await;
         if !self.can_compare() {
-            return;
+            return true;
         }
         let attempt = self.next_attempt();
         self.reached.set_value(false);
@@ -173,7 +182,7 @@ impl Link {
         }
         let plan = bridge::compare(by_user).await;
         if !self.is_latest(attempt) {
-            return;
+            return false;
         }
         self.phase.set(match plan {
             Ok(plan) => {
@@ -190,6 +199,7 @@ impl Link {
                 reached: self.reached.get_value(),
             },
         });
+        true
     }
 
     pub fn decide(self, save_id: String, decision: Decision) {
@@ -272,9 +282,15 @@ impl App {
             bridge::watch(move |state| self.on_link_state(state)).await;
             link.state_known.set_value(true);
             if link.compare_when_known.get_value() {
-                link.compare(false).await;
+                self.compare(false).await;
             }
         });
+    }
+
+    pub async fn compare(self, by_user: bool) {
+        if self.link.compare(by_user).await {
+            self.end_shortcut();
+        }
     }
 
     pub fn sync(self) {
@@ -381,6 +397,7 @@ impl App {
                 return;
             }
             let attempt = link.next_attempt();
+            self.tap.set_value(Tap::None);
             link.forget_plan(Phase::Serving);
             self.guard_copy();
             self.watch_silence(attempt);

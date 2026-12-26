@@ -296,7 +296,7 @@ fn BackupRow(backup: Backup, group: Memo<Group>) -> impl IntoView {
                     <span class="support body-medium tabular">{move || row.with(|r| r.1.clone())}</span>
                     {warning.map(warning_badge)}
                 </span>
-                <span class="restore label-large">{draw(Icon::Restore)} "Restaurar"</span>
+                <span class="row-action label-large">{draw(Icon::Restore)} "Restaurar"</span>
             </button>
         </li>
     }

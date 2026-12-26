@@ -961,7 +961,7 @@ section:first-of-type > .group-title {
   display: block;
 }
 
-.restore {
+.row-action {
   display: flex;
   flex: none;
   align-items: center;
@@ -969,7 +969,7 @@ section:first-of-type > .group-title {
   color: var(--primary);
 }
 
-.restore .icon {
+.row-action .icon {
   width: 20px;
   height: 20px;
 }
@@ -1465,6 +1465,29 @@ section:first-of-type > .group-title {
   margin-top: 16px;
 }
 
+.shortcuts {
+  margin-top: 16px;
+}
+
+.shortcuts .item {
+  background: var(--surface-container-high);
+}
+
+.shortcuts .item[aria-disabled="true"] {
+  cursor: default;
+}
+
+.row-action.done {
+  color: var(--on-surface-variant);
+}
+
+.answer {
+  max-width: 60ch;
+  margin-top: 12px;
+  color: var(--on-surface-variant);
+  overflow-wrap: anywhere;
+}
+
 .snackbar-slot {
   position: fixed;
   z-index: 30;
@@ -1559,6 +1582,15 @@ section:first-of-type > .group-title {
 
   .large-text .kept .text {
     flex-basis: 100%;
+  }
+
+  /* Beside the icon, which the backups do not have. */
+  .large-text .shortcuts .text {
+    flex-basis: calc(100% - 36px);
+  }
+
+  .large-text .shortcuts .row-action {
+    margin-left: 36px;
   }
 }
 

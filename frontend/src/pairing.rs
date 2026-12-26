@@ -6,7 +6,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
-use crate::app::{App, Layer, focus_heading, hold_focus};
+use crate::app::{App, Layer, Sheet, focus_heading, hold_focus};
 use crate::bridge::link as bridge;
 use crate::clock;
 use crate::icons::{Icon, draw};
@@ -409,6 +409,14 @@ pub fn MenuPopup() -> impl IntoView {
                 }
             }
         >
+            <button
+                class="body-large pressable"
+                role="menuitem"
+                on:click=move |_| app.replace_top(Layer::Sheet(Sheet::Shortcuts))
+            >
+                {draw(Icon::Retry)}
+                <span>"Atalhos fora do app"</span>
+            </button>
             <button class="body-large pressable" role="menuitem" on:click=move |_| app.open_pairing(true)>
                 {draw(Icon::Phones)}
                 <span>{pair_label}</span>

@@ -1,4 +1,4 @@
-use heimdall_types::{Details, Difficulty, Peer};
+use heimdall_types::{Difficulty, Peer, Warning};
 
 use super::*;
 
@@ -80,7 +80,7 @@ fn result(id: &str, failure: Option<&str>) -> Copied {
 }
 
 fn panel(outlook: &Outlook) -> Panel {
-    outlook.panel(Panel::new(Tone::Neutral, "base"), true, true)
+    outlook.panel(Panel::new(Tone::Neutral, "base", "base"), true, true)
 }
 
 fn every_verdict() -> Vec<Verdict> {
@@ -91,6 +91,7 @@ fn every_verdict() -> Vec<Verdict> {
             Conflict::BothChanged,
             Conflict::NeverSynced,
             Conflict::Unrecognized,
+            Conflict::WentBack,
             Conflict::DeletedHere,
             Conflict::DeletedThere,
         ]
@@ -122,7 +123,7 @@ fn every_verdict_has_its_own_words() {
     assert_eq!(badges.len(), 10);
     leads.sort();
     leads.dedup();
-    assert_eq!(leads.len(), 12);
+    assert_eq!(leads.len(), 13);
 }
 
 #[test]
@@ -183,7 +184,7 @@ fn a_repeated_name_carries_the_kind() {
 fn equal_is_only_said_when_every_folder_was_read() {
     let outlook = planned(vec![compared("a", Verdict::Same)]);
     assert_eq!(panel(&outlook).title, "Tudo igual nos dois");
-    let base = Panel::new(Tone::Attention, "base");
+    let base = Panel::new(Tone::Attention, "base", "base");
     assert_eq!(outlook.panel(base, true, false).title, "base");
 }
 
@@ -348,7 +349,7 @@ fn a_size_of_zero_does_not_break_the_progress() {
 
 #[test]
 fn a_phone_that_cannot_read_its_saves_says_so_first() {
-    let base = Panel::new(Tone::Attention, "base");
+    let base = Panel::new(Tone::Attention, "base", "base");
     let outlook = planned(vec![compared("a", Verdict::Go(Direction::Send))]);
     assert_eq!(outlook.panel(base.clone(), false, true).title, "base");
     // Except during a copy, which is what matters most.
@@ -414,4 +415,93 @@ fn saves_only_on_the_other_phone_join_the_list() {
         outlook.story("w").unwrap().lead,
         "Este celular ainda não tem este save. Nada será substituído aqui."
     );
+}
+
+fn world(id: &str, seed: &str, times_saved: u32) -> Save {
+    Save {
+        details: Some(Details::World {
+            seed: seed.into(),
+            width: 1,
+            height: 1,
+            mode: None,
+            times_saved,
+        }),
+        ..save(id, HERE)
+    }
+}
+
+#[test]
+fn less_progress_is_told_as_the_save_measures_it() {
+    let ask = |here, there| {
+        planned(vec![Comparison {
+            here: Some(here),
+            there: Some(there),
+            ..compared("x", Verdict::Ask(Conflict::WentBack))
+        }])
+    };
+    for (outlook, told, guesses) in [
+        (
+            ask(save("x", HERE), save("x", THERE)),
+            "A versão que mudou tem menos tempo jogado.",
+            true,
+        ),
+        (
+            ask(world("w", "1", 3), world("w", "1", 9)),
+            "A versão que mudou foi salva menos vezes.",
+            true,
+        ),
+        (
+            ask(world("w", "1", 12), world("w", "2", 9)),
+            "As duas versões são mundos diferentes.",
+            false,
+        ),
+    ] {
+        let panel = panel(&outlook);
+        assert_eq!(panel.support.as_deref(), Some(told));
+        assert_eq!(panel.primary, Some(PanelAction::CompareVersions));
+        assert_eq!(outlook.badge("x").unwrap().text, "Escolher versão");
+        let story = outlook.story("x").unwrap();
+        assert_eq!(story.body, Body::Choice);
+        assert!(story.lead.starts_with(told), "{}", story.lead);
+        assert_eq!(story.lead.contains("Pode ser"), guesses);
+        assert!(!outlook.can_copy_unattended());
+    }
+}
+
+#[test]
+fn only_a_plan_with_nothing_to_look_at_is_copied_unattended() {
+    let go = |id| compared(id, Verdict::Go(Direction::Send));
+    let same = || compared("s", Verdict::Same);
+    assert!(planned(vec![go("a"), same()]).can_copy_unattended());
+    assert!(!planned(vec![]).can_copy_unattended());
+    assert!(!planned(vec![same()]).can_copy_unattended());
+    for verdict in every_verdict() {
+        let alone = matches!(verdict, Verdict::Same | Verdict::Go(_));
+        let outlook = planned(vec![go("a"), compared("b", verdict)]);
+        assert_eq!(outlook.can_copy_unattended(), alone, "{verdict:?}");
+    }
+    let mut damaged = go("a");
+    damaged.there.as_mut().unwrap().warning = Some(Warning::UnknownFormat);
+    assert!(!planned(vec![damaged]).can_copy_unattended());
+    let mut unread = plan(vec![go("a")]);
+    unread.unread_there = vec![Game::Stardew];
+    assert!(!outlook(Phase::Planned(unread)).can_copy_unattended());
+    let over = finished(vec![go("a")], vec![result("a", None)]);
+    assert!(!over.can_copy_unattended());
+}
+
+#[test]
+fn reasons_that_differ_send_the_person_to_the_list() {
+    let go = |id| compared(id, Verdict::Go(Direction::Send));
+    let outlook = finished(
+        vec![go("a"), go("b"), go("c")],
+        vec![
+            result("a", Some("Um.")),
+            result("b", Some("Dois.")),
+            result("c", None),
+        ],
+    );
+    let panel = panel(&outlook);
+    assert_eq!(panel.support.as_deref(), Some("O outro chegou."));
+    assert_eq!(panel.list_note.as_deref(), Some(SEE_EACH_REASON));
 }
