@@ -16,6 +16,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.Permission
@@ -35,6 +36,7 @@ private const val WIRELESS_DEBUGGING = "adb_wifi_enabled"
 
 private const val CAMERA = "camera"
 private const val LOCAL_NETWORK = "localNetwork"
+private const val NOTIFICATIONS = "notifications"
 
 /** The first version that asks the person before an app talks to other devices. */
 private const val ANDROID_17 = 37
@@ -49,6 +51,13 @@ private const val NETWORK_DENIED =
         "Tente de novo e permita o acesso. Se o pedido não aparecer, permita os dispositivos " +
         "próximos nas Configurações, em Apps, Heimdall, Permissões."
 
+private const val TILE_BY_HAND =
+    "Neste celular, o botão entra à mão: abra as Configurações rápidas, toque em editar e " +
+        "arraste o Heimdall para os botões ativos."
+private const val WIDGET_BY_HAND =
+    "A tela inicial não aceitou o pedido. Toque e segure nela, abra a lista de widgets e " +
+        "escolha o Heimdall."
+
 private const val UNEXPLAINED_FAILURE =
     "O Heimdall encontrou um erro inesperado. Feche o app, abra de novo e repita."
 
@@ -57,6 +66,7 @@ private const val UNEXPLAINED_FAILURE =
     permissions = [
         Permission(strings = [Manifest.permission.CAMERA], alias = CAMERA),
         Permission(strings = [Manifest.permission.ACCESS_LOCAL_NETWORK], alias = LOCAL_NETWORK),
+        Permission(strings = [Manifest.permission.POST_NOTIFICATIONS], alias = NOTIFICATIONS),
     ],
 )
 class BridgePlugin(activity: Activity) : Plugin(activity) {
@@ -70,6 +80,12 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     private var screenStaysOn = false
     private var pendingScan: Invoke? = null
 
+    init {
+        // Opening the app may be over before Tauri creates this.
+        val state = (activity as? AppCompatActivity)?.lifecycle?.currentState
+        if (state?.isAtLeast(Lifecycle.State.STARTED) == true) Surfaces.onAppVisible(context)
+    }
+
     override fun onWebViewHistoryChanged(webView: WebView) {
         this.webView = webView
         backCallback?.isEnabled = webView.canGoBack()
@@ -81,7 +97,13 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
             handleBack(activity)
             applyScreenStaysOn()
         }
+        Surfaces.onAppVisible(context)
         ShizukuAccess.onReturnToApp()
+    }
+
+    override fun onStop(activity: AppCompatActivity) {
+        // The camera is still the app, and so is the activity about to be recreated.
+        if (pendingScan == null && !activity.isChangingConfigurations) Surfaces.onAppLeft(context)
     }
 
     /** Tauri handles back only in the first activity; in the next ones it would close the app. */
@@ -255,6 +277,80 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         val window = currentActivity.window
         if (screenStaysOn) window.addFlags(flag) else window.clearFlags(flag)
+    }
+
+    @Command
+    fun showGlance(invoke: Invoke) = attempt(invoke) {
+        Surfaces.show(context, Glance(invoke.getArgs().getJSONObject("glance")))
+        invoke.resolve()
+    }
+
+    @Command
+    fun showCopy(invoke: Invoke) = attempt(invoke) {
+        Surfaces.showCopy(context, CopyGlance(invoke.getArgs().getJSONObject("copy")))
+        invoke.resolve()
+    }
+
+    /** With `glance` null there is no result to tell. */
+    @Command
+    fun endCopy(invoke: Invoke) = attempt(invoke) {
+        Surfaces.endCopy(context, invoke.getArgs().optJSONObject("glance")?.let(::Glance))
+        invoke.resolve()
+    }
+
+    @Command
+    fun shortcuts(invoke: Invoke) = attempt(invoke) {
+        val shortcuts = JSObject()
+            .put("tile", Memory(context).hasTile ?: JSONObject.NULL)
+            .put("widget", SyncWidget.isPlaced(context))
+        invoke.resolve(shortcuts)
+    }
+
+    @Command
+    fun addTile(invoke: Invoke) = attempt(invoke) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            throw ReadableFailure(TILE_BY_HAND)
+        }
+        SyncTile.add(context) { isThere ->
+            if (isThere == null) {
+                invoke.reject(TILE_BY_HAND)
+            } else {
+                invoke.resolve(JSObject().put("added", isThere))
+            }
+        }
+    }
+
+    @Command
+    fun addWidget(invoke: Invoke) = attempt(invoke) {
+        if (!SyncWidget.add(context)) throw ReadableFailure(WIDGET_BY_HAND)
+        invoke.resolve(JSObject().put("asked", true))
+    }
+
+    @Command
+    fun takeShortcut(invoke: Invoke) = attempt(invoke) {
+        invoke.resolve(JSObject().put("pressed", ShortcutActivity.takePress()))
+    }
+
+    /** Asks only once in the life of the app. Any answer will do. */
+    @Command
+    fun allowNotifications(invoke: Invoke) = attempt(invoke) {
+        val memory = Memory(context)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            isGranted(Manifest.permission.POST_NOTIFICATIONS) ||
+            memory.askedNotifications
+        ) {
+            invoke.resolve()
+        } else {
+            memory.askedNotifications = true
+            requestPermissionForAlias(NOTIFICATIONS, invoke, "onNotificationsAnswer")
+        }
+    }
+
+    @PermissionCallback
+    fun onNotificationsAnswer(invoke: Invoke) = attempt(invoke) {
+        // The copy that is waiting to be seen can now show its progress.
+        Surfaces.copy?.let { Notifications.updateCopy(context, it) }
+        invoke.resolve()
     }
 
     private fun isGranted(permission: String): Boolean =

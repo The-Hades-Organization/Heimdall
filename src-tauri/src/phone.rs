@@ -91,11 +91,12 @@ impl Phone for AndroidPhone {
     }
 
     fn show(&self, state: LinkState) {
+        let connection = self.app.state::<Connection>();
+        connection
+            .copies()
+            .observe(&state, || connection.presence().cover());
         // Before the event, so that whoever asks after hearing it gets no older one.
-        self.app
-            .state::<Connection>()
-            .state()
-            .send_replace(state.clone());
+        connection.state().send_replace(state.clone());
         if let Err(error) = self.app.emit(LINK_EVENT, state) {
             eprintln!("link: the interface missed a state: {error}");
         }

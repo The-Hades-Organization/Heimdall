@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="heimdall_name" translatable="false">Heimdall</string>
+    <string name="heimdall_widget_description">Mostra o que há para sincronizar e abre o Heimdall para copiar.</string>
+</resources>

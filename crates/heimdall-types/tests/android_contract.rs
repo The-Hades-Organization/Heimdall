@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 
 use heimdall_types::{
-    Action, Backups, Catalog, Game, Parcel, Reply, RestoreFailure, Restored, Snapshot,
+    Action, Backups, Catalog, CopyGlance, Game, Glance, GlanceTone, Parcel, Reply, RestoreFailure,
+    Restored, Shortcuts, Snapshot,
 };
 
 const MANIFEST: &str = include_str!("../../heimdall-bridge/android/src/main/AndroidManifest.xml");
@@ -29,11 +30,13 @@ const JNI: &str = include_str!("../../heimdall-privileged/src/lib.rs");
 const APP: &str = include_str!("../../../src-tauri/src/lib.rs");
 const PHONE: &str = include_str!("../../../src-tauri/src/phone.rs");
 const CONNECTION: &str = include_str!("../../../src-tauri/src/connection.rs");
+const SHORTCUTS: &str = include_str!("../../../src-tauri/src/shortcuts.rs");
 const CAPABILITY: &str = include_str!("../../../src-tauri/capabilities/main.json");
 const APP_CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
 const BACKUP: &str = include_str!("../../heimdall-core/src/backup.rs");
 const TRANSFER: &str = include_str!("../../heimdall-core/src/transfer.rs");
 const SCAN: &str = kotlin!("ScanActivity.kt");
+const GLANCE: &str = kotlin!("Glance.kt");
 const GAMES: &str = kotlin!("InstalledGames.kt");
 const COLORS: &str = kotlin!("SystemColors.kt");
 
@@ -64,12 +67,20 @@ fn every_command_exists_in_the_plugin() {
         "find",
         "stopNetwork",
         "keepScreenOn",
+        "showGlance",
+        "showCopy",
+        "endCopy",
+        "shortcuts",
+        "addTile",
+        "addWidget",
+        "takeShortcut",
+        "allowNotifications",
     ];
     for command in commands.iter().chain(&others) {
         let signature = format!("@Command\n    fun {command}(invoke: Invoke)");
         assert!(PLUGIN.contains(&signature), "missing {command}");
     }
-    let app = [APP, PHONE, CONNECTION].concat();
+    let app = [APP, PHONE, CONNECTION, SHORTCUTS].concat();
     for command in others {
         assert!(app.contains(&format!("\"{command}\"")), "unused {command}");
     }
@@ -80,6 +91,7 @@ fn callbacks_named_by_text_exist() {
     for (annotation, name) in [
         ("PermissionCallback", "onCameraAnswer"),
         ("PermissionCallback", "onLocalNetworkAnswer"),
+        ("PermissionCallback", "onNotificationsAnswer"),
         ("ActivityCallback", "onScanned"),
     ] {
         assert!(PLUGIN.contains(&format!(", \"{name}\")")), "unused {name}");
@@ -166,6 +178,71 @@ fn sync_arguments_have_one_name_on_both_sides() {
     }
     for field in ["text", "name", "addresses"] {
         assert!(PLUGIN.contains(&format!(".put(\"{field}\", ")), "{field}");
+    }
+}
+
+/// Names of the fields in the JSON of `value`.
+fn fields(value: impl serde::Serialize) -> Vec<String> {
+    let json = serde_json::to_value(value).unwrap();
+    json.as_object().unwrap().keys().cloned().collect()
+}
+
+#[test]
+fn kotlin_reads_every_field_of_what_it_shows() {
+    let shown = fields(Glance::default())
+        .into_iter()
+        .chain(fields(CopyGlance::default()));
+    for field in shown {
+        assert!(GLANCE.contains(&format!("(\"{field}\")")), "{field}");
+    }
+    for tone in [
+        GlanceTone::Action,
+        GlanceTone::Attention,
+        GlanceTone::Failure,
+    ] {
+        let name = serde_json::to_string(&tone).unwrap();
+        assert!(GLANCE.contains(&format!("{name} -> ")), "{name}");
+    }
+}
+
+#[test]
+fn shortcut_arguments_have_one_name_on_both_sides() {
+    for (rust, kotlin) in [
+        (r#"json!({ "copy": copy })"#, r#"getJSONObject("copy")"#),
+        (
+            r#"json!({ "glance": glance })"#,
+            r#"getJSONObject("glance")"#,
+        ),
+        (
+            r#"json!({ "glance": result })"#,
+            r#"optJSONObject("glance")"#,
+        ),
+        ("added: bool", r#".put("added", "#),
+        ("asked: bool", r#".put("asked", "#),
+        ("pressed: bool", r#".put("pressed", "#),
+    ] {
+        assert!(SHORTCUTS.contains(rust), "Rust lacks {rust}");
+        assert!(PLUGIN.contains(kotlin), "Kotlin lacks {kotlin}");
+    }
+    for field in fields(Shortcuts::default()) {
+        assert!(PLUGIN.contains(&format!(".put(\"{field}\", ")), "{field}");
+    }
+}
+
+#[test]
+fn what_shows_outside_the_app_is_declared() {
+    for permission in [
+        "POST_NOTIFICATIONS",
+        "WAKE_LOCK",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_CONNECTED_DEVICE",
+    ] {
+        let line = format!("<uses-permission android:name=\"android.permission.{permission}\" />");
+        assert!(MANIFEST.contains(&line), "missing {permission}");
+    }
+    for component in ["ShortcutActivity", "CopyService", "SyncTile", "SyncWidget"] {
+        let line = format!("android:name=\".{component}\"");
+        assert!(MANIFEST.contains(&line), "missing {component}");
     }
 }
 

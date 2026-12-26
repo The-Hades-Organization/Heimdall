@@ -1,0 +1,136 @@
+//! The tile, the widget and the notifications: what they say and what they ask for.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use heimdall_bridge::Bridge;
+use heimdall_types::{CopyGlance, Glance, Shortcuts};
+use serde::Deserialize;
+use serde_json::json;
+use tauri::{AppHandle, Manager, State, Wry};
+use tokio::time::timeout;
+
+use crate::connection::Connection;
+use crate::copies::{self, Outside};
+
+type Result<T> = std::result::Result<T, String>;
+
+/// An answer lost by Android must not keep the connection open for good.
+const PROMPT_LIMIT: Duration = Duration::from_secs(120);
+
+/// A press that Kotlin already gave away and the interface has not taken yet.
+#[derive(Default)]
+pub struct Press(AtomicBool);
+
+struct Android(AppHandle);
+
+impl Android {
+    async fn call(&self, command: &str, payload: serde_json::Value) {
+        let bridge = self.0.state::<Bridge<Wry>>();
+        if let Err(error) = bridge.call::<()>(command, payload).await {
+            eprintln!("shortcuts: {command}: {error:?}");
+        }
+    }
+}
+
+impl Outside for Android {
+    async fn show(&self, copy: CopyGlance) {
+        self.call("showCopy", json!({ "copy": copy })).await;
+    }
+
+    async fn end(&self, result: Option<Glance>) {
+        self.call("endCopy", json!({ "glance": result })).await;
+    }
+}
+
+pub async fn follow_the_copies(app: AppHandle) {
+    let connection = app.state::<Connection>();
+    copies::follow(connection.copies(), Android(app.clone())).await;
+}
+
+/// Asked beside the copy, which waits for no answer. The prompt takes the app off the
+/// screen, and that is not leaving it.
+pub fn ask_for_notifications(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _cover = app.state::<Connection>().presence().cover();
+        let android = Android(app.clone());
+        let asked = android.call("allowNotifications", json!({}));
+        if timeout(PROMPT_LIMIT, asked).await.is_err() {
+            eprintln!("shortcuts: no answer about the notifications");
+        }
+    });
+}
+
+#[tauri::command]
+pub async fn show_glance(bridge: State<'_, Bridge<Wry>>, glance: Glance) -> Result<()> {
+    let payload = json!({ "glance": glance });
+    Ok(bridge.call("showGlance", payload).await?)
+}
+
+#[tauri::command]
+pub async fn shortcuts(bridge: State<'_, Bridge<Wry>>) -> Result<Shortcuts> {
+    Ok(bridge.call("shortcuts", ()).await?)
+}
+
+#[derive(Deserialize)]
+struct Tile {
+    added: bool,
+}
+
+#[tauri::command]
+pub async fn add_tile(bridge: State<'_, Bridge<Wry>>) -> Result<bool> {
+    let tile: Tile = bridge.call("addTile", ()).await?;
+    Ok(tile.added)
+}
+
+#[derive(Deserialize)]
+struct Widget {
+    asked: bool,
+}
+
+#[tauri::command]
+pub async fn add_widget(bridge: State<'_, Bridge<Wry>>) -> Result<bool> {
+    let widget: Widget = bridge.call("addWidget", ()).await?;
+    Ok(widget.asked)
+}
+
+#[derive(Deserialize)]
+struct Shortcut {
+    pressed: bool,
+}
+
+async fn take_from_android(app: &AppHandle) -> Result<bool> {
+    let shortcut: Shortcut = app.state::<Bridge<Wry>>().call("takeShortcut", ()).await?;
+    Ok(shortcut.pressed)
+}
+
+#[tauri::command]
+pub async fn take_shortcut(app: AppHandle, press: State<'_, Press>) -> Result<bool> {
+    if press.0.swap(false, Ordering::SeqCst) {
+        return Ok(true);
+    }
+    take_from_android(&app).await
+}
+
+/// The press always brings the app back to the screen, so this is when to look for it.
+#[cfg(mobile)]
+pub fn on_resumed(app: &AppHandle) {
+    use heimdall_types::SHORTCUT_EVENT;
+    use tauri::Emitter;
+
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        match take_from_android(&app).await {
+            Ok(false) => {}
+            Ok(true) => {
+                // Kept for an interface that is not listening yet.
+                app.state::<Press>().0.store(true, Ordering::SeqCst);
+                if let Err(error) = app.emit(SHORTCUT_EVENT, ()) {
+                    eprintln!("shortcuts: the interface missed a press: {error}");
+                }
+            }
+            Err(error) => eprintln!("shortcuts: {error}"),
+        }
+    });
+}

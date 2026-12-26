@@ -1,6 +1,7 @@
 //! Commands of the connection with the other phone, and its life on the screen.
 
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use heimdall_bridge::Bridge;
 use heimdall_core::transfer::{INBOX, OUTBOX};
@@ -10,8 +11,11 @@ use serde::Deserialize;
 use tauri::{AppHandle, Manager, State, Window, WindowEvent, Wry};
 use tokio::sync::{OnceCell, watch};
 
+use crate::copies::Copies;
 use crate::phone::AndroidPhone;
 use crate::presence::{self, Presence, Reception};
+use crate::sentences::{self, Queue};
+use crate::shortcuts;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -24,6 +28,9 @@ pub struct Connection {
     link: OnceCell<Link<AndroidPhone>>,
     presence: Presence,
     state: watch::Sender<LinkState>,
+    copies: Copies,
+    /// The last comparison, to say what a sync copies when no one is on the screen.
+    plan: Mutex<Option<Plan>>,
 }
 
 impl Connection {
@@ -34,6 +41,26 @@ impl Connection {
     /// For whoever changes the state or wants to follow it.
     pub fn state(&self) -> &watch::Sender<LinkState> {
         &self.state
+    }
+
+    pub fn copies(&self) -> &Copies {
+        &self.copies
+    }
+
+    pub fn presence(&self) -> &Presence {
+        &self.presence
+    }
+
+    fn keep_plan(&self, plan: Plan) {
+        *self.plan.lock().unwrap_or_else(PoisonError::into_inner) = Some(plan);
+    }
+
+    /// Empty for a plan that is no longer the last one, which the connection refuses.
+    fn queue(&self, plan_id: &str, choices: &[Choice]) -> Queue {
+        let plan = self.plan.lock().unwrap_or_else(PoisonError::into_inner);
+        plan.as_ref()
+            .filter(|plan| plan.id == plan_id)
+            .map_or_else(Queue::default, |plan| Queue::new(plan, choices))
     }
 }
 
@@ -90,7 +117,10 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
     #[cfg(mobile)]
     match event {
         WindowEvent::Suspended => window.state::<Connection>().presence.set_on_screen(false),
-        WindowEvent::Resumed => window.state::<Connection>().presence.set_on_screen(true),
+        WindowEvent::Resumed => {
+            window.state::<Connection>().presence.set_on_screen(true);
+            shortcuts::on_resumed(window.app_handle());
+        }
         _ => {}
     }
 }
@@ -171,7 +201,9 @@ pub async fn compare(
 ) -> Result<Plan> {
     let _cover = connection.presence.cover();
     allow_local_network(&app, may_ask).await?;
-    connection.link(&app).await?.compare().await
+    let plan = connection.link(&app).await?.compare().await?;
+    connection.keep_plan(plan.clone());
+    Ok(plan)
 }
 
 #[tauri::command]
@@ -181,5 +213,19 @@ pub async fn sync(
     plan_id: String,
     choices: Vec<Choice>,
 ) -> Result<Report> {
-    connection.link(&app).await?.sync(&plan_id, &choices).await
+    let queue = connection.queue(&plan_id, &choices);
+    if queue.is_empty() {
+        return connection.link(&app).await?.sync(&plan_id, &choices).await;
+    }
+    let lead = connection.copies.lead(queue, connection.presence.cover());
+    shortcuts::ask_for_notifications(&app);
+    let result = match connection.link(&app).await {
+        Ok(link) => link.sync(&plan_id, &choices).await,
+        Err(reason) => Err(reason),
+    };
+    lead.finish(|queue| match &result {
+        Ok(report) => queue.finished(report),
+        Err(reason) => Some(sentences::not_started(reason)),
+    });
+    result
 }

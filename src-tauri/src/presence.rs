@@ -1,4 +1,4 @@
-//! Keeps the connection listening exactly while the person is in the app.
+//! Keeps the connection listening while the person is in the app, or a copy runs.
 
 use std::time::Duration;
 
@@ -13,7 +13,8 @@ const RETRY: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, Debug)]
 struct State {
     on_screen: bool,
-    /// Requests that cover the app with the camera or a permission prompt.
+    /// Copies under way, and requests that cover the app with the camera or a
+    /// permission prompt.
     covers: u32,
     /// Each one may change what there is to listen for.
     pairings: u32,
@@ -45,9 +46,14 @@ impl Presence {
     }
 
     /// Counts as being in the app until the result is dropped.
-    pub fn cover(&self) -> Cover<'_> {
+    pub fn cover(&self) -> Cover {
         self.0.send_modify(|state| state.covers += 1);
-        Cover(&self.0)
+        Cover(self.0.clone())
+    }
+
+    #[cfg(test)]
+    pub fn is_here(&self) -> bool {
+        self.0.borrow().is_here()
     }
 
     pub fn paired(&self) {
@@ -55,9 +61,9 @@ impl Presence {
     }
 }
 
-pub struct Cover<'a>(&'a watch::Sender<State>);
+pub struct Cover(watch::Sender<State>);
 
-impl Drop for Cover<'_> {
+impl Drop for Cover {
     fn drop(&mut self) {
         self.0.send_modify(|state| state.covers -= 1);
     }

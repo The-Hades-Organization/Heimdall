@@ -1,8 +1,11 @@
 //! Heimdall app: exposes what the Kotlin bridge can do to the Leptos interface.
 
 mod connection;
+mod copies;
 mod phone;
 mod presence;
+mod sentences;
+mod shortcuts;
 
 use connection::Connection;
 use heimdall_bridge::{Bridge, CallError};
@@ -95,8 +98,10 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(heimdall_bridge::init())
         .manage(Connection::default())
+        .manage(shortcuts::Press::default())
         .setup(|app| {
             tauri::async_runtime::spawn(connection::follow_the_screen(app.handle().clone()));
+            tauri::async_runtime::spawn(shortcuts::follow_the_copies(app.handle().clone()));
             tauri::async_runtime::spawn(phone::keep_screen_on_while_copying(app.handle().clone()));
             Ok(())
         })
@@ -117,6 +122,11 @@ pub fn run() {
             connection::forget_peer,
             connection::compare,
             connection::sync,
+            shortcuts::show_glance,
+            shortcuts::shortcuts,
+            shortcuts::add_tile,
+            shortcuts::add_widget,
+            shortcuts::take_shortcut,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the app");

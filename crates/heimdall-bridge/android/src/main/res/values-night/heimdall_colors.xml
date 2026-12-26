@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The fallback colors of the interface. -->
+<resources>
+    <color name="heimdall_primary">#8ad6b7</color>
+    <color name="heimdall_on_primary">#003829</color>
+    <color name="heimdall_primary_container">#00513c</color>
+    <color name="heimdall_on_primary_container">#a5f2d3</color>
+    <color name="heimdall_secondary_container">#354c42</color>
+    <color name="heimdall_on_secondary_container">#cee9db</color>
+    <color name="heimdall_tertiary">#a7cce0</color>
+    <color name="heimdall_on_tertiary">#0a3445</color>
+    <color name="heimdall_tertiary_container">#264b5c</color>
+    <color name="heimdall_on_tertiary_container">#c2e8fd</color>
+    <color name="heimdall_error">#ffb4ab</color>
+    <color name="heimdall_on_error">#690005</color>
+    <color name="heimdall_error_container">#93000a</color>
+    <color name="heimdall_on_error_container">#ffdad6</color>
+    <color name="heimdall_surface_container">#1b211e</color>
+    <color name="heimdall_on_surface">#dee4df</color>
+</resources>
