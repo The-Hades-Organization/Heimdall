@@ -1,0 +1,321 @@
+//! The store: one folder per backup, named after its id. Names starting with a
+//! dot are work in progress and never listed.
+
+use std::cmp::Reverse;
+use std::io;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use heimdall_types::{Backup, Backups, Game, Restored};
+use rustix::fs::{FlockOperation, flock};
+use rustix::io::Errno;
+
+use super::KEPT_PER_SAVE;
+use super::disk::{self, Disk, Look};
+use super::failure::{Failure, Result};
+use super::processes::Processes;
+use super::records::{BackupId, Journal, Manifest, StoredFile};
+use super::replace::Hopeless;
+use super::spot::Spot;
+use crate::saves::folder::Folder;
+use crate::saves::location::Location;
+
+const INCOMING: &str = ".incoming";
+const OUTGOING: &str = ".outgoing";
+
+/// Everything the operations depend on, so tests can replace it.
+pub struct Vault<'a> {
+    pub root: &'a Path,
+    pub store: &'a Path,
+    pub processes: Processes<'a>,
+    pub now: &'a dyn Fn() -> SystemTime,
+    pub disk: Disk<'a>,
+}
+
+/// Leaves out whatever is not a whole backup.
+pub fn list(store: &Path) -> Result<Backups> {
+    match open_store(store) {
+        Ok(store) => list_in(&store),
+        // The first backup creates it.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Backups::default()),
+        Err(_) => Err(Failure::StoreUnavailable),
+    }
+}
+
+fn list_in(store: &Folder) -> Result<Backups> {
+    let mut found = Vec::new();
+    for name in store.names()? {
+        let id = String::from_utf8(name?)
+            .ok()
+            .and_then(|name| BackupId::parse(&name));
+        if let Some(id) = id
+            && let Ok((manifest, _)) = read_backup(store, id)
+        {
+            found.push((id, manifest));
+        }
+    }
+    found.sort_by_key(|(id, _)| Reverse(*id));
+    let backups = found
+        .into_iter()
+        .map(|(id, manifest)| manifest.into_backup(id))
+        .collect();
+    Ok(Backups { backups })
+}
+
+fn read_backup(store: &Folder, id: BackupId) -> io::Result<(Manifest, Location)> {
+    Manifest::read(&store.subfolder(id.to_string().as_bytes())?)
+}
+
+/// The store's parent is the app's folder; the store itself must not be a link.
+fn split(store: &Path) -> io::Result<(Folder, &str)> {
+    let name = store.file_name().and_then(|name| name.to_str());
+    let (Some(parent), Some(name)) = (store.parent(), name) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    Ok((Folder::open(parent)?, name))
+}
+
+fn open_store(store: &Path) -> io::Result<Folder> {
+    let (parent, name) = split(store)?;
+    parent.subfolder(name.as_bytes())
+}
+
+impl Vault<'_> {
+    pub fn create(&self, save_id: &str) -> Result<String> {
+        let location = Location::parse(save_id).ok_or(Failure::SaveNotFound)?;
+        let store = self.lock()?;
+        self.settle(&store, location.game(), Hopeless::Forget)?;
+        let spot = Spot::open(self.root, &location).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => Failure::SaveNotFound,
+            _ => error.into(),
+        })?;
+        let (id, _) = self.copy_save(&store, &spot)?;
+        self.prune(&store, &location, &[id]);
+        Ok(id.to_string())
+    }
+
+    pub fn restore(&self, id: &str) -> Result<Restored> {
+        let id = BackupId::parse(id).ok_or(Failure::UnknownBackup)?;
+        let store = self.lock()?;
+        let (manifest, location) = read_backup(&store, id).map_err(|_| Failure::UnknownBackup)?;
+        let source = store.subfolder(id.to_string().as_bytes())?;
+        verify(&source, &manifest)?;
+        self.require_closed(location.game())?;
+        self.settle(&store, location.game(), Hopeless::Forget)?;
+
+        let mut spot = Spot::open(self.root, &location).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => Failure::SavesFolderMissing(location.game()),
+            _ => error.into(),
+        })?;
+        let exists = location.exists_with(spot.parts()?.keys());
+        let current = exists.then(|| self.copy_save(&store, &spot)).transpose()?;
+        let replaced = current.as_ref().map(|(id, _)| *id);
+
+        let result = self.replace(
+            &store,
+            &source,
+            &manifest,
+            &mut spot,
+            current.as_ref().map(|(_, manifest)| manifest),
+        );
+        if let Err(failure) = result {
+            // The save is as it was: keeping this copy would push out an older,
+            // different one at each failed attempt.
+            if let Some(replaced) = replaced
+                && !matches!(failure, Failure::NotUndone { .. })
+                && !Journal::exists(&store, location.game()).unwrap_or(true)
+            {
+                // Left behind, it is only a spare copy.
+                self.discard(&store, replaced).ok();
+            }
+            return Err(failure);
+        }
+        self.prune(
+            &store,
+            &location,
+            &[Some(id), replaced]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>(),
+        );
+        Ok(Restored {
+            replaced: replaced.map(|id| id.to_string()),
+        })
+    }
+
+    pub fn recover(&self) -> std::result::Result<(), Vec<Failure>> {
+        let store = match open_store(self.store) {
+            Ok(store) => store,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err(vec![Failure::StoreUnavailable]),
+        };
+        // This runs before every read, which should not hold up a backup for nothing.
+        if Game::ALL
+            .into_iter()
+            .all(|game| matches!(Journal::exists(&store, game), Ok(false)))
+        {
+            return Ok(());
+        }
+        hold(&store).map_err(|failure| vec![failure])?;
+        let failures: Vec<_> = Game::ALL
+            .into_iter()
+            .filter_map(|game| self.settle(&store, game, Hopeless::Leave).err())
+            .collect();
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures)
+        }
+    }
+
+    pub fn require_closed(&self, game: Game) -> Result<()> {
+        match self.processes.is_running(game.package()) {
+            Ok(false) => Ok(()),
+            Ok(true) => Err(Failure::GameOpen(game)),
+            Err(_) => Err(Failure::GameUnknown(game)),
+        }
+    }
+
+    fn lock(&self) -> Result<Folder> {
+        let store = self.make_store().map_err(|error| match error.kind() {
+            io::ErrorKind::StorageFull => error.into(),
+            _ => Failure::StoreUnavailable,
+        })?;
+        hold(&store)?;
+        Ok(store)
+    }
+
+    fn make_store(&self) -> io::Result<Folder> {
+        let (parent, name) = split(self.store)?;
+        if parent.metadata(name.as_bytes())?.is_none() {
+            match self.disk.make_folder(&parent, name, false) {
+                Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+                // Made just now, by this call or by another.
+                _ => self.disk.sync(&parent)?,
+            }
+        }
+        parent.subfolder(name.as_bytes())
+    }
+
+    /// The backup only gets its id, and with it a place in the list, once whole.
+    fn copy_save(&self, store: &Folder, spot: &Spot) -> Result<(BackupId, Manifest)> {
+        let disk = &self.disk;
+        disk.remove(store, INCOMING.as_bytes())?;
+        let result = self.fill_and_publish(store, spot);
+        if result.is_err() {
+            // The next copy clears it again.
+            disk.remove(store, INCOMING.as_bytes()).ok();
+        }
+        result
+    }
+
+    fn fill_and_publish(&self, store: &Folder, spot: &Spot) -> Result<(BackupId, Manifest)> {
+        let disk = &self.disk;
+        let before = spot.parts()?;
+        let save = spot.read().ok_or(Failure::SaveNotFound)?;
+        if !spot.location.exists_with(before.keys()) {
+            return Err(Failure::SaveNotFound);
+        }
+        let folder = disk.make_folder(store, INCOMING, false)?;
+        let mut files = Vec::new();
+        for (index, part) in before.keys().enumerate() {
+            let name = index.to_string();
+            let look = Look::default();
+            let digest = disk.copy(spot.file(part)?, u64::MAX, &folder, &name, look)?;
+            let part = part.clone();
+            files.push(StoredFile { part, digest });
+        }
+        if spot.parts()? != before {
+            return Err(Failure::SaveChanged);
+        }
+        let manifest = Manifest::new(save, files);
+        manifest.write(disk, &folder)?;
+        // As the listing will see it: a copy it refused would be of no use.
+        if Manifest::read(&folder)?.0 != manifest {
+            return Err(io::Error::other("the manifest reads back differently").into());
+        }
+        disk.sync(&folder)?;
+
+        let id = self.next_id(store)?;
+        disk.rename(store, INCOMING, &id.to_string())?;
+        if let Err(error) = disk.sync(store) {
+            // It may not survive a power cut, so it does not count.
+            self.discard(store, id).ok();
+            return Err(error.into());
+        }
+        Ok((id, manifest))
+    }
+
+    /// Later than every other, even if the clock went back: retention and the list
+    /// follow this order.
+    fn next_id(&self, store: &Folder) -> io::Result<BackupId> {
+        let now = (self.now)()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?;
+        let mut id = u64::try_from(now.as_millis())
+            .ok()
+            .and_then(BackupId::new)
+            .ok_or_else(|| io::Error::other("the clock is out of range"))?;
+        for name in store.names()? {
+            let after = String::from_utf8(name?)
+                .ok()
+                .and_then(|name| BackupId::parse(&name))
+                // Nothing fits after the last id there is, which only a forgery has.
+                .and_then(BackupId::next);
+            id = id.max(after.unwrap_or(id));
+        }
+        Ok(id)
+    }
+
+    /// Failing only leaves more copies than needed, and the next backup tries again.
+    fn prune(&self, store: &Folder, location: &Location, protected: &[BackupId]) {
+        let Ok(Backups { backups }) = list_in(store) else {
+            return;
+        };
+        let save_id = location.id();
+        let of_save: Vec<Backup> = backups
+            .into_iter()
+            .filter(|backup| backup.save.id == save_id)
+            .collect();
+        let excess = of_save.len().saturating_sub(KEPT_PER_SAVE);
+        of_save
+            .iter()
+            .rev()
+            .filter_map(|backup| BackupId::parse(&backup.id))
+            .filter(|id| !protected.contains(id))
+            .take(excess)
+            .for_each(|id| {
+                self.discard(store, id).ok();
+            });
+    }
+
+    /// Leaves the list at once, never half deleted.
+    fn discard(&self, store: &Folder, id: BackupId) -> io::Result<()> {
+        self.disk.remove(store, OUTGOING.as_bytes())?;
+        self.disk.rename(store, &id.to_string(), OUTGOING)?;
+        self.disk.remove(store, OUTGOING.as_bytes())
+    }
+}
+
+/// The lock lasts as long as the folder stays open, so it ends with the process
+/// even if killed.
+fn hold(store: &Folder) -> Result<()> {
+    match flock(store, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(()),
+        Err(Errno::WOULDBLOCK) => Err(Failure::Busy),
+        Err(_) => Err(Failure::StoreUnavailable),
+    }
+}
+
+fn verify(source: &Folder, manifest: &Manifest) -> Result<()> {
+    for (index, file) in manifest.files.iter().enumerate() {
+        let is_whole = source
+            .file(index.to_string().as_bytes())
+            .and_then(disk::digest)
+            .is_ok_and(|digest| digest == file.digest);
+        if !is_whole {
+            return Err(Failure::DamagedBackup);
+        }
+    }
+    Ok(())
+}

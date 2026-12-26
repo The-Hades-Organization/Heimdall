@@ -1,8 +1,23 @@
 //! Keeps copies of the saves and puts them back.
 
+mod disk;
+mod failure;
+mod processes;
+mod records;
+mod replace;
+mod spot;
+#[cfg(test)]
+mod tests;
+mod vault;
+
 use std::path::Path;
+use std::time::SystemTime;
 
 use heimdall_types::{Backups, Restored};
+
+use disk::Disk;
+use processes::Processes;
+use vault::Vault;
 
 /// Where the backups live on the phone. The app creates the parent folder.
 pub const STORE: &str = "/sdcard/Android/data/dev.hades.heimdall/files/backups";
@@ -11,16 +26,43 @@ pub const STORE: &str = "/sdcard/Android/data/dev.hades.heimdall/files/backups";
 pub const KEPT_PER_SAVE: usize = 10;
 
 /// The error is ready for the person to read.
-pub fn list(_store: &Path) -> Result<Backups, String> {
-    todo!()
+pub fn list(store: &Path) -> Result<Backups, String> {
+    vault::list(store).map_err(|e| e.message("ler os backups"))
 }
 
 /// Copies the save `save_id`, found under `root`, and returns the backup id.
-pub fn create(_root: &Path, _store: &Path, _save_id: &str) -> Result<String, String> {
-    todo!()
+pub fn create(root: &Path, store: &Path, save_id: &str) -> Result<String, String> {
+    system(root, store)
+        .create(save_id)
+        .map_err(|e| e.message("fazer o backup"))
 }
 
 /// Puts the backup `id` back in place, after backing up the current version.
-pub fn restore(_root: &Path, _store: &Path, _id: &str) -> Result<Restored, String> {
-    todo!()
+pub fn restore(root: &Path, store: &Path, id: &str) -> Result<Restored, String> {
+    system(root, store)
+        .restore(id)
+        .map_err(|e| e.message("restaurar"))
+}
+
+/// Finishes or undoes the restores that died halfway, in both games. Touches
+/// nothing without one, or while its game may be open: a later call tries again.
+///
+/// The error is for the log, not for the person.
+pub fn recover(root: &Path, store: &Path) -> Result<(), String> {
+    system(root, store).recover().map_err(|failures| {
+        let failures: Vec<_> = failures.iter().map(|f| format!("{f:?}")).collect();
+        failures.join("; ")
+    })
+}
+
+fn system<'a>(root: &'a Path, store: &'a Path) -> Vault<'a> {
+    Vault {
+        root,
+        store,
+        processes: Processes::system(),
+        now: &SystemTime::now,
+        disk: Disk {
+            before: &|_| Ok(()),
+        },
+    }
 }

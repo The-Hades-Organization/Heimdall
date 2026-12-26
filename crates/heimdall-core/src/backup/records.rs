@@ -1,0 +1,207 @@
+//! The files Heimdall writes about the copies. Others can edit the store, so
+//! nothing read here is used before being checked.
+
+use std::collections::BTreeSet;
+use std::io::{self, Read};
+
+use heimdall_types::{Backup, Game, Save};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use super::disk::{Digest, Disk, Look};
+use crate::saves::folder::{EntryKind, Folder};
+use crate::saves::location::{Location, Part};
+
+const VERSION: u32 = 1;
+const MANIFEST: &str = "manifest.json";
+const MAX_RECORD: u64 = 1024 * 1024;
+/// Largest integer JSON readers agree on, and far beyond any real date.
+const MAX_DATE: u64 = (1 << 53) - 1;
+
+/// A backup's id is the moment it was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BackupId(u64);
+
+impl BackupId {
+    pub fn new(milliseconds: u64) -> Option<Self> {
+        (milliseconds <= MAX_DATE).then_some(Self(milliseconds))
+    }
+
+    /// Accepts only what `Display` writes.
+    pub fn parse(text: &str) -> Option<Self> {
+        let id = Self::new(text.parse().ok()?)?;
+        (id.to_string() == text).then_some(id)
+    }
+
+    pub fn next(self) -> Option<Self> {
+        Self::new(self.0 + 1)
+    }
+}
+
+impl std::fmt::Display for BackupId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StoredFile {
+    pub part: Part,
+    #[serde(flatten)]
+    pub digest: Digest,
+}
+
+/// Each file is stored under its position in `files`.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Manifest {
+    version: u32,
+    pub save: Save,
+    pub files: Vec<StoredFile>,
+}
+
+impl Manifest {
+    pub fn new(save: Save, files: Vec<StoredFile>) -> Self {
+        Self {
+            version: VERSION,
+            save,
+            files,
+        }
+    }
+
+    pub fn write(&self, disk: &Disk, folder: &Folder) -> io::Result<()> {
+        write(disk, folder, MANIFEST, self)
+    }
+
+    /// Checks everything but the content of the files.
+    pub fn read(folder: &Folder) -> io::Result<(Self, Location)> {
+        let manifest: Self = read(folder, MANIFEST)?;
+        let location = Location::parse(&manifest.save.id).ok_or_else(|| invalid("save id"))?;
+        if manifest.version != VERSION
+            || manifest.save.kind != location.kind
+            || manifest.save.game != location.game()
+            || !location.exists_with(manifest.files.iter().map(|file| &file.part))
+            || !are_valid(&location, manifest.files.iter().map(|file| &file.part))
+        {
+            return Err(invalid("manifest"));
+        }
+        for (index, file) in manifest.files.iter().enumerate() {
+            let is_whole = folder
+                .metadata(index.to_string().as_bytes())?
+                .is_some_and(|m| m.kind == EntryKind::File && m.size == file.digest.size);
+            if !is_whole {
+                return Err(invalid("stored file"));
+            }
+        }
+        Ok((manifest, location))
+    }
+
+    pub fn into_backup(self, id: BackupId) -> Backup {
+        Backup {
+            id: id.to_string(),
+            created_at: id.0,
+            save: self.save,
+        }
+    }
+}
+
+/// Written before a replacement touches the game's folder and removed after it,
+/// so that a process killed halfway can be cleaned up after.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Journal {
+    version: u32,
+    save_id: String,
+    pub makes_folder: bool,
+    pub changes: Vec<Change>,
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub part: Part,
+    pub old: Option<Digest>,
+    pub new: Option<Digest>,
+}
+
+impl Journal {
+    pub fn new(location: &Location, makes_folder: bool, changes: Vec<Change>) -> Self {
+        Self {
+            version: VERSION,
+            save_id: location.id(),
+            makes_folder,
+            changes,
+        }
+    }
+
+    fn name(game: Game) -> &'static str {
+        match game {
+            Game::Stardew => ".pending-stardew",
+            Game::Terraria => ".pending-terraria",
+        }
+    }
+
+    pub fn write(&self, disk: &Disk, store: &Folder, game: Game) -> io::Result<()> {
+        const DRAFT: &str = ".pending-draft";
+        write(disk, store, DRAFT, self)?;
+        disk.rename(store, DRAFT, Self::name(game))?;
+        disk.sync(store)
+    }
+
+    pub fn exists(store: &Folder, game: Game) -> io::Result<bool> {
+        Ok(store.metadata(Self::name(game).as_bytes())?.is_some())
+    }
+
+    pub fn read(store: &Folder, game: Game) -> io::Result<(Self, Location)> {
+        let journal: Self = read(store, Self::name(game))?;
+        let location = Location::parse(&journal.save_id).ok_or_else(|| invalid("save id"))?;
+        if journal.version != VERSION
+            || location.game() != game
+            || !are_valid(&location, journal.changes.iter().map(|change| &change.part))
+        {
+            return Err(invalid("journal"));
+        }
+        Ok((journal, location))
+    }
+
+    pub fn remove(disk: &Disk, store: &Folder, game: Game) -> io::Result<()> {
+        disk.remove(store, Self::name(game).as_bytes())?;
+        disk.sync(store)
+    }
+}
+
+/// The phone's storage ignores case, so names that differ only by it collide.
+fn are_valid<'a>(location: &Location, mut parts: impl Iterator<Item = &'a Part>) -> bool {
+    let mut seen = BTreeSet::new();
+    parts.all(|part| {
+        let key = match part {
+            Part::Map(name) => Part::Map(name.to_lowercase()),
+            part => part.clone(),
+        };
+        location.allows(part) && seen.insert(key)
+    })
+}
+
+fn invalid(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, format!("invalid {what}"))
+}
+
+fn write(disk: &Disk, folder: &Folder, name: &str, record: &impl Serialize) -> io::Result<()> {
+    let data = serde_json::to_vec(record)?;
+    if data.len() as u64 > MAX_RECORD {
+        return Err(invalid("record size"));
+    }
+    disk.copy(&data[..], MAX_RECORD, folder, name, Look::default())?;
+    Ok(())
+}
+
+fn read<T: DeserializeOwned>(folder: &Folder, name: &str) -> io::Result<T> {
+    let mut data = Vec::new();
+    folder
+        .file(name.as_bytes())?
+        .take(MAX_RECORD + 1)
+        .read_to_end(&mut data)?;
+    if data.len() as u64 > MAX_RECORD {
+        return Err(invalid("record size"));
+    }
+    Ok(serde_json::from_slice(&data)?)
+}

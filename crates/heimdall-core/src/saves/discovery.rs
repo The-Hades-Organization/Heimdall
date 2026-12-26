@@ -8,12 +8,10 @@ use std::path::Path;
 use heimdall_types::{FolderState, Game, GameSaves, Save, SaveKind, Warning};
 
 use super::folder::{EntryKind, Folder, Metadata};
+use super::location::{self, Location};
 use super::{Summary, character, io_warning, stardew, world};
 
-const CHARACTERS: &str = "Players";
-const WORLDS: &str = "Worlds";
-const FARMS: [&str; 2] = ["files", "Saves"];
-const FARM_SUMMARY: &[u8] = b"SaveGameInfo";
+const FARM_SUMMARY: &[u8] = location::FARM_SUMMARY.as_bytes();
 
 pub fn read_games(root: &Path) -> Vec<GameSaves> {
     let root = Folder::open(root);
@@ -38,10 +36,10 @@ pub fn read_games(root: &Path) -> Vec<GameSaves> {
 
 fn read_game(game: Game, package: &Folder) -> GameSaves {
     let (state, mut saves) = match game {
-        Game::Stardew => read_folder(package, &FARMS, read_farm),
+        Game::Stardew => read_folder(package, SaveKind::Farm),
         Game::Terraria => {
-            let (characters, mut saves) = read_folder(package, &[CHARACTERS], read_character);
-            let (worlds, others) = read_folder(package, &[WORLDS], read_world);
+            let (characters, mut saves) = read_folder(package, SaveKind::Character);
+            let (worlds, others) = read_folder(package, SaveKind::World);
             saves.extend(others);
             (combine(characters, worlds), saves)
         }
@@ -54,17 +52,32 @@ fn read_game(game: Game, package: &Folder) -> GameSaves {
     }
 }
 
-/// Applies `read` to each name in the folder. If listing fails midway, what was
-/// already read still counts.
-fn read_folder(
-    package: &Folder,
-    path: &[&str],
-    read: fn(&Folder, &[u8]) -> Option<Save>,
-) -> (FolderState, Vec<Save>) {
+/// The folder with every save of this kind.
+pub fn open_kind(root: &Path, kind: SaveKind) -> io::Result<Folder> {
+    let package = Folder::open(root)?.subfolder(location::game(kind).package().as_bytes())?;
+    open_path(&package, location::path(kind))
+}
+
+/// `None` when `folder` does not have this save.
+pub fn read_one(folder: &Folder, location: &Location) -> Option<Save> {
+    read_save(folder, location.kind, location.name().as_bytes())
+}
+
+fn read_save(folder: &Folder, kind: SaveKind, name: &[u8]) -> Option<Save> {
+    match kind {
+        SaveKind::Farm => read_farm(folder, name),
+        SaveKind::Character => read_character(folder, name),
+        SaveKind::World => read_world(folder, name),
+    }
+}
+
+/// Reads each name in the folder. If listing fails midway, what was already read
+/// still counts.
+fn read_folder(package: &Folder, kind: SaveKind) -> (FolderState, Vec<Save>) {
     let mut saves = Vec::new();
-    let result = open_path(package, path).and_then(|folder| {
+    let result = open_path(package, location::path(kind)).and_then(|folder| {
         for name in folder.names()? {
-            saves.extend(read(&folder, &name?));
+            saves.extend(read_save(&folder, kind, &name?));
         }
         Ok(())
     });
@@ -106,7 +119,7 @@ fn read_character(folder: &Folder, name: &[u8]) -> Option<Save> {
         Err(error) => (0, Some(io_warning(error))),
     };
     Some(Save {
-        id: format!("terraria/{CHARACTERS}/{}", name_text(name)),
+        id: location::id(SaveKind::Character, &name_text(name)),
         game: Game::Terraria,
         kind: SaveKind::Character,
         name: name_or(summary.name, stem),
@@ -145,7 +158,7 @@ fn read_world(folder: &Folder, name: &[u8]) -> Option<Save> {
     let metadata = find(folder, name, EntryKind::File)?;
     let summary = summarize(folder, name, world::read);
     Some(Save {
-        id: format!("terraria/{WORLDS}/{}", name_text(name)),
+        id: location::id(SaveKind::World, &name_text(name)),
         game: Game::Terraria,
         kind: SaveKind::World,
         name: name_or(summary.name, stem),
@@ -163,7 +176,7 @@ fn read_farm(farms: &Folder, name: &[u8]) -> Option<Save> {
         Err(error) => (Vec::new(), io_warning(error).into()),
     };
     Some(Save {
-        id: format!("stardew/Saves/{}", name_text(name)),
+        id: location::id(SaveKind::Farm, &name_text(name)),
         game: Game::Stardew,
         kind: SaveKind::Farm,
         name: name_or(summary.name, name),

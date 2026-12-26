@@ -1531,7 +1531,9 @@ dependencies = [
  "heimdall-types",
  "quick-xml",
  "rustix",
+ "serde",
  "serde_json",
+ "sha2 0.11.3",
 ]
 
 [[package]]

@@ -1,8 +1,9 @@
 //! Finds the saves of both games and reads a summary of each. Never writes.
 
 mod character;
-mod discovery;
-mod folder;
+pub(crate) mod discovery;
+pub(crate) mod folder;
+pub(crate) mod location;
 mod relogic;
 mod stardew;
 mod world;

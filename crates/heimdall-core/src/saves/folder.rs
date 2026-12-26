@@ -5,7 +5,7 @@
 
 use std::fs::File;
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::Path;
 
 use rustix::fs::{AtFlags, CWD, Dir, FileType, Mode, OFlags, Stat, fstat, openat, statat};
@@ -16,7 +16,7 @@ const OPEN_FOLDER: OFlags = OFlags::RDONLY
 
 pub struct Folder(OwnedFd);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntryKind {
     File,
     Folder,
@@ -24,6 +24,7 @@ pub enum EntryKind {
     Other,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Metadata {
     pub kind: EntryKind,
     pub size: u64,
@@ -44,14 +45,20 @@ impl Folder {
     /// Names inside the folder, except hidden ones: no save starts with a dot, and
     /// Android uses such names for pending and trashed files.
     pub fn names(&self) -> io::Result<impl Iterator<Item = io::Result<Vec<u8>>>> {
-        let visible = Dir::read_from(&self.0)?.filter_map(|entry| match entry {
+        Ok(self
+            .all_names()?
+            .filter(|name| !matches!(name, Ok(name) if name.starts_with(b"."))))
+    }
+
+    pub fn all_names(&self) -> io::Result<impl Iterator<Item = io::Result<Vec<u8>>>> {
+        let names = Dir::read_from(&self.0)?.filter_map(|entry| match entry {
             Ok(e) => {
                 let name = e.file_name().to_bytes();
-                (!name.starts_with(b".")).then(|| Ok(name.to_vec()))
+                (name != b"." && name != b"..").then(|| Ok(name.to_vec()))
             }
             Err(error) => Some(Err(error.into())),
         });
-        Ok(visible)
+        Ok(names)
     }
 
     /// `None` when it does not exist.
@@ -71,6 +78,12 @@ impl Folder {
             return Err(io::Error::other("not a regular file"));
         }
         Ok(File::from(fd))
+    }
+}
+
+impl AsFd for Folder {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.0.as_fd()
     }
 }
 

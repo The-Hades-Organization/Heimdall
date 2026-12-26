@@ -10,10 +10,10 @@ heimdall-types.workspace = true
 aes = "0.9"
 cbc = { version = "0.2", default-features = false }
 quick-xml = "0.42"
-rustix = { version = "1", features = ["fs"] }
-
-[dev-dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+serde.workspace = true
 serde_json.workspace = true
+sha2 = { version = "0.11", default-features = false }
 
 [lints]
 workspace = true
