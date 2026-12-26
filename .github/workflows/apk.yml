@@ -75,7 +75,7 @@ jobs:
           ndk="$ANDROID_HOME/ndk/$NDK"
           test -d "$ndk"
           echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang" >> "$GITHUB_ENV"
 
       - name: Privileged Rust library (no Tauri)
         run: |

@@ -6,6 +6,8 @@ App Android para sincronizar saves de Terraria e Stardew Valley entre dois dispo
 
 **Situação:** v0.2 em desenvolvimento. O app encontra e mostra os saves de um celular; só lê e ainda não tem versão lançada. Backup e sincronização chegam na v0.3.
 
+**Requer:** Android 11 ou mais novo, por causa da Depuração por Wi-Fi.
+
 ## Como funciona
 
 Hoje:

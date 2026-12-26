@@ -10,7 +10,8 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        minSdk = 26
+        // Android 11, the first one with Wireless debugging.
+        minSdk = 30
         consumerProguardFiles("consumer-rules.pro")
     }
 

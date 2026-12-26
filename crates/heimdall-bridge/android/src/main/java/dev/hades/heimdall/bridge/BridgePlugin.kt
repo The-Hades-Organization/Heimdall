@@ -5,7 +5,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
@@ -116,7 +115,6 @@ class BridgePlugin(private val activity: Activity) : Plugin(activity) {
 
     /** Null when Android does not let us read it or never stored a value. */
     private fun wirelessDebugging(): Boolean? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         return try {
             Settings.Global.getInt(context.contentResolver, WIRELESS_DEBUGGING) == 1
         } catch (_: Settings.SettingNotFoundException) {
