@@ -39,10 +39,7 @@ const COLORS: &str = kotlin!("SystemColors.kt");
 
 #[test]
 fn every_command_exists_in_the_plugin() {
-    let actions = [
-        Action::OpenAboutPhone,
-        Action::OpenWirelessDebugging,
-    ];
+    let actions = [Action::OpenAboutPhone, Action::OpenWirelessDebugging];
     let commands = actions.map(Action::command);
     let others = [
         "status",
