@@ -17,4 +17,6 @@
     <color name="heimdall_on_error_container">#ffdad6</color>
     <color name="heimdall_surface_container">#1b211e</color>
     <color name="heimdall_on_surface">#dee4df</color>
+    <color name="heimdall_on_surface_variant">#bfc9c3</color>
+    <color name="heimdall_row">#2a302d</color>
 </resources>

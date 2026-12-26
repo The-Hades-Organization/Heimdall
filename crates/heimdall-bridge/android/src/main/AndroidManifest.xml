@@ -69,16 +69,89 @@
             </intent-filter>
         </service>
 
+        <!-- Some launchers open it directly. It only takes the id of a widget of ours. -->
+        <activity
+            android:name=".ChoiceActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Heimdall.Choice">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- Placed since version 1.0: its name cannot change. -->
         <receiver
             android:name=".SyncWidget"
             android:exported="false"
-            android:label="@string/heimdall_name">
+            android:label="@string/heimdall_widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/heimdall_widget" />
+        </receiver>
+
+        <receiver
+            android:name=".SyncButtonWidget"
+            android:exported="false"
+            android:label="@string/heimdall_sync_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/heimdall_sync_widget" />
+        </receiver>
+
+        <receiver
+            android:name=".GameWidget"
+            android:exported="false"
+            android:label="@string/heimdall_game_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/heimdall_game_widget" />
+        </receiver>
+
+        <receiver
+            android:name=".GamesWidget"
+            android:exported="false"
+            android:label="@string/heimdall_games_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/heimdall_games_widget" />
+        </receiver>
+
+        <receiver
+            android:name=".SavesWidget"
+            android:exported="false"
+            android:label="@string/heimdall_saves_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/heimdall_saves_widget" />
+        </receiver>
+
+        <receiver
+            android:name=".SaveWidget"
+            android:exported="false"
+            android:label="@string/heimdall_save_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/heimdall_save_widget" />
         </receiver>
     </application>
 </manifest>

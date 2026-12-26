@@ -162,6 +162,34 @@ pub fn kind_label(kind: SaveKind) -> &'static str {
     }
 }
 
+/// How far a save is, in a few words. With the version on the other phone, says only as
+/// much as it takes to tell them apart.
+pub fn progress(details: &Details, other: Option<&Details>) -> Option<String> {
+    match details {
+        Details::Farm {
+            season, day, year, ..
+        } => {
+            let (other_season, other_year) = match other {
+                Some(Details::Farm { season, year, .. }) => (season, year),
+                Some(Details::Character { .. } | Details::World { .. }) | None => (season, year),
+            };
+            Some(if year != other_year {
+                format!("Ano {year}, dia {}", season_day(*day, *season))
+            } else if season != other_season {
+                format!("Dia {}", season_day(*day, *season))
+            } else {
+                format!("Dia {day}")
+            })
+        }
+        Details::Character { played_ms, .. } => Some(duration(*played_ms)),
+        Details::World { times_saved: 0, .. } => None,
+        Details::World { times_saved: 1, .. } => Some("Salvo 1 vez".into()),
+        Details::World { times_saved, .. } => {
+            Some(format!("Salvo {} vezes", integer((*times_saved).into())))
+        }
+    }
+}
+
 /// What goes under the name in the list when there is no warning.
 pub fn support(save: &Save, saved: Moment, now: Moment) -> String {
     match save.details {
@@ -472,6 +500,29 @@ mod tests {
         assert_eq!(support(&s, NOW, NOW), "Dia 4 da primavera");
         assert_eq!(description(&s), "Fazendeiro Téo, 3,4 MB");
         assert_eq!(facts(&s, NOW, NOW).len(), 5);
+    }
+
+    #[test]
+    fn progress_tells_two_farms_apart() {
+        let farm = |day, season, year| Details::Farm {
+            farmer: "Téo".into(),
+            season,
+            day,
+            year,
+            gold: 1,
+            played_ms: 1,
+        };
+        let summer = farm(12, Season::Summer, 2);
+        for (other, text) in [
+            (None, "Dia 12"),
+            (Some(farm(14, Season::Summer, 2)), "Dia 12"),
+            (Some(farm(12, Season::Fall, 2)), "Dia 12 do verão"),
+            (Some(farm(12, Season::Summer, 1)), "Ano 2, dia 12 do verão"),
+        ] {
+            assert_eq!(progress(&summer, other.as_ref()).unwrap(), text);
+        }
+        let world = world(1_208).details.unwrap();
+        assert_eq!(progress(&world, None).unwrap(), "Salvo 1.208 vezes");
     }
 
     #[test]

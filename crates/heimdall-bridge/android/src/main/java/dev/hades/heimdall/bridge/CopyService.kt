@@ -62,8 +62,10 @@ class CopyService : Service() {
 
     /** Closing the app from the recent apps ends the process, and the copy with it. */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // The press of a shortcut has a task of its own, which is gone at once.
-        if (rootIntent?.component?.className == ShortcutActivity::class.java.name) return
+        // These have a task of their own, and leaving it is not closing the app.
+        when (rootIntent?.component?.className) {
+            ShortcutActivity::class.java.name, ChoiceActivity::class.java.name -> return
+        }
         Surfaces.endCopy(this, null)
     }
 

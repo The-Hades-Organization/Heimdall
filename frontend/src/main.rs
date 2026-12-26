@@ -13,6 +13,7 @@ mod outlook;
 mod pairing;
 mod panel;
 mod problem;
+mod record;
 mod restore;
 #[cfg(feature = "samples")]
 mod samples;
@@ -21,6 +22,7 @@ mod sheet;
 mod shortcuts;
 mod storage;
 mod text;
+mod widgets;
 
 fn main() {
     leptos::mount::mount_to_body(app::Root);

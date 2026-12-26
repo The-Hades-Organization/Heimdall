@@ -34,7 +34,7 @@ class ShortcutActivity : Activity() {
         /** Only opens the app. */
         fun openApp(context: Context): PendingIntent = pending(context, appIntent(context))
 
-        private fun appIntent(context: Context): Intent = checkNotNull(
+        fun appIntent(context: Context): Intent = checkNotNull(
             context.packageManager.getLaunchIntentForPackage(context.packageName),
         ) { "the app has no main activity" }
 

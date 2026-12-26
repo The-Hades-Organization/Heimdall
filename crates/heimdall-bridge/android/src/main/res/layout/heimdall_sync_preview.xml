@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What `SyncButtonWidget` draws when there are saves to copy. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/heimdall_pill_action"
+    android:baselineAligned="false"
+    android:foreground="@drawable/heimdall_surface_touch"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingEnd="12dp"
+    android:paddingStart="12dp">
+
+    <ImageView
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginEnd="8dp"
+        android:importantForAccessibility="no"
+        android:padding="11dp"
+        android:src="@drawable/heimdall_sync"
+        android:tint="@color/heimdall_on_primary" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:baselineAligned="false"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="2"
+            android:text="@string/heimdall_sample_sync"
+            android:textColor="@color/heimdall_on_primary"
+            android:textSize="15sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="@string/heimdall_sample_count_seen"
+            android:textColor="@color/heimdall_on_primary"
+            android:textSize="12sp" />
+    </LinearLayout>
+</LinearLayout>

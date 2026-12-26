@@ -1568,8 +1568,14 @@ section:first-of-type > .group-title {
   margin-top: 16px;
 }
 
-.shortcuts .item {
+/* The answer of Android goes under the button, on the same surface. */
+.shortcuts > li {
+  border-radius: 4px;
   background: var(--surface-container-high);
+}
+
+.shortcuts .item {
+  background: none;
 }
 
 .shortcuts .item[aria-disabled="true"] {
@@ -1582,9 +1588,315 @@ section:first-of-type > .group-title {
 
 .answer {
   max-width: 60ch;
-  margin-top: 12px;
+  padding: 0 16px 16px;
   color: var(--on-surface-variant);
   overflow-wrap: anywhere;
+}
+
+.widgets-title {
+  margin-top: 32px;
+}
+
+.set-title {
+  margin-top: 24px;
+}
+
+.set-title + .shortcuts {
+  margin-top: 8px;
+}
+
+.shortcuts .item.widget {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 12px 12px 14px;
+}
+
+.caption {
+  display: flex;
+  align-items: center;
+  gap: 4px 12px;
+  padding-inline: 4px;
+}
+
+.caption .support {
+  text-wrap: pretty;
+}
+
+/* The widgets in miniature. They are pictures, so their text ignores the font scale of the
+   device: --dot is one pixel whatever the scale. */
+.miniature {
+  --dot: calc(0.0625rem / var(--font-scale));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 112px;
+  padding: 14px 8px;
+  border-radius: 12px;
+  background: var(--secondary-container);
+  font-size: calc(9.5 * var(--dot));
+  line-height: 1.3;
+}
+
+.miniature b {
+  display: block;
+  font-size: calc(11 * var(--dot));
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.miniature .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.mini {
+  display: flex;
+  flex: none;
+  color: var(--on-surface);
+}
+
+.mini-text {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+
+.mini-text > span {
+  display: block;
+  white-space: nowrap;
+}
+
+.mini-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 0 6px 4px;
+}
+
+.mini-button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border-radius: 14px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+}
+
+.mini-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  overflow: hidden;
+  border-radius: 10px;
+}
+
+.mini-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 3px 8px;
+  background: var(--surface-bright);
+  color: var(--on-surface);
+}
+
+.mini-row .mini-text > span {
+  color: var(--on-surface-variant);
+}
+
+.mini-move {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--primary);
+  font-weight: 600;
+}
+
+.mini-art {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.mini.adaptive,
+.mini.games {
+  flex-direction: column;
+  width: 208px;
+  padding: 8px;
+  border-radius: 18px;
+}
+
+.mini.adaptive {
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.mini.adaptive.small {
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 56px;
+  height: 60px;
+  padding: 0;
+  border-radius: 16px;
+}
+
+.mini.sync {
+  align-items: center;
+  gap: 8px;
+  height: 60px;
+  padding: 0 20px 0 16px;
+  border-radius: 30px;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.mini.sync .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.mini.sync.round {
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 60px;
+  padding: 0;
+}
+
+.mini.sync.round b {
+  font-size: calc(9 * var(--dot));
+}
+
+.mini.game {
+  align-items: center;
+  gap: 10px;
+  width: 252px;
+  padding: 9px 10px;
+  border-radius: 20px;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.mini.game .mini-art {
+  width: 38px;
+  height: 38px;
+  border-radius: 19px;
+}
+
+.mini-disc {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 17px;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.mini.games {
+  width: 252px;
+  background: var(--surface-container-highest);
+}
+
+/* Two phones and the bridge between them, as in the icon of the app. */
+.mini.phones {
+  display: grid;
+  grid-template-columns: 1fr 58px 1fr;
+  width: 264px;
+}
+
+.mini-phone {
+  grid-row: 1 / 3;
+  padding: 7px 7px 42px;
+  border-radius: 18px;
+  background: var(--surface-container-highest);
+}
+
+.mini-phone:first-child {
+  grid-column: 1;
+}
+
+.mini-bridge {
+  display: flex;
+  grid-row: 1;
+  grid-column: 2;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  align-self: start;
+  gap: 1px;
+  height: 36px;
+  margin: 22px -3px 0;
+  z-index: 1;
+  border-radius: 12px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: calc(8.5 * var(--dot));
+  font-weight: 600;
+}
+
+.mini-phone:nth-child(3) {
+  grid-column: 3;
+}
+
+.mini-owner {
+  display: block;
+  padding: 0 4px 3px;
+  line-height: 12px;
+}
+
+.mini-save {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 6px;
+  border-radius: 11px;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.mini-row.mini-both {
+  z-index: 1;
+  grid-row: 2;
+  grid-column: 1 / 4;
+  align-self: end;
+  height: 28px;
+  margin: 0 7px 7px;
+  border-radius: 10px;
+}
+
+.mini.phones.one {
+  grid-template-columns: 1fr 14px 1fr;
+  width: 160px;
+}
+
+.one .mini-save {
+  justify-content: center;
+}
+
+.one .mini-save.behind {
+  border: 1px dashed var(--on-surface-variant);
+  background: none;
+  color: var(--on-surface-variant);
+}
+
+.mini-bridge.arrow {
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  margin: 29px -4px 0;
+  border-radius: 11px;
 }
 
 .snackbar-slot {
@@ -1684,12 +1996,21 @@ section:first-of-type > .group-title {
   }
 
   /* Beside the icon, which the backups do not have. */
-  .large-text .shortcuts .text {
+  .large-text .shortcuts .item:not(.widget) .text {
     flex-basis: calc(100% - 36px);
   }
 
-  .large-text .shortcuts .row-action {
+  .large-text .shortcuts .item:not(.widget) .row-action {
     margin-left: 36px;
+  }
+
+  .large-text .kept .item.widget {
+    flex-wrap: nowrap;
+    padding-left: 12px;
+  }
+
+  .large-text .caption {
+    flex-wrap: wrap;
   }
 }
 

@@ -5,7 +5,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use heimdall_types::{
-    Choice, CopyGlance, Direction, Glance, GlanceTone, Plan, Report, Save, SaveKind, Verdict,
+    Choice, CopyGlance, Direction, Glance, GlanceTone, Outcome, Plan, Report, Save, SaveKind,
+    Verdict,
 };
 
 const VERIFY: &str = "Verificar de novo";
@@ -91,6 +92,7 @@ impl Queue {
             position: self.position(1),
             sizes: self.items.iter().map(|item| item.size).collect(),
             done: 0,
+            save_id: None,
         }
     }
 
@@ -109,7 +111,21 @@ impl Queue {
             position: self.position(self.seen.len()),
             sizes: self.items.iter().map(|item| item.size).collect(),
             done: before + step.done.min(step.total),
+            save_id: Some(step.save_id.into()),
         }
+    }
+
+    /// How each save ended. Without a report, or with a failure, that is not known.
+    pub fn outcomes(&self, report: Option<&Report>) -> Vec<Outcome> {
+        let copied = |id: &str| {
+            let mut copied = report?.copied.iter();
+            copied.find(|copied| copied.save_id == id && copied.failure.is_none())
+        };
+        let outcome = |item: &Item| Outcome {
+            save_id: item.save_id.clone(),
+            arrived: copied(&item.save_id).map(|copied| copied.direction),
+        };
+        self.items.iter().map(outcome).collect()
     }
 
     /// `None` when nothing was to be copied.
@@ -188,6 +204,7 @@ pub fn serving(step: Step) -> CopyGlance {
         position: None,
         sizes: vec![step.total],
         done: step.done.min(step.total),
+        save_id: Some(step.save_id.into()),
     }
 }
 
@@ -238,6 +255,7 @@ fn glance(tone: GlanceTone, title: impl Into<String>, short: impl Into<String>) 
         is_question: false,
         // Before 1970 the clock is wrong, and an old date is the honest answer.
         seen_at: now.map_or(0, |now| now.as_millis() as u64),
+        ..Glance::default()
     }
 }
 
@@ -433,6 +451,24 @@ pub mod tests {
         assert_eq!(glance.title, "Problema ao copiar b");
         let support = glance.support.as_deref();
         assert_eq!(support, Some("A conexão caiu. O outro chegou."));
+    }
+
+    #[test]
+    fn only_a_copy_that_was_checked_is_known_to_have_arrived() {
+        let arrived = |report: Option<&Report>| -> Vec<_> {
+            let outcomes = two_saves().outcomes(report);
+            outcomes
+                .into_iter()
+                .map(|outcome| outcome.arrived)
+                .collect()
+        };
+        let results = [("a", None), ("b", Some("A conexão caiu."))];
+        assert_eq!(
+            arrived(Some(&report(&results, true))),
+            [Some(Direction::Send), None]
+        );
+        assert_eq!(arrived(Some(&report(&[], true))), [None, None]);
+        assert_eq!(arrived(None), [None, None]);
     }
 
     #[test]

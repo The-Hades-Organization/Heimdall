@@ -453,6 +453,7 @@ impl App {
         match snapshot {
             Ok(snapshot) => {
                 storage::save_snapshot(&snapshot);
+                self.link.update_record(|record| record.read(&snapshot));
                 self.snapshot.set(Some(snapshot));
                 self.failure.set(None);
             }
@@ -613,6 +614,9 @@ impl App {
             return;
         }
         self.restore_stage.set(Stage::Running);
+        if let Some(id) = self.save_of(&request.errand) {
+            self.link.update_record(|record| record.touch(&id));
+        }
         spawn_local(async move {
             let result = match &request.errand {
                 Errand::Restore(id) => bridge::restore(id.clone()).await.map(|r| r.replaced),
@@ -629,6 +633,18 @@ impl App {
             // Even a failed attempt may have created a backup.
             self.reload(false);
         });
+    }
+
+    /// The save that the dialog is about, unless the backup is not listed any more.
+    fn save_of(self, errand: &Errand) -> Option<String> {
+        match errand {
+            Errand::Accept(save_id) => Some(save_id.clone()),
+            Errand::Restore(backup_id) => self.backups.with_untracked(|backups| {
+                let mut backups = backups.iter().flatten();
+                let backup = backups.find(|backup| backup.id == *backup_id)?;
+                Some(backup.save.id.clone())
+            }),
+        }
     }
 
     fn notify_restored(self, request: Request, replaced: Option<String>) {

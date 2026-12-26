@@ -26,6 +26,43 @@ internal object InstalledGames {
 
     private val icons = ConcurrentHashMap<String, Icon>()
 
+    private class Picture(val updatedAt: Long, val bitmap: Bitmap)
+
+    /** Small, because a widget goes to the home screen in one message of limited size. */
+    private const val WIDGET_ICON_SIZE_PX = 112
+
+    private val pictures = ConcurrentHashMap<String, Picture>()
+
+    /** Icon for the widgets. Null when the game is not on this phone. */
+    fun picture(context: Context, packageName: String): Bitmap? {
+        val packages = context.packageManager
+        val updatedAt = updatedAt(packages, packageName) ?: return null
+        pictures[packageName]?.let { if (it.updatedAt == updatedAt) return it.bitmap }
+        return try {
+            packages.getApplicationIcon(packageName)
+                .toBitmap(WIDGET_ICON_SIZE_PX, WIDGET_ICON_SIZE_PX)
+                .also { pictures[packageName] = Picture(updatedAt, it) }
+        } catch (e: PackageManager.NameNotFoundException) {
+            Log.w(LOG_TAG, "Game uninstalled during the check", e)
+            null
+        } catch (e: RuntimeException) {
+            Log.w(LOG_TAG, "Could not draw the game icon", e)
+            null
+        }
+    }
+
+    /** Id, package and name of each game on this phone. */
+    fun names(context: Context): List<Triple<String, String, String>> =
+        PACKAGES.mapNotNull { (game, packageName) ->
+            try {
+                val packages = context.packageManager
+                val info = packages.getApplicationInfo(packageName, 0)
+                Triple(game, packageName, packages.getApplicationLabel(info).toString())
+            } catch (_: PackageManager.NameNotFoundException) {
+                null
+            }
+        }
+
     /** Draws icons; do not call on the main thread. */
     fun list(context: Context): JSONArray {
         val installed = JSONArray()

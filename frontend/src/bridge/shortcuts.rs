@@ -1,6 +1,7 @@
 //! Calls about what Heimdall shows outside the app.
 
-use heimdall_types::{Glance, SHORTCUT_EVENT, Shortcuts};
+use heimdall_types::{Glance, GlanceList, SHORTCUT_EVENT, Shortcuts, WidgetKind};
+use leptos::task::spawn_local;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
@@ -28,6 +29,20 @@ pub async fn show_glance(glance: Glance) -> bool {
     logged("show_glance", shown).is_some()
 }
 
+/// For the result of a copy that ends while the interface sleeps.
+pub fn keep_list(list: GlanceList) {
+    #[derive(Serialize)]
+    struct Args {
+        list: GlanceList,
+    }
+    if in_app() {
+        spawn_local(async move {
+            let kept = call::<()>("keep_list", Args { list }, Some(QUICK_MS)).await;
+            logged("keep_list", kept);
+        });
+    }
+}
+
 /// `None` when it is not known what is there.
 pub async fn shortcuts() -> Option<Shortcuts> {
     #[cfg(feature = "samples")]
@@ -50,12 +65,16 @@ pub async fn add_tile() -> Result<bool, String> {
 }
 
 /// Whether Android asked the person, whose answer only `shortcuts` tells.
-pub async fn add_widget() -> Result<bool, String> {
+pub async fn add_widget(kind: WidgetKind) -> Result<bool, String> {
+    #[derive(Serialize)]
+    struct Args {
+        kind: WidgetKind,
+    }
     #[cfg(feature = "samples")]
     if !in_app() {
-        return crate::samples::add_shortcut().await;
+        return crate::samples::add_widget(kind).await;
     }
-    Ok(call("add_widget", NoArgs {}, Some(QUICK_MS)).await?)
+    Ok(call("add_widget", Args { kind }, Some(QUICK_MS)).await?)
 }
 
 /// Whether the button of a shortcut opened the app. True only once for each tap.

@@ -26,6 +26,7 @@ pub fn of_panel(panel: &Panel, seen_at: u64) -> Option<Glance> {
         short: panel.short.clone(),
         is_question: panel.is_question(),
         seen_at,
+        ..Glance::default()
     })
 }
 
@@ -124,6 +125,7 @@ mod tests {
                 short: "3 para enviar".into(),
                 is_question: false,
                 seen_at: 7,
+                ..Glance::default()
             }
         );
         let both = planned(&[send, Verdict::Go(Direction::Receive)]);

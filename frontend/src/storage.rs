@@ -1,4 +1,4 @@
-//! What survives closing the app: last snapshot and collapsed groups.
+//! What survives closing the app: last snapshot, last comparison and collapsed groups.
 
 use std::collections::BTreeSet;
 
@@ -8,7 +8,10 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::JsValue;
 
+use crate::record::Record;
+
 const SNAPSHOT: &str = "heimdall-snapshot";
+const RECORD: &str = "heimdall-comparison";
 const COLLAPSED: &str = "heimdall-collapsed";
 
 /// Without storage the app still works, it just forgets, so the failure goes to the console.
@@ -58,6 +61,21 @@ pub fn save_snapshot(snapshot: &Snapshot) {
         }
     }
     write(SNAPSHOT, &copy);
+}
+
+pub fn record() -> Option<Record> {
+    read(RECORD)
+}
+
+/// `None` forgets it.
+pub fn save_record(record: Option<&Record>) {
+    if let Some(record) = record {
+        write(RECORD, &record.to_store());
+    } else if let Some(store) = store()
+        && let Err(e) = store.remove_item(RECORD)
+    {
+        notify("could not forget the comparison", &e);
+    }
 }
 
 pub fn collapsed() -> BTreeSet<Game> {

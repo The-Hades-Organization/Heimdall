@@ -17,7 +17,7 @@ use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
-pub use shortcuts::{add_shortcut, on_shortcut, shortcuts, show_glance, take_shortcut};
+pub use shortcuts::{add_shortcut, add_widget, on_shortcut, shortcuts, show_glance, take_shortcut};
 
 use crate::app::{App, Layer, Sheet};
 use crate::{bridge, clock, storage};
@@ -31,6 +31,8 @@ const FIELD: &str = include_str!("../samples/field.svg");
 const LAYERS: &str = include_str!("../samples/layers.svg");
 
 thread_local! {
+    /// The dates of the saves count from here, so that they do not change in each read.
+    static OPENED: u64 = clock::now();
     static STEP: Cell<Option<usize>> = const { Cell::new(None) };
     /// The phone that did not answer does now.
     static REACHED: Cell<bool> = const { Cell::new(false) };
@@ -65,7 +67,10 @@ async fn sleep(ms: i32) {
 
 /// Sets up what the app reads from storage when it opens.
 pub fn prepare() {
-    if let Ok(Some(store)) = window().local_storage() {
+    // `?keep=1` opens the app again after another scene.
+    if param("keep").is_none()
+        && let Ok(Some(store)) = window().local_storage()
+    {
         store.clear().expect("storage is available");
     }
     if let (Some(font), Some(root)) = (
@@ -143,7 +148,12 @@ pub fn stage(app: App) {
                 "shortcuts-asking" | "shortcuts-refused" | "shortcuts-by-hand" => {
                     sync::click(".shortcuts button", 0);
                 }
-                "shortcuts-widget-refused" => sync::click(".shortcuts button", 1),
+                "shortcuts-widget-asking"
+                | "shortcuts-widget-refused"
+                | "shortcuts-widget-by-hand"
+                | "shortcuts-widget-added" => {
+                    sync::click(".shortcuts button", 1);
+                }
                 "sync-shortcut-running" => shortcuts::tap_later(),
                 name if name.starts_with("sync-") || name.starts_with("pair") => {
                     sync::stage(app, name);
@@ -434,7 +444,7 @@ fn save(game: Game, kind: SaveKind, id: &str, name: &str) -> Save {
         game,
         kind,
         name: name.into(),
-        saved_at: clock::now() - 20 * MINUTE,
+        saved_at: OPENED.with(|at| *at) - 20 * MINUTE,
         size: 3_400_000,
         details: None,
         warning: None,
@@ -482,7 +492,7 @@ fn snapshot() -> Snapshot {
         },
         Save {
             details: character(6),
-            saved_at: clock::now() - 5 * 24 * HOUR,
+            saved_at: OPENED.with(|at| *at) - 5 * 24 * HOUR,
             ..save(Game::Terraria, SaveKind::Character, "pipoca", "Pipoca")
         },
         Save {
@@ -491,7 +501,7 @@ fn snapshot() -> Snapshot {
         },
         Save {
             details: world(WorldMode::Classic, 57, 4200, 1200),
-            saved_at: clock::now() - 40 * 24 * HOUR,
+            saved_at: OPENED.with(|at| *at) - 40 * 24 * HOUR,
             ..save(Game::Terraria, SaveKind::World, "brejo", "Brejo Fundo")
         },
     ];

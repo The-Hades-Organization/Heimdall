@@ -23,6 +23,44 @@ internal enum class GlanceTone {
     }
 }
 
+/** The phone where a save is ahead. */
+internal enum class GlanceSide {
+    /** Never compared, or the comparison no longer holds. */
+    UNKNOWN,
+    SAME,
+    HERE,
+    THERE,
+    QUESTION,
+    ;
+
+    companion object {
+        fun from(name: String): GlanceSide = when (name) {
+            "same" -> SAME
+            "here" -> HERE
+            "there" -> THERE
+            "question" -> QUESTION
+            else -> UNKNOWN
+        }
+    }
+}
+
+/** `GlanceSave` in `heimdall-types`. */
+internal class GlanceSave(json: JSONObject) {
+    val id: String = json.getString("id")
+    val name: String = json.getString("name")
+    val side = GlanceSide.from(json.optString("side"))
+    val here = json.textOrNull("here")
+    val there = json.textOrNull("there")
+}
+
+/** `GlanceGame` in `heimdall-types`. */
+internal class GlanceGame(json: JSONObject) {
+    val id: String = json.getString("game")
+    val name: String = json.getString("name")
+    val packageName: String = json.getString("package")
+    val saves: List<GlanceSave> = json.optJSONArray("saves").readAll(::GlanceSave)
+}
+
 /** `Glance` in `heimdall-types`: what the panel of the app says at rest. */
 internal class Glance(private val json: JSONObject) {
     val tone = GlanceTone.from(json.getString("tone"))
@@ -35,6 +73,14 @@ internal class Glance(private val json: JSONObject) {
     /** Milliseconds since 1970. */
     val seenAt = json.getLong("seenAt")
 
+    /** Age of the sides in [games]. Null while the phones were never compared. */
+    val comparedAt: Long? = json.optLong("comparedAt").takeIf { it > 0 }
+    val counterpart = json.textOrNull("counterpart")
+
+    /** Empty in what version 1.0 stored. What asks for an action comes first. */
+    val games: List<GlanceGame> =
+        json.optJSONArray("games").readAll(::GlanceGame).filter { it.saves.isNotEmpty() }
+
     override fun toString(): String = json.toString()
 }
 
@@ -42,6 +88,7 @@ internal class Glance(private val json: JSONObject) {
 internal class CopyGlance(json: JSONObject) {
     val title: String = json.getString("title")
     val position = json.textOrNull("position")
+    val saveId = json.textOrNull("saveId")
     private val sizes = json.getJSONArray("sizes").toLongs()
     private val done = json.getLong("done")
     private val total = sizes.sum()
@@ -51,11 +98,18 @@ internal class CopyGlance(json: JSONObject) {
     val barLength = segments.sum()
     val progress = if (total > 0) onBar(done.coerceIn(0, total)) else 0
 
+    /** The first word of "Enviando Ravena", the only place that tells the direction. */
+    val verb: String =
+        title.substringBefore(' ').takeIf { it == SENDING || it == RECEIVING } ?: "Copiando"
+    val isReceiving = verb == RECEIVING
+
     /** Android measures progress in `Int`, too short for bytes. */
     private fun onBar(bytes: Long): Int = (bytes.toDouble() / total * BAR_LENGTH).toInt()
 
     private companion object {
         const val BAR_LENGTH = 10_000
+        const val SENDING = "Enviando"
+        const val RECEIVING = "Recebendo"
     }
 }
 
@@ -64,6 +118,22 @@ internal fun JSONObject.textOrNull(name: String): String? =
     if (isNull(name)) null else getString(name)
 
 private fun JSONArray.toLongs(): List<Long> = List(length()) { getLong(it) }
+
+/** Skips what it cannot read: one bad entry must not empty the widgets. */
+private fun <T> JSONArray?.readAll(read: (JSONObject) -> T): List<T> {
+    if (this == null) return listOf()
+    return (0 until length()).mapNotNull { index ->
+        try {
+            read(getJSONObject(index))
+        } catch (e: JSONException) {
+            Log.w(LOG_TAG, "Entry of the glance ignored", e)
+            null
+        }
+    }
+}
+
+/** What a widget follows. The name stays, to tell what is missing once it is gone. */
+internal class Choice(val id: String, val name: String)
 
 /** What has to outlive the process. */
 internal class Memory(context: Context) {
@@ -90,7 +160,26 @@ internal class Memory(context: Context) {
         get() = preferences.getBoolean(ASKED, false)
         set(value) = preferences.edit().putBoolean(ASKED, value).apply()
 
+    /** What the person chose for the widget with this id. */
+    fun choice(widget: Int): Choice? {
+        val id = preferences.getString("$CHOICE_ID$widget", null) ?: return null
+        return Choice(id, preferences.getString("$CHOICE_NAME$widget", null) ?: id)
+    }
+
+    fun choose(widget: Int, choice: Choice) = preferences.edit()
+        .putString("$CHOICE_ID$widget", choice.id)
+        .putString("$CHOICE_NAME$widget", choice.name)
+        .apply()
+
+    fun forgetChoices(widgets: IntArray) {
+        val editor = preferences.edit()
+        for (widget in widgets) editor.remove("$CHOICE_ID$widget").remove("$CHOICE_NAME$widget")
+        editor.apply()
+    }
+
     private companion object {
+        const val CHOICE_ID = "choice-id-"
+        const val CHOICE_NAME = "choice-name-"
         const val GLANCE = "glance"
         const val TILE = "tile"
         const val ASKED = "asked-notifications"

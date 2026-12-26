@@ -243,18 +243,13 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
         val phone = CompletableFuture.supplyAsync(
             Supplier {
                 JSObject()
-                    .put("name", withoutEmoji(phoneName()))
+                    .put("name", withoutEmoji(phoneName(context)))
                     .put("addresses", JSONArray(network.addresses()))
             },
             background,
         )
         respond(invoke, phone) { invoke.resolve(it) }
     }
-
-    private fun phoneName(): String =
-        Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME)
-            ?.takeUnless { it.isBlank() }
-            ?: Build.MODEL
 
     /**
      * Resolves once the person allowed it, and fails without `ask`. Before Android 17
@@ -334,9 +329,11 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
 
     @Command
     fun shortcuts(invoke: Invoke) = attempt(invoke) {
+        val added = Widgets.added(context)
         val shortcuts = JSObject()
             .put("tile", Memory(context).hasTile ?: JSONObject.NULL)
-            .put("widget", SyncWidget.isPlaced(context))
+            .put("widget", added.isNotEmpty())
+            .put("added", JSONArray(added.map { it.id }))
         invoke.resolve(shortcuts)
     }
 
@@ -356,7 +353,9 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
 
     @Command
     fun addWidget(invoke: Invoke) = attempt(invoke) {
-        if (!SyncWidget.add(context)) throw ReadableFailure(WIDGET_BY_HAND)
+        val id = invoke.getArgs().getString("kind")
+        val kind = WidgetKind.entries.first { it.id == id }
+        if (!Widgets.add(context, kind)) throw ReadableFailure(WIDGET_BY_HAND)
         invoke.resolve(JSObject().put("asked", true))
     }
 

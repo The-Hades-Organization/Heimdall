@@ -10,8 +10,9 @@ use leptos::task::spawn_local;
 use crate::app::{App, Layer, Sheet, instant};
 use crate::bridge::link::{self as bridge, SyncFailure};
 use crate::outlook::{CopyStep, Copying, Decision, Outlook, Phase, Queue, peer_name};
+use crate::record::Record;
 use crate::shortcuts::Tap;
-use crate::text;
+use crate::{clock, storage, text};
 
 /// Longer than any single step of a copy, on either phone, so silence means nobody will answer.
 const SILENCE_MS: f64 = 600_000.0;
@@ -41,6 +42,8 @@ pub struct Link {
     synced_at: StoredValue<f64>,
     /// The pairing screen uses the connection, so nothing else may.
     pairing: StoredValue<bool>,
+    /// The last comparison, for the widgets.
+    pub record: RwSignal<Option<Record>>,
     /// The last comparison answered, for the answers that still hold in the next one.
     answered: StoredValue<Option<(Plan, BTreeMap<String, Decision>)>>,
     /// A copy may already be running when the screen appears, so comparing waits to know.
@@ -63,6 +66,7 @@ impl Link {
             is_idle: StoredValue::new(true),
             synced_at: StoredValue::new(f64::MIN),
             pairing: StoredValue::new(false),
+            record: RwSignal::new(storage::record()),
             answered: StoredValue::new(None),
             state_known: StoredValue::new(false),
             compare_when_known: StoredValue::new(false),
@@ -111,10 +115,27 @@ impl Link {
 
     fn know_peer(self, peer: Option<Peer>) {
         self.peer_failure.set(None);
+        let is_of_another = self.record.with_untracked(|record| {
+            let compared = record.as_ref().map(Record::peer_id);
+            compared.is_some() && compared != peer.as_ref().map(|peer| peer.id.as_str())
+        });
+        if is_of_another {
+            self.record.set(None);
+        }
         if self.peer.with_untracked(|p| *p != peer) {
             self.peer.set(peer);
         }
         self.peer_known.set(true);
+    }
+
+    pub fn update_record(self, change: impl FnOnce(&mut Record)) {
+        if self.record.with_untracked(Option::is_some) {
+            self.record.update(|record| {
+                if let Some(record) = record {
+                    change(record);
+                }
+            });
+        }
     }
 
     /// Asks again only while the answer is unknown.
@@ -207,6 +228,7 @@ impl Link {
                 {
                     self.decisions.set(still_valid(&before, decisions, &plan));
                 }
+                self.record.set(Some(Record::new(&plan, clock::now())));
                 Phase::Planned(plan)
             }
             Err(reason) => Phase::NotCompared {
@@ -326,6 +348,7 @@ impl App {
             plan: plan.clone(),
             queue: queue.clone(),
         });
+        link.update_record(|record| record.start_copy(&queue));
         self.guard_copy();
         self.watch_silence(attempt);
         spawn_local(async move {
@@ -341,6 +364,11 @@ impl App {
     fn finish_sync(self, plan: Plan, queue: Queue, result: Result<Report, SyncFailure>) {
         let link = self.link;
         let count = queue.len();
+        link.update_record(|record| match &result {
+            Ok(report) => record.finish_copy(&queue, report),
+            Err(SyncFailure::Said(_)) => record.cancel_copy(),
+            Err(SyncFailure::Unknown) => record.lose_copy(),
+        });
         link.phase.set(match result {
             Ok(report) => Phase::Finished {
                 plan,
@@ -422,6 +450,19 @@ impl App {
             self.guard_copy();
             self.watch_silence(attempt);
         }
+        if !ours || !leads {
+            let is_new = link.copying.with_untracked(|copying| {
+                let step = if ours {
+                    &copying.theirs
+                } else {
+                    &copying.current
+                };
+                step.as_ref().is_none_or(|step| step.save_id != save_id)
+            });
+            if is_new {
+                link.update_record(|record| record.touch(&save_id));
+            }
+        }
         link.copying.update(|copying| {
             let step = CopyStep {
                 save_id,
@@ -480,6 +521,7 @@ impl App {
                 queue,
                 reason: None,
             });
+            link.update_record(Record::lose_copy);
             self.reload_without_comparing();
         } else {
             self.end_serving();

@@ -4,8 +4,9 @@
 use std::collections::BTreeSet;
 
 use heimdall_types::{
-    Action, Backups, Catalog, CopyGlance, Game, Glance, GlanceTone, Parcel, Reply, RestoreFailure,
-    Restored, Shortcuts, Snapshot, Status,
+    Action, Backups, Catalog, CopyGlance, Game, Glance, GlanceGame, GlanceSave, GlanceSide,
+    GlanceTone, Parcel, Reply, RestoreFailure, Restored, SaveKind, Shortcuts, Snapshot, Status,
+    WidgetKind,
 };
 
 const MANIFEST: &str = include_str!("../../heimdall-bridge/android/src/main/AndroidManifest.xml");
@@ -34,15 +35,16 @@ const BACKUP: &str = include_str!("../../heimdall-core/src/backup.rs");
 const TRANSFER: &str = include_str!("../../heimdall-core/src/transfer.rs");
 const SCAN: &str = kotlin!("ScanActivity.kt");
 const GLANCE: &str = kotlin!("Glance.kt");
+const WIDGETS: &str = kotlin!("Widgets.kt");
+const SCENE: &str = kotlin!("Scene.kt");
+const OUTLOOK: &str = include_str!("../../../frontend/src/outlook.rs");
+const SENTENCES: &str = include_str!("../../../src-tauri/src/sentences.rs");
 const GAMES: &str = kotlin!("InstalledGames.kt");
 const COLORS: &str = kotlin!("SystemColors.kt");
 
 #[test]
 fn every_command_exists_in_the_plugin() {
-    let actions = [
-        Action::OpenAboutPhone,
-        Action::OpenWirelessDebugging,
-    ];
+    let actions = [Action::OpenAboutPhone, Action::OpenWirelessDebugging];
     let commands = actions.map(Action::command);
     let others = [
         "status",
@@ -174,6 +176,69 @@ fn kotlin_reads_every_field_of_what_it_shows() {
 }
 
 #[test]
+fn kotlin_reads_the_list_of_saves() {
+    let save = GlanceSave {
+        id: "a".into(),
+        name: "b".into(),
+        kind: SaveKind::Farm,
+        side: GlanceSide::Same,
+        here: None,
+        there: None,
+    };
+    let game = GlanceGame {
+        game: Game::Stardew,
+        name: "c".into(),
+        package: "d".into(),
+        saves: vec![],
+    };
+    // The kind of a save is not shown.
+    for field in fields(save).iter().chain(&fields(game)) {
+        let is_read = GLANCE.contains(&format!("(\"{field}\")"));
+        assert_eq!(is_read, field != "kind", "{field}");
+    }
+    for side in [
+        GlanceSide::Same,
+        GlanceSide::Here,
+        GlanceSide::There,
+        GlanceSide::Question,
+    ] {
+        let name = serde_json::to_string(&side).unwrap();
+        assert!(GLANCE.contains(&format!("{name} -> ")), "{name}");
+    }
+}
+
+/// Kotlin adds the time to one sentence and takes the direction of a copy from another.
+#[test]
+fn kotlin_knows_the_sentences_it_depends_on() {
+    assert!(OUTLOOK.contains("const ALL_SAME: &str = \"Tudo igual\";"));
+    assert!(SCENE.contains("const val ALL_SAME = \"Tudo igual\""));
+    for (name, verb) in [("SENDING", "Enviando"), ("RECEIVING", "Recebendo")] {
+        assert!(
+            SENTENCES.contains(&format!("\"{verb} {{name}}\"")),
+            "{verb}"
+        );
+        assert!(GLANCE.contains(&format!("const val {name} = \"{verb}\"")));
+    }
+}
+
+#[test]
+fn every_kind_of_widget_has_its_provider() {
+    for (kind, provider) in [
+        (WidgetKind::Adaptive, "SyncWidget"),
+        (WidgetKind::Sync, "SyncButtonWidget"),
+        (WidgetKind::Game, "GameWidget"),
+        (WidgetKind::Games, "GamesWidget"),
+        (WidgetKind::Saves, "SavesWidget"),
+        (WidgetKind::Save, "SaveWidget"),
+    ] {
+        let id = serde_json::to_string(&kind).unwrap();
+        assert!(WIDGETS.contains(&format!("({id}, {provider}())")), "{id}");
+        assert!(MANIFEST.contains(&format!("android:name=\".{provider}\"")));
+    }
+    assert!(PLUGIN.contains(r#"getString("kind")"#));
+}
+
+#[test]
 fn shortcut_arguments_have_one_name_on_both_sides() {
     for (rust, kotlin) in [
         (r#"json!({ "copy": copy })"#, r#"getJSONObject("copy")"#),
@@ -213,7 +278,13 @@ fn what_shows_outside_the_app_is_declared() {
         "CopyService",
         "PairingService",
         "SyncTile",
+        "ChoiceActivity",
         "SyncWidget",
+        "SyncButtonWidget",
+        "GameWidget",
+        "GamesWidget",
+        "SavesWidget",
+        "SaveWidget",
     ] {
         let line = format!("android:name=\".{component}\"");
         assert!(MANIFEST.contains(&line), "missing {component}");

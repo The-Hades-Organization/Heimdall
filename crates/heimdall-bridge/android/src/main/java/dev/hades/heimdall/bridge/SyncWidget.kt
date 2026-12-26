@@ -1,173 +1,142 @@
 package dev.hades.heimdall.bridge
 
-import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProvider
-import android.content.ComponentName
-import android.content.Context
-import android.os.Build
-import android.text.format.DateFormat
-import android.view.View
 import android.widget.RemoteViews
-import androidx.annotation.ColorRes
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+
+private const val ROW_GAME_DP = 32
+private const val MOST_GAMES = 4
 
 /**
- * Plain `RemoteViews`: Glance would bring the Compose runtime, WorkManager and
- * DataStore to draw three lines and a button.
+ * One drawing for each size, from "is there something to do?" to both sides of each
+ * save. The name of the class stays: widgets placed by version 1.0 point to it.
  */
-class SyncWidget : AppWidgetProvider() {
-    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
-        manager.updateAppWidget(ids, draw(context))
+class SyncWidget : HeimdallWidget() {
+    override fun variants(scene: Scene, id: Int): List<Variant> {
+        val variants = arrayListOf(
+            Variant(40, 40) {
+                scene.tiny(scene.look.surface, scene.look.content)
+            },
+            Variant(130, 40) { strip(scene) },
+        )
+        // Text above, button below: what is left is for the games.
+        val base = 84 + scene.scaled(40)
+        val row = maxOf(ROW_GAME_DP, scene.scaled(24))
+        val games = if (scene.isLarge) 0 else minOf(scene.games.size, MOST_GAMES)
+        for (count in 0..games) {
+            variants.add(Variant(130, base + count * row) { tall(scene, count) })
+        }
+        if (scene.saves.isEmpty()) {
+            variants.add(Variant(260, base) { scene.plain() })
+        } else {
+            variants.add(Variant(260, 130) { list(scene, isCompared = false, height = it) })
+            variants.add(Variant(260, 240) { list(scene, isCompared = true, height = it) })
+        }
+        return variants
     }
 
-    private class Look(
-        @ColorRes val container: Int,
-        @ColorRes val content: Int,
-        @ColorRes val button: Int,
-        @ColorRes val onButton: Int,
-    )
+    private fun strip(scene: Scene): RemoteViews {
+        val views = scene.views(R.layout.heimdall_strip)
+        val look = scene.look
+        views.setShape(R.id.heimdall_widget, look.surface)
+        views.setShape(R.id.heimdall_icon, look.button)
+        views.setIcon(scene, R.id.heimdall_icon, scene.icon, look.onButton)
+        views.show(R.id.heimdall_icon, !scene.isLarge)
+        views.setSentence(scene, look, if (scene.isLarge) scene.word else scene.short, scene.seen)
+        views.pressOnTap(scene)
+        return views
+    }
 
-    internal companion object {
-        fun isPlaced(context: Context): Boolean = ids(context).isNotEmpty()
+    private fun tall(scene: Scene, count: Int): RemoteViews {
+        val views = scene.views(R.layout.heimdall_tall)
+        views.setShape(R.id.heimdall_widget, scene.look.surface)
+        views.setSentence(scene, scene.look, scene.short, scene.seen)
+        views.setFewRows(scene, scene.games.map { gameRow(scene, it) }, count, "jogos")
+        views.setButton(scene, scene.verb.takeUnless { scene.isLarge })
+        views.openAppOnTap(scene)
+        return views
+    }
 
-        /** Whether the launcher took the request. It never tells a refusal. */
-        fun add(context: Context): Boolean {
-            val manager = AppWidgetManager.getInstance(context)
-            return manager.isRequestPinAppWidgetSupported &&
-                manager.requestPinAppWidget(component(context), null, null)
+    private fun gameRow(scene: Scene, game: GlanceGame): RemoteViews {
+        val row = scene.views(R.layout.heimdall_row_game)
+        val text = summary(scene, game)
+        row.setGameIcon(scene, R.id.heimdall_game_icon, game.packageName)
+        row.setTextViewText(R.id.heimdall_name, text)
+        row.paintText(scene, R.id.heimdall_name, scene.look.content)
+        row.setContentDescription(R.id.heimdall_row, "${game.name}: $text")
+        return row
+    }
+
+    private fun summary(scene: Scene, game: GlanceGame): String {
+        val moving = game.saves.any { it.id == scene.copy?.saveId }
+        if (moving) return scene.copy?.verb.orEmpty()
+        fun count(side: GlanceSide) = game.saves.count { it.side == side }
+        val questions = count(GlanceSide.QUESTION)
+        val there = count(GlanceSide.THERE)
+        val here = count(GlanceSide.HERE)
+        return when {
+            questions > 0 -> "Escolher $questions"
+            // What was copied already still counts here, so a copy tells no numbers.
+            scene.copy != null || count(GlanceSide.UNKNOWN) > 0 && there + here == 0 ->
+                Scene.savesText(game.saves.size)
+            there > 0 && here > 0 -> "Receber $there, enviar $here"
+            there > 0 -> "Receber $there"
+            here > 0 -> "Enviar $here"
+            else -> "Igual"
         }
+    }
 
-        fun redraw(context: Context) {
-            val ids = ids(context)
-            if (ids.isEmpty()) return
-            AppWidgetManager.getInstance(context).updateAppWidget(ids, draw(context))
+    private fun list(scene: Scene, isCompared: Boolean, height: Int): RemoteViews {
+        val views = scene.views(R.layout.heimdall_list)
+        views.setHeader(scene, scene.look, scene.title, scene.seen)
+        val hasSides = scene.saves.any { it.side != GlanceSide.SAME && it.there != null }
+        val hasColumns = isCompared && hasSides && !scene.isLarge
+        views.show(R.id.heimdall_columns, hasColumns)
+        views.setTextViewText(R.id.heimdall_column_there, scene.counterpart)
+        views.paintText(scene, R.id.heimdall_column_here, scene.look.content)
+        views.paintText(scene, R.id.heimdall_column_there, scene.look.content)
+        val rows = scene.lines().map {
+            if (isCompared) compareRow(scene, it) else saveRow(scene, it)
         }
+        val rowHeight = 2 + maxOf(48, 8 + scene.scaled(if (isCompared) 40 else 22))
+        val taken = LIST_HEADER_DP + if (hasColumns) 20 else 0
+        views.setRows(scene, rows, (height - taken) / rowHeight)
+        return views
+    }
 
-        private fun ids(context: Context): IntArray =
-            AppWidgetManager.getInstance(context).getAppWidgetIds(component(context))
+    private fun saveRow(scene: Scene, line: SaveLine): RemoteViews {
+        val row = scene.views(R.layout.heimdall_row_save)
+        row.setSave(scene, line)
+        row.setSideIcon(scene, line)
+        row.setSideWord(scene, line, isShown = !scene.isLarge)
+        return row
+    }
 
-        private fun component(context: Context) = ComponentName(context, SyncWidget::class.java)
-
-        private fun draw(context: Context): RemoteViews {
-            val views = RemoteViews(context.packageName, R.layout.heimdall_widget)
-            views.setOnClickPendingIntent(R.id.heimdall_widget, ShortcutActivity.openApp(context))
-            views.setOnClickPendingIntent(R.id.heimdall_button, ShortcutActivity.press(context))
-            val copy = Surfaces.copy
-            if (copy == null) {
-                drawGlance(context, views, Memory(context).glance)
-            } else {
-                drawCopy(context, views, copy)
-            }
-            return views
+    private fun compareRow(scene: Scene, line: SaveLine): RemoteViews {
+        val row = scene.views(R.layout.heimdall_row_compare)
+        val save = line.save
+        row.setSave(scene, line)
+        row.setSideWord(scene, line, isShown = true)
+        val isSame = save.side == GlanceSide.SAME
+        val here = if (isSame) save.here?.let { "$it nos dois" } ?: "Igual nos dois" else save.here
+        val hasBoth = !isSame && save.there != null
+        row.setTextViewText(R.id.heimdall_here, here ?: "Não está aqui".takeIf { hasBoth })
+        row.show(R.id.heimdall_there, hasBoth)
+        row.setTextViewText(R.id.heimdall_there, save.there)
+        val arrow = when (save.side) {
+            GlanceSide.HERE -> R.drawable.heimdall_arrow_right
+            GlanceSide.THERE -> R.drawable.heimdall_arrow_left
+            GlanceSide.QUESTION -> R.drawable.heimdall_choose
+            else -> null
         }
-
-        private fun drawCopy(context: Context, views: RemoteViews, copy: CopyGlance) {
-            paint(context, views, GlanceTone.ACTION)
-            views.setTextViewText(R.id.heimdall_title, copy.title)
-            views.setTextOrHide(R.id.heimdall_seen, copy.position)
-            views.setTextOrHide(R.id.heimdall_support, null)
-            views.setProgressBar(
-                R.id.heimdall_progress,
-                copy.barLength,
-                copy.progress,
-                copy.segments.isEmpty(),
-            )
-            views.setViewVisibility(R.id.heimdall_progress, View.VISIBLE)
-            views.setViewVisibility(R.id.heimdall_button, View.GONE)
+        row.show(R.id.heimdall_arrow, hasBoth && arrow != null)
+        if (arrow != null) {
+            row.setIcon(scene, R.id.heimdall_arrow, arrow, R.color.heimdall_on_surface_variant)
         }
-
-        private fun drawGlance(context: Context, views: RemoteViews, glance: Glance?) {
-            val tone = glance?.tone ?: GlanceTone.QUIET
-            paint(context, views, tone)
-            views.setTextViewText(R.id.heimdall_title, glance?.title ?: "Heimdall")
-            views.setTextOrHide(
-                R.id.heimdall_seen,
-                if (glance == null) "Abra o app para ver os saves" else seenAt(glance.seenAt),
-            )
-            views.setTextOrHide(
-                R.id.heimdall_support,
-                glance?.support?.takeIf { tone == GlanceTone.ACTION || tone == GlanceTone.FAILURE },
-            )
-            views.setViewVisibility(R.id.heimdall_progress, View.GONE)
-            views.setTextOrHide(R.id.heimdall_action, glance?.action)
-            views.setViewVisibility(
-                R.id.heimdall_button,
-                if (glance?.action == null) View.GONE else View.VISIBLE,
-            )
-            views.setViewVisibility(
-                R.id.heimdall_sync,
-                if (tone == GlanceTone.ACTION) View.VISIBLE else View.GONE,
-            )
-        }
-
-        /** With the date, because no one redraws it at midnight. */
-        private fun seenAt(milliseconds: Long): String {
-            val locale = Locale.forLanguageTag("pt-BR")
-            val pattern = DateFormat.getBestDateTimePattern(locale, "dMMMHHmm")
-            return "Visto em " + SimpleDateFormat(pattern, locale).format(Date(milliseconds))
-        }
-
-        private fun paint(context: Context, views: RemoteViews, tone: GlanceTone) {
-            val look = lookOf(tone)
-            views.setTint(context, R.id.heimdall_background, "setColorFilter", look.container)
-            for (text in listOf(R.id.heimdall_title, R.id.heimdall_seen, R.id.heimdall_support)) {
-                views.setTint(context, text, "setTextColor", look.content)
-            }
-            views.setTint(context, R.id.heimdall_button_shape, "setColorFilter", look.button)
-            views.setTint(context, R.id.heimdall_sync, "setColorFilter", look.onButton)
-            views.setTint(context, R.id.heimdall_action, "setTextColor", look.onButton)
-        }
-
-        /** The same roles as the panel of the app. */
-        private fun lookOf(tone: GlanceTone): Look = when (tone) {
-            GlanceTone.QUIET -> Look(
-                R.color.heimdall_surface_container,
-                R.color.heimdall_on_surface,
-                R.color.heimdall_secondary_container,
-                R.color.heimdall_on_secondary_container,
-            )
-            GlanceTone.ACTION -> Look(
-                R.color.heimdall_primary_container,
-                R.color.heimdall_on_primary_container,
-                R.color.heimdall_primary,
-                R.color.heimdall_on_primary,
-            )
-            GlanceTone.ATTENTION -> Look(
-                R.color.heimdall_tertiary_container,
-                R.color.heimdall_on_tertiary_container,
-                R.color.heimdall_tertiary,
-                R.color.heimdall_on_tertiary,
-            )
-            GlanceTone.FAILURE -> Look(
-                R.color.heimdall_error_container,
-                R.color.heimdall_on_error_container,
-                R.color.heimdall_error,
-                R.color.heimdall_on_error,
-            )
-        }
-
-        /**
-         * From Android 12 on, the launcher follows a change of theme by itself. Before,
-         * the color stays until the next update.
-         */
-        private fun RemoteViews.setTint(
-            context: Context,
-            view: Int,
-            method: String,
-            @ColorRes color: Int,
-        ) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setColor(view, method, color)
-            } else {
-                setInt(view, method, context.getColor(color))
-            }
-        }
-
-        private fun RemoteViews.setTextOrHide(view: Int, text: String?) {
-            setTextViewText(view, text)
-            setViewVisibility(view, if (text == null) View.GONE else View.VISIBLE)
-        }
+        val ahead = R.color.heimdall_on_surface
+        val behind = R.color.heimdall_on_surface_variant
+        val isHereBehind = save.side == GlanceSide.THERE || isSame
+        val isThereBehind = save.side == GlanceSide.HERE
+        row.paintText(scene, R.id.heimdall_here, if (isHereBehind) behind else ahead)
+        row.paintText(scene, R.id.heimdall_there, if (isThereBehind) behind else ahead)
+        return row
     }
 }

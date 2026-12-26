@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/heimdall_choice"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/heimdall_surface_container"
+    android:baselineAligned="false"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/heimdall_choice_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:accessibilityHeading="true"
+        android:ellipsize="end"
+        android:maxLines="3"
+        android:paddingBottom="16dp"
+        android:paddingTop="16dp"
+        android:textColor="@color/heimdall_on_surface"
+        android:textSize="24sp" />
+
+    <TextView
+        android:id="@+id/heimdall_choice_empty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="9"
+        android:paddingBottom="16dp"
+        android:textColor="@color/heimdall_on_surface_variant"
+        android:textSize="16sp"
+        android:visibility="gone" />
+
+    <Button
+        android:id="@+id/heimdall_choice_open"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:background="@drawable/heimdall_pill_action"
+        android:foreground="@drawable/heimdall_button_touch"
+        android:minHeight="48dp"
+        android:paddingEnd="24dp"
+        android:paddingStart="24dp"
+        android:stateListAnimator="@null"
+        android:text="@string/heimdall_open"
+        android:textAllCaps="false"
+        android:textColor="@color/heimdall_on_primary"
+        android:textSize="16sp"
+        android:visibility="gone" />
+
+    <ListView
+        android:id="@+id/heimdall_choice_list"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:divider="@null"
+        android:dividerHeight="0dp"
+        android:drawSelectorOnTop="true" />
+</LinearLayout>

@@ -138,6 +138,7 @@ pub fn run() {
         .manage(Access::default())
         .manage(Pairing::default())
         .manage(shortcuts::Press::default())
+        .manage(shortcuts::LastList::default())
         .setup(|app| {
             tauri::async_runtime::spawn(connection::follow_the_screen(app.handle().clone()));
             tauri::async_runtime::spawn(shortcuts::follow_the_copies(app.handle().clone()));
@@ -165,6 +166,7 @@ pub fn run() {
             connection::compare,
             connection::sync,
             shortcuts::show_glance,
+            shortcuts::keep_list,
             shortcuts::shortcuts,
             shortcuts::add_tile,
             shortcuts::add_widget,

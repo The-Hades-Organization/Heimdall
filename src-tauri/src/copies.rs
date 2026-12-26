@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use heimdall_types::{CopyGlance, Glance, LinkState, Report};
+use heimdall_types::{CopyGlance, Glance, LinkState, Outcome, Report};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
@@ -35,6 +35,8 @@ struct Board {
     /// How many times it all ended, noticed even if another copy begins at once.
     ends: u64,
     result: Option<Glance>,
+    /// What was copied since it was last told outside, by both roles.
+    outcomes: Vec<Outcome>,
 }
 
 impl Board {
@@ -74,7 +76,19 @@ impl Copies {
         Lead {
             copies: self,
             result: Some(sentences::unknown()),
+            report: None,
+            has_started: true,
         }
+    }
+
+    /// Nobody waits for them, so taking them is no news.
+    fn take_outcomes(&self) -> Vec<Outcome> {
+        let mut outcomes = Vec::new();
+        self.0.send_if_modified(|board| {
+            outcomes = std::mem::take(&mut board.outcomes);
+            false
+        });
+        outcomes
     }
 
     /// Every state of the connection goes through here, in order.
@@ -104,6 +118,15 @@ impl Copies {
                 }
                 if let Some(led) = &mut board.led {
                     led.has_served = true;
+                }
+                // It never hears how this one ends.
+                let mut outcomes = board.outcomes.iter().rev();
+                let last = outcomes.find(|outcome| outcome.save_id == *save_id);
+                if last.is_none_or(|outcome| outcome.arrived.is_some()) {
+                    board.outcomes.push(Outcome {
+                        save_id: save_id.clone(),
+                        arrived: None,
+                    });
                 }
                 let glance = sentences::serving(step);
                 match &mut board.served {
@@ -135,6 +158,9 @@ impl Copies {
 pub struct Lead<'a> {
     copies: &'a Copies,
     result: Option<Glance>,
+    report: Option<Report>,
+    /// False when it is certain that nothing was copied.
+    has_started: bool,
 }
 
 impl Lead<'_> {
@@ -149,6 +175,8 @@ impl Lead<'_> {
                 Ok(report) => led.queue.finished(report),
                 Err(reason) => Some(sentences::not_started(reason, led.has_served)),
             });
+        self.has_started = report.is_ok();
+        self.report = report.as_ref().ok().cloned();
     }
 }
 
@@ -156,7 +184,13 @@ impl Drop for Lead<'_> {
     fn drop(&mut self) {
         let result = self.result.take();
         self.copies.0.send_modify(|board| {
-            board.led = None;
+            if let Some(led) = board.led.take()
+                && self.has_started
+            {
+                board
+                    .outcomes
+                    .extend(led.queue.outcomes(self.report.as_ref()));
+            }
             board.end(result);
         });
     }
@@ -164,7 +198,8 @@ impl Drop for Lead<'_> {
 
 pub trait Outside {
     async fn show(&self, copy: CopyGlance);
-    async fn end(&self, result: Option<Glance>);
+    /// `outcomes` in the order of the copies, so the last one about a save counts.
+    async fn end(&self, result: Option<Glance>, outcomes: Vec<Outcome>);
 }
 
 /// One call at a time and always with the latest, so that a slow Android skips steps
@@ -184,7 +219,7 @@ pub async fn follow(copies: &Copies, outside: impl Outside) {
             Err(_) => return,
         };
         if let Some(result) = ended {
-            outside.end(result).await;
+            outside.end(result, copies.take_outcomes()).await;
         }
         shown.clone_from(&copy);
         if let Some(copy) = copy {
@@ -242,9 +277,13 @@ mod tests {
                 .push(format!("{} {}", copy.title, copy.done));
         }
 
-        async fn end(&self, result: Option<Glance>) {
+        async fn end(&self, result: Option<Glance>, outcomes: Vec<Outcome>) {
             let title = result.map_or("nothing".into(), |glance| glance.title);
-            self.0.borrow_mut().push(format!("end: {title}"));
+            let mut line = format!("end: {title}");
+            for outcome in outcomes {
+                line += &format!(" {} {:?}", outcome.save_id, outcome.arrived);
+            }
+            self.0.borrow_mut().push(line);
         }
     }
 
@@ -279,7 +318,11 @@ mod tests {
         .await;
         assert_eq!(
             calls,
-            ["Recebendo a 0", "Recebendo b 5", "end: Cópia encerrada"]
+            [
+                "Recebendo a 0",
+                "Recebendo b 5",
+                "end: Cópia encerrada a None b None"
+            ]
         );
     }
 
@@ -301,7 +344,7 @@ mod tests {
             copies.observe(&LinkState::Idle, || presence.cover());
         })
         .await;
-        assert_eq!(calls, ["end: Cópia encerrada"]);
+        assert_eq!(calls, ["end: Cópia encerrada a None"]);
     }
 
     #[tokio::test(start_paused = true)]
@@ -334,6 +377,29 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn the_end_tells_how_each_save_ended() {
+        let calls = run(async |copies, presence| {
+            let lead = copies.lead(two_saves(), presence.cover());
+            sleep(PACE * 2).await;
+            let copied = heimdall_types::Copied {
+                save_id: "a".into(),
+                direction: Direction::Send,
+                failure: None,
+                replaced: None,
+            };
+            lead.finish(&Ok(Report {
+                copied: vec![copied],
+                others_same: false,
+            }));
+        })
+        .await;
+        assert_eq!(
+            calls.last().unwrap(),
+            "end: Falta o resultado de 1 save a Some(Send) b None"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn failing_to_lead_does_not_end_the_copy_being_served() {
         let calls = run(async |copies, presence| {
             presence.set_on_screen(false);
@@ -353,7 +419,11 @@ mod tests {
         .await;
         assert_eq!(
             calls,
-            ["Recebendo a 1", "Recebendo a 2", "end: Cópia encerrada"]
+            [
+                "Recebendo a 1",
+                "Recebendo a 2",
+                "end: Cópia encerrada a None"
+            ]
         );
     }
 
@@ -383,7 +453,7 @@ mod tests {
                 "Recebendo b 1",
                 "Preparando os saves 0",
                 "Recebendo a 3",
-                "end: A sincronização não começou"
+                "end: A sincronização não começou b None"
             ]
         );
     }

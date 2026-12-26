@@ -1,10 +1,11 @@
 //! The tile, the widget and the notifications: what they say and what they ask for.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use heimdall_bridge::Bridge;
-use heimdall_types::{CopyGlance, Glance, Shortcuts};
+use heimdall_types::{CopyGlance, Glance, GlanceList, Outcome, Shortcuts, WidgetKind};
 use serde::Deserialize;
 use serde_json::json;
 use tauri::{AppHandle, Manager, State, Wry};
@@ -22,6 +23,23 @@ const PROMPT_LIMIT: Duration = Duration::from_secs(120);
 #[derive(Default)]
 pub struct Press(AtomicBool);
 
+/// The saves of the widgets, as the interface last knew them. The result of a copy may come
+/// with the interface asleep, and it replaces everything that Android keeps.
+#[derive(Default)]
+pub struct LastList(Mutex<GlanceList>);
+
+impl LastList {
+    fn keep(&self, list: GlanceList) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = list;
+    }
+
+    fn settle(&self, outcomes: &[Outcome]) -> GlanceList {
+        let mut list = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        list.settle(outcomes);
+        list.clone()
+    }
+}
+
 struct Android(AppHandle);
 
 impl Android {
@@ -38,7 +56,9 @@ impl Outside for Android {
         self.call("showCopy", json!({ "copy": copy })).await;
     }
 
-    async fn end(&self, result: Option<Glance>) {
+    async fn end(&self, result: Option<Glance>, outcomes: Vec<Outcome>) {
+        let list = self.0.state::<LastList>().settle(&outcomes);
+        let result = result.map(|result| result.with_list(list));
         self.call("endCopy", json!({ "glance": result })).await;
     }
 }
@@ -69,6 +89,11 @@ pub async fn show_glance(bridge: State<'_, Bridge<Wry>>, glance: Glance) -> Resu
 }
 
 #[tauri::command]
+pub fn keep_list(last: State<'_, LastList>, list: GlanceList) {
+    last.keep(list);
+}
+
+#[tauri::command]
 pub async fn shortcuts(bridge: State<'_, Bridge<Wry>>) -> Result<Shortcuts> {
     Ok(bridge.call("shortcuts", ()).await?)
 }
@@ -90,8 +115,8 @@ struct Widget {
 }
 
 #[tauri::command]
-pub async fn add_widget(bridge: State<'_, Bridge<Wry>>) -> Result<bool> {
-    let widget: Widget = bridge.call("addWidget", ()).await?;
+pub async fn add_widget(bridge: State<'_, Bridge<Wry>>, kind: WidgetKind) -> Result<bool> {
+    let widget: Widget = bridge.call("addWidget", json!({ "kind": kind })).await?;
     Ok(widget.asked)
 }
 

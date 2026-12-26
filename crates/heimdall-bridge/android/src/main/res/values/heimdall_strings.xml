@@ -1,9 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="heimdall_name" translatable="false">Heimdall</string>
-    <string name="heimdall_widget_description">Mostra o que há para sincronizar e abre o Heimdall para copiar.</string>
-    <!-- Only in the preview of the widget, so it says that it is an example. -->
-    <string name="heimdall_preview_title">3 saves para sincronizar</string>
-    <string name="heimdall_preview_seen">Exemplo. Visto em 1 de jan. 09:00</string>
-    <string name="heimdall_preview_action">Sincronizar</string>
+    <string name="heimdall_here">Aqui</string>
+    <string name="heimdall_this_phone">este celular</string>
+    <string name="heimdall_open">Abrir o Heimdall</string>
+
+    <!-- The list of widgets of Android shows the name and the description. -->
+    <string name="heimdall_widget_name">Heimdall</string>
+    <string name="heimdall_widget_description">Mostra o que há para sincronizar. Mude o tamanho para ver mais ou menos.</string>
+    <string name="heimdall_sync_name">Sincronizar</string>
+    <string name="heimdall_sync_description">Um botão que abre o Heimdall e sincroniza os saves.</string>
+    <string name="heimdall_game_name">Um jogo</string>
+    <string name="heimdall_game_description">Diz se falta receber algo antes de abrir o jogo que você escolher.</string>
+    <string name="heimdall_games_name">Todos os jogos</string>
+    <string name="heimdall_games_description">Os saves de todos os jogos, com o que pede ação em cima.</string>
+    <string name="heimdall_saves_name">Saves lado a lado</string>
+    <string name="heimdall_saves_description">Cada save aparece do lado do celular em que está mais adiantado.</string>
+    <string name="heimdall_save_name">Um save</string>
+    <string name="heimdall_save_description">Compara nos dois celulares o save que você escolher.</string>
+
+    <!-- Only in the previews of the widgets. -->
+    <string name="heimdall_sample_title">2 saves para sincronizar</string>
+    <string name="heimdall_sample_seen">Exemplo, às 21:35</string>
+    <string name="heimdall_sample_seen_short">às 21:35</string>
+    <string name="heimdall_sample_count_seen">2 saves às 21:35</string>
+    <string name="heimdall_sample_sync">Sincronizar</string>
+    <string name="heimdall_sample_phone">Outro celular</string>
+    <string name="heimdall_sample_missing">Falta receber</string>
+    <string name="heimdall_sample_game_fact">Dia 14 no outro, às 21:35</string>
+    <string name="heimdall_sample_save_1">Boa Vista</string>
+    <string name="heimdall_sample_save_2">Ravena</string>
+    <string name="heimdall_sample_save_3">Vale Cinzento</string>
+    <string name="heimdall_sample_side_1">Receber</string>
+    <string name="heimdall_sample_side_2">Enviar</string>
+    <string name="heimdall_sample_fact_1">Receber, dia 14 no outro celular</string>
+    <string name="heimdall_sample_fact_2">Enviar, 18 h 42 min aqui</string>
+    <string name="heimdall_sample_here_1">Dia 12</string>
+    <string name="heimdall_sample_here_2">18 h 42 min</string>
+    <string name="heimdall_sample_there_1">Dia 14</string>
+    <string name="heimdall_sample_same">Igual</string>
 </resources>

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One game, two by two. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/heimdall_widget"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/heimdall_surface_action"
+    android:baselineAligned="false"
+    android:orientation="vertical"
+    android:padding="14dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:baselineAligned="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:id="@+id/heimdall_game_icon"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:importantForAccessibility="no" />
+
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
+
+        <FrameLayout
+            android:id="@+id/heimdall_button"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/heimdall_pill_action"
+            android:foreground="@drawable/heimdall_button_touch">
+
+            <ImageView
+                android:id="@+id/heimdall_button_icon"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:layout_gravity="center"
+                android:importantForAccessibility="no"
+                android:src="@drawable/heimdall_sync"
+                android:tint="@color/heimdall_on_primary" />
+        </FrameLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:baselineAligned="false"
+        android:gravity="bottom"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/heimdall_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif-medium"
+            android:maxLines="1"
+            android:textColor="@color/heimdall_on_primary_container"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/heimdall_name"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/heimdall_on_primary_container"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/heimdall_fact"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textColor="@color/heimdall_on_primary_container"
+            android:textSize="12sp" />
+
+        <ProgressBar
+            android:id="@+id/heimdall_progress"
+            style="@android:style/Widget.Material.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:indeterminateTint="@color/heimdall_primary"
+            android:progressBackgroundTint="@color/heimdall_primary"
+            android:progressTint="@color/heimdall_primary"
+            android:visibility="gone" />
+    </LinearLayout>
+</LinearLayout>
