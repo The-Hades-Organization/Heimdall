@@ -39,7 +39,23 @@ components:
 
 O app parece parte do Android. A pessoa abre, lê uma frase, toca em um botão e larga o celular. São quatro telas (principal, preparo, parear, backups), duas folhas e um diálogo. Todo o resto é estado da principal.
 
-O painel na base é a única peça composta. Ele sempre tem título, uma linha de explicação e a próxima ação. Tile, widget e notificação leem a mesma frase e a mesma ação de uma só função de estado.
+O painel na base é a peça que guia a tela. Ele tem um título, a próxima ação e, só quando muda a decisão, uma frase curta de apoio. Tile, widget e notificação leem a mesma frase e a mesma ação de uma só função de estado.
+
+### Texto de relance
+
+Principal, preparo, pareamento, progresso e avisos são telas de passagem: uma mensagem e no máximo uma frase de apoio. O que já está no título, no botão, no ícone ou na lista não se repete. A explicação longa mora a um toque: na comparação, em "Como fazer" e "Como resolver", e nos backups. O corte nunca remove qual save será substituído, a direção, a existência do backup nem a saída de uma falha. O rótulo do TalkBack pode dizer mais que o texto visível.
+
+### Vocabulário
+
+| Termo | Uso |
+|---|---|
+| Enviar, Enviando, Enviado | deste celular para o outro |
+| Receber, Recebendo, Recebido | do outro para este |
+| Igual | a mesma versão nos dois |
+| Escolher versão | mudou nos dois |
+| Não chegou | a cópia falhou |
+| Vira backup | a versão que será substituída |
+| Mais novo | salvo por último |
 
 ## Colors
 
@@ -56,13 +72,14 @@ O matiz muda com o papel de parede, então a cor nunca informa sozinha. O texto 
 
 ## Typography
 
-Roboto do sistema, pelos papéis do Material. O protótipo embute Roboto Flex (licença OFL). `headlineMedium` pertence ao painel e à tela de preparo; as outras telas usam `titleLarge`. Números usam algarismos tabulares. A fonte ampliada segue a escala não linear do Android 14 em diante.
+Roboto do sistema, pelos papéis do Material. O protótipo embute Roboto Flex (licença OFL). `headlineMedium` pertence ao painel e à tela de preparo; as outras telas usam `titleLarge`. Nome do jogo em `titleMedium`, nome do save em `bodyLarge`, estado em `labelLarge` e data em `bodyMedium`. Números usam algarismos tabulares. A fonte ampliada segue a escala não linear do Android 14 em diante.
 
 ## Layout
 
 - Fundo `surfaceContainer`, itens `surfaceBright`, margem lateral de 16dp.
 - Lista rola; o painel fica fixo na base, na altura do polegar, com no máximo 72% da tela.
-- Fonte a partir de 130%: o estado do item desce para a linha de baixo, a comparação vira uma coluna, o texto do painel rola e o botão continua visível.
+- O nome do jogo e o do save ficam na mesma coluna; marcador e ícone ficam na coluna da esquerda.
+- Fonte a partir de 130%: a ação dos backups desce para a linha de baixo, a comparação vira uma coluna, o texto do painel rola e o botão continua visível.
 - Largura a partir de 600dp: lista à esquerda, painel à direita. As outras telas param em 640dp.
 
 ## Elevation & Depth
@@ -78,21 +95,56 @@ Listas segmentadas: 20dp por fora, 4dp entre itens, 2dp de vão. Painel com 32dp
 | Peça | Compose |
 |---|---|
 | Barra | `TopAppBar` com título e subtítulo |
-| Saves e backups | `ListItem` segmentado, com o estado no fim: Vai, Vem, Igual, Escolher |
+| Grupo de jogo | cabeçalho clicável com marcador, nome e seta; `AnimatedVisibility` na lista. Minimizado, mostra o resumo ("1 para escolher, 1 para receber"); a escolha persiste em DataStore |
+| Save | `ListItem` com o estado sob o nome e o ícone de comparar no fim. A linha inteira é um só alvo |
+| Backups | `ListItem` segmentado com "Restaurar" no fim |
 | Painel | `Surface` no `bottomBar` do `Scaffold`; `AnimatedContent` por estado |
 | Progresso | `LinearWavyProgressIndicator` |
-| Detalhe e conflito | a mesma `ModalBottomSheet`; no conflito os lados viram um grupo de rádio |
+| Comparação | uma `ModalBottomSheet` para qualquer save: a consequência em uma frase, só o que difere lado a lado, "Mais novo", "Vira backup" e, embaixo, o que é igual. No conflito, os lados viram um grupo de rádio |
 | Parear | `ButtonGroup` conectado, QR sempre preto no branco |
-| Preparo | lista de passos; só o atual abre e tem botão |
+| Preparo | barra com um trecho por etapa e lista de passos; só o atual abre e tem botão |
 | Fora do app | `TileService`, widget em Glance, `Notification.ProgressStyle` com um segmento por save |
 
-Movimento: troca de estado em 300 ms, folha em 350 ms, a forma gira uma vez ao concluir. Com movimento reduzido, tudo troca na hora.
+### Ícones
+
+Material Symbols Rounded, peso 500. Uma ação tem sempre o mesmo ícone.
+
+| Ação | Ícone |
+|---|---|
+| Sincronizar, tentar de novo | `sync` |
+| Enviar, receber | `upload`, `download` |
+| Comparar, ver detalhes | `splitscreen_left` |
+| Escolher versão | `call_split` |
+| Procurar ou verificar de novo | `refresh` |
+| Parar | `stop` |
+| Já fechei, manter | `check` |
+| Abrir outro app ou tela do sistema | `open_in_new` |
+| Backups, vira backup | `history` |
+| Restaurar | `settings_backup_restore` |
+| Como fazer, como resolver | `help` |
+| Parear | `qr_code_2` |
+| Adicionar atalho | `add` |
+| Permissão | `key` |
+
+Botão principal sempre tem texto. Ícone sozinho só na barra superior, com rótulo. Cancelar, Negar, snackbar e ações de notificação ficam só com texto; o Android não mostra ícone nas ações de notificação.
+
+### Ícone dos jogos
+
+No app, o ícone vem do sistema: `PackageManager.getApplicationIcon` do jogo instalado, em 40dp. Os dois marcadores coloridos do protótipo (campo arado, camadas do solo) são substitutos desenhados aqui; não vão para o app e não imitam os logotipos. Com o jogo não instalado, aparece `videogame_asset` em um círculo neutro.
+
+### Movimento
+
+- Preparo: o trecho da etapa concluída se preenche em 550 ms, o visto entra logo depois e a próxima etapa abre. Na quinta, os trechos se unem em uma barra só. Se uma etapa for desfeita, só o trecho dela esvazia, e o TalkBack anuncia qual foi.
+- Grupo de jogo e etapa abrem e fecham em 300 ms. Folha em 350 ms.
+- Com movimento reduzido nada se desloca: os trechos mudam por opacidade em 150 ms.
 
 ## Do's and Don'ts
 
 - Faça: um estado novo é uma frase nova no painel, não uma tela nova.
 - Faça: dizer o que ficou a salvo em toda falha e em toda substituição.
 - Não: ação principal fora do painel ou da base da folha.
-- Não: cor fixa, logotipo ou arte dos jogos.
+- Faça: mostrar pendência, conflito e falha no cabeçalho de um jogo minimizado.
+- Não: cor fixa, logotipo ou arte dos jogos embutidos.
+- Não: resolver excesso de texto com fonte menor ou contraste mais fraco.
 - Não: escolher uma versão pela pessoa, nem sugerir qual é a certa.
 - Não: mostrar do Terraria mais que nome, datas, tempo jogado, dificuldade, modo, tamanho do mundo e número de salvamentos.

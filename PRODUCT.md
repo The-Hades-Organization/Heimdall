@@ -23,7 +23,9 @@ Transferência direta por Wi-Fi entre os dois aparelhos, sem servidor, sem conta
 ## Capabilities and Constraints
 - Acesso a Android/data pelo Shizuku, que normalmente precisa ser iniciado de novo após reiniciar o celular.
 - Pareamento por QR code. Jogo fechado durante a cópia. Conflito é decidido pela pessoa; o app não mescla.
-- Terraria: só nome, data e tamanho. Stardew Valley: fazendeiro, fazenda, dia, estação, ano, dinheiro e tempo jogado.
+- Terraria: personagem com nome, dificuldade e tempo jogado; mundo com nome, tamanho em blocos, modo, datas e número de salvamentos. Stardew Valley: fazendeiro, fazenda, dia, estação, ano, dinheiro e tempo jogado.
+- Ler e gravar os saves via ADB funcionou em aparelho real com Android 17. Falta confirmar se o jogo salva por cima do arquivo regravado.
+- A interface precisa ser entendida de relance; o detalhamento fica a um toque.
 - Em aberto: se o outro celular precisa estar com o app aberto; quantos backups guardar.
 
 ## Evidence on Hand
