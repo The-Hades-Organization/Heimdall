@@ -11,7 +11,7 @@ Android app to sync Terraria and Stardew Valley saves between two Android device
 Today:
 
 - **Save access:** recent Android versions hide `Android/data` from other apps. Heimdall reads it through [Shizuku](https://github.com/RikkaApps/Shizuku), which grants ADB-level access without root. The privileged process only reads the two games' folders and accepts no paths.
-- **Save details:** farm, character and world details come from inside the files. For game versions it does not know, Heimdall shows only name, date and size.
+- **Save details:** farm, character and world details come from inside the files. For game versions it does not know, Heimdall shows only the name and date, plus the size of Stardew Valley farms.
 
 Planned:
 
