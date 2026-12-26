@@ -2,5 +2,5 @@
   "$schema": "../gen/schemas/mobile-schema.json",
   "identifier": "main",
   "windows": ["main"],
-  "permissions": []
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }

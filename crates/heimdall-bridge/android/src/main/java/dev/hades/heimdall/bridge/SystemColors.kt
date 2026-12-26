@@ -79,6 +79,17 @@ internal object SystemColors {
             Resource.system_on_tertiary_container_dark,
         ),
         Role("error", Resource.system_error_light, Resource.system_error_dark),
+        Role("on-error", Resource.system_on_error_light, Resource.system_on_error_dark),
+        Role(
+            "error-container",
+            Resource.system_error_container_light,
+            Resource.system_error_container_dark,
+        ),
+        Role(
+            "on-error-container",
+            Resource.system_on_error_container_light,
+            Resource.system_on_error_container_dark,
+        ),
         Role(
             "surface-container-low",
             Resource.system_surface_container_low_light,
@@ -167,6 +178,9 @@ internal object SystemColors {
     /** Material's default red: before Android 14 the system does not provide it. */
     private val ERROR = listOf(
         Fixed("error", 0xBA1A1A, 0xFFB4AB),
+        Fixed("on-error", 0xFFFFFF, 0x690005),
+        Fixed("error-container", 0xFFDAD6, 0x93000A),
+        Fixed("on-error-container", 0x93000A, 0xFFDAD6),
     )
 
     /** The Material tone is the CIELAB L*. */

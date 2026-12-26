@@ -11,6 +11,7 @@ import android.os.RemoteException
 import android.util.Log
 import androidx.annotation.MainThread
 import app.tauri.plugin.JSObject
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -46,6 +47,10 @@ internal object ShizukuAccess {
      * restore also copies the current save before replacing it.
      */
     private const val RESTORE_TIMEOUT_MS = 120_000L
+    private const val STAGE_TIMEOUT_MS = 60_000L
+
+    /** Same work as a restore, and also limits only the wait. */
+    private const val INSTALL_TIMEOUT_MS = RESTORE_TIMEOUT_MS
     private const val ANSWER_TIMEOUT_MS = 120_000L
     private const val RETURN_GRACE_MS = 1_000L
 
@@ -75,10 +80,21 @@ internal object ShizukuAccess {
     private const val RESTORE_UNCONFIRMED =
         "O Heimdall não conseguiu confirmar se a restauração terminou. " +
             "Confira o save na lista antes de abrir o jogo."
+    private const val CATALOG_TOOK_TOO_LONG =
+        "A comparação dos saves demorou demais e foi interrompida. Tente de novo."
+    private const val STAGE_TOOK_TOO_LONG =
+        "A preparação do save para envio demorou demais. Nada foi alterado. " +
+            "Espere um minuto e tente de novo."
+    private const val INSTALL_TOOK_TOO_LONG =
+        "A gravação do save está demorando mais que o normal e pode ainda estar em andamento. " +
+            "Espere um minuto e confira o save na lista antes de abrir o jogo."
+    private const val INSTALL_UNCONFIRMED =
+        "O Heimdall não conseguiu confirmar se a gravação do save terminou. " +
+            "Confira o save na lista antes de abrir o jogo."
     private const val NO_STORAGE =
         "O armazenamento do celular não está disponível. Reinicie o celular e tente de novo."
     private const val NOT_MAIN_USER =
-        "Os backups só funcionam no usuário principal do celular. " +
+        "O Heimdall só guarda e copia saves no usuário principal do celular. " +
             "Abra o Heimdall nele e tente de novo."
     private const val ACCESS_FAILED =
         "O acesso aos saves falhou. Tente de novo; se continuar, reinicie o Shizuku."
@@ -86,7 +102,7 @@ internal object ShizukuAccess {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val alreadyWaited = AtomicBoolean(false)
 
-    private enum class Reading { SAVES, BACKUPS }
+    private enum class Reading { SAVES, BACKUPS, CATALOG }
 
     /** The latest of each kind. Guarded by `this`. */
     private val readings = HashMap<Reading, CompletableFuture<String>>()
@@ -196,6 +212,47 @@ internal object ShizukuAccess {
             }
         }
 
+    fun catalog(context: Context): CompletableFuture<String> =
+        share(Reading.CATALOG) {
+            createBoxes(context)
+            withService(context) { service ->
+                await(callAsync { service.catalog() }, READ_TIMEOUT_MS, CATALOG_TOOK_TOO_LONG)
+            }
+        }
+
+    /** Copies a save to the outbox. The game's own files are only read. */
+    fun stage(context: Context, saveId: String): CompletableFuture<String> =
+        inBackground {
+            createBoxes(context)
+            withService(context) { service ->
+                await(callAsync { service.stage(saveId) }, STAGE_TIMEOUT_MS, STAGE_TOOK_TOO_LONG)
+            }
+        }
+
+    /**
+     * As in [restore], each call is its own and giving up the wait does not stop
+     * it. A [ReadableFailure] means it never began.
+     */
+    fun install(
+        context: Context,
+        saveId: String,
+        parcelId: String,
+        expected: String,
+    ): CompletableFuture<String> =
+        inBackground {
+            createBoxes(context)
+            withService(context) { service ->
+                val answer = callAsync {
+                    try {
+                        service.install(saveId, parcelId, expected)
+                    } finally {
+                        forgetReadings()
+                    }
+                }
+                awaitInstall(answer)
+            }
+        }
+
     /** One reading of each kind at a time: a call made during one gets its result. */
     @Synchronized
     private fun share(kind: Reading, read: () -> String): CompletableFuture<String> {
@@ -203,7 +260,7 @@ internal object ShizukuAccess {
         return inBackground(read).also { readings[kind] = it }
     }
 
-    /** A reading that began before a restore ended may show the old save. */
+    /** A reading that began before a write ended may show the old save. */
     @Synchronized
     private fun forgetReadings() = readings.clear()
 
@@ -231,6 +288,21 @@ internal object ShizukuAccess {
         }
 
     /**
+     * From here on the save may already have changed. Anything thrown would reach
+     * the person as a copy that never began, so not even an [Error] gets out.
+     */
+    private fun awaitInstall(answer: CompletableFuture<String>): String =
+        try {
+            await(answer, INSTALL_TIMEOUT_MS, INSTALL_TOOK_TOO_LONG)
+        } catch (e: Throwable) {
+            Log.e(LOG_TAG, "Install ended without an answer", e)
+            unsure((e as? ReadableFailure)?.message ?: INSTALL_UNCONFIRMED)
+        }
+
+    /** JSON of `Reply::Unsure`, in the same shape Rust writes. */
+    private fun unsure(reason: String): String = JSObject().put("unsure", reason).toString()
+
+    /**
      * Only the app can create its own folder in `Android/data`. The privileged
      * process always uses the one of the main user, so any other is refused.
      */
@@ -239,6 +311,24 @@ internal object ShizukuAccess {
         if (folder.path != "/storage/emulated/0/Android/data/${context.packageName}/files") {
             Log.e(LOG_TAG, "Unexpected app folder: $folder")
             throw ReadableFailure(NOT_MAIN_USER)
+        }
+    }
+
+    /** Folders where parcels wait, shared with the privileged process. */
+    fun createBoxes(context: Context) {
+        createBackupsParent(context)
+        for (name in listOf("outbox", "inbox")) {
+            val box = File(context.getExternalFilesDir(null), name)
+            // The other process has another uid and none of this app's groups. Only
+            // the two get this far: Android closes the parent folder to other apps.
+            val open = (box.isDirectory || box.mkdir()) &&
+                box.setReadable(true, false) &&
+                box.setWritable(true, false) &&
+                box.setExecutable(true, false)
+            if (!open) {
+                Log.e(LOG_TAG, "Could not prepare $box")
+                throw ReadableFailure(NO_STORAGE)
+            }
         }
     }
 

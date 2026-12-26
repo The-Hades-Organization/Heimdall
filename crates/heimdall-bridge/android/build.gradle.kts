@@ -36,5 +36,10 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
+    // From 1.6 on, CameraX is twice the size. ZXing decodes with no Google service.
+    implementation("androidx.camera:camera-camera2:1.5.3")
+    implementation("androidx.camera:camera-lifecycle:1.5.3")
+    implementation("androidx.camera:camera-view:1.5.3")
+    implementation("com.google.zxing:core:3.5.4")
     implementation(project(":tauri-android"))
 }

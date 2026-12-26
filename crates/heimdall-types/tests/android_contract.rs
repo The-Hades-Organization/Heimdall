@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use heimdall_types::{Action, Backups, Game, Reply, Restored, Snapshot};
+use heimdall_types::{Action, Backups, Catalog, Game, Parcel, Reply, Restored, Snapshot};
 
 const MANIFEST: &str = include_str!("../../heimdall-bridge/android/src/main/AndroidManifest.xml");
 const STYLE: &str = include_str!("../../../frontend/style.css");
@@ -25,8 +25,13 @@ const AIDL: &str = include_str!(
 );
 const JNI: &str = include_str!("../../heimdall-privileged/src/lib.rs");
 const APP: &str = include_str!("../../../src-tauri/src/lib.rs");
+const PHONE: &str = include_str!("../../../src-tauri/src/phone.rs");
+const CONNECTION: &str = include_str!("../../../src-tauri/src/connection.rs");
+const CAPABILITY: &str = include_str!("../../../src-tauri/capabilities/main.json");
 const APP_CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
 const BACKUP: &str = include_str!("../../heimdall-core/src/backup.rs");
+const TRANSFER: &str = include_str!("../../heimdall-core/src/transfer.rs");
+const SCAN: &str = kotlin!("ScanActivity.kt");
 const GAMES: &str = kotlin!("InstalledGames.kt");
 const COLORS: &str = kotlin!("SystemColors.kt");
 
@@ -40,21 +45,61 @@ fn every_command_exists_in_the_plugin() {
         Action::RequestShizukuPermission,
     ];
     let commands = actions.map(Action::command);
-    let others = ["status", "readSaves", "backups", "restore", "colors"];
+    let others = [
+        "status",
+        "readSaves",
+        "backups",
+        "restore",
+        "colors",
+        "catalog",
+        "stage",
+        "install",
+        "createBoxes",
+        "scan",
+        "phone",
+        "allowLocalNetwork",
+        "announce",
+        "find",
+        "stopNetwork",
+        "keepScreenOn",
+    ];
     for command in commands.iter().chain(&others) {
         let signature = format!("@Command\n    fun {command}(invoke: Invoke)");
         assert!(PLUGIN.contains(&signature), "missing {command}");
     }
+    let app = [APP, PHONE, CONNECTION].concat();
+    for command in others {
+        assert!(app.contains(&format!("\"{command}\"")), "unused {command}");
+    }
+}
+
+#[test]
+fn callbacks_named_by_text_exist() {
+    for (annotation, name) in [
+        ("PermissionCallback", "onCameraAnswer"),
+        ("PermissionCallback", "onLocalNetworkAnswer"),
+        ("ActivityCallback", "onScanned"),
+    ] {
+        assert!(PLUGIN.contains(&format!(", \"{name}\")")), "unused {name}");
+        assert!(PLUGIN.contains(&format!("@{annotation}\n    fun {name}(invoke: Invoke")));
+    }
 }
 
 /// `(AIDL signature, app call, JNI name)` of each privileged operation.
-const PRIVILEGED: [(&str, &str, &str); 3] = [
+const PRIVILEGED: [(&str, &str, &str); 6] = [
     ("String readSaves() = 1;", "readSaves()", "read"),
     ("String backups() = 2;", "backups()", "backups"),
     (
         "String restore(String backupId) = 3;",
         "restore(backupId)",
         "restore",
+    ),
+    ("String catalog() = 4;", "catalog()", "catalog"),
+    ("String stage(String saveId) = 5;", "stage(saveId)", "stage"),
+    (
+        "String install(String saveId, String parcelId, String expected) = 6;",
+        "install(saveId, parcelId, expected)",
+        "install",
     ),
 ];
 
@@ -86,6 +131,85 @@ fn every_privileged_operation_reaches_the_core() {
 fn restore_id_has_one_name_on_both_sides() {
     assert!(APP.contains(r#"json!({ "id": id })"#));
     assert!(PLUGIN.contains(r#"invoke.getArgs().getString("id")"#));
+}
+
+#[test]
+fn sync_arguments_have_one_name_on_both_sides() {
+    for (rust, kotlin) in [
+        (
+            r#""id": save_id"#,
+            r#"val saveId = invoke.getArgs().getString("id")"#,
+        ),
+        (
+            r#""saveId": save_id"#,
+            r#"val saveId = args.getString("saveId")"#,
+        ),
+        (
+            r#""id": parcel_id"#,
+            r#"val parcelId = args.getString("id")"#,
+        ),
+        (r#""expected": expected"#, r#"args.getString("expected")"#),
+        (
+            r#""id": id, "port": port"#,
+            r#"args.getString("id"), args.getInt("port")"#,
+        ),
+        (
+            r#"json!({ "id": id })"#,
+            r#"network.find(invoke.getArgs().getString("id"))"#,
+        ),
+        (r#"json!({ "on": on })"#, r#"getBoolean("on")"#),
+    ] {
+        assert!(PHONE.contains(rust), "Rust lacks {rust}");
+        assert!(PLUGIN.contains(kotlin), "Kotlin lacks {kotlin}");
+    }
+    for field in ["text", "name", "addresses"] {
+        assert!(PLUGIN.contains(&format!(".put(\"{field}\", ")), "{field}");
+    }
+}
+
+#[test]
+fn an_interrupted_write_is_never_reported_as_not_started() {
+    assert!(ACCESS.contains(r#"JSObject().put("unsure", "#));
+    for operation in ["restore", "stage", "install"] {
+        let guarded = format!("synchronized(writing) {{ text {{ PrivilegedCore.{operation}(");
+        assert!(SERVICE.contains(&guarded), "{operation} can be cut short");
+    }
+    assert!(SERVICE.contains("synchronized(writing) { exitProcess(0) }"));
+}
+
+#[test]
+fn parcels_live_in_folders_the_app_creates() {
+    let config: serde_json::Value = serde_json::from_str(APP_CONFIG).unwrap();
+    let id = config["identifier"].as_str().unwrap();
+    for (constant, name) in [("OUTBOX", "outbox"), ("INBOX", "inbox")] {
+        let folder =
+            format!("const {constant}: &str = \"/sdcard/Android/data/{id}/files/{name}\";");
+        assert!(TRANSFER.contains(&folder), "missing {folder}");
+    }
+    assert!(ACCESS.contains(r#"listOf("outbox", "inbox")"#));
+}
+
+#[test]
+fn the_camera_and_the_network_are_declared() {
+    for permission in [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "CHANGE_WIFI_MULTICAST_STATE",
+        "ACCESS_LOCAL_NETWORK",
+        "CAMERA",
+    ] {
+        let line = format!("<uses-permission android:name=\"android.permission.{permission}\" />");
+        assert!(MANIFEST.contains(&line), "missing {permission}");
+    }
+    assert!(MANIFEST.contains("android:name=\".ScanActivity\""));
+    assert!(SCAN.contains("class ScanActivity : AppCompatActivity()"));
+}
+
+#[test]
+fn the_window_may_only_listen_to_events() {
+    let capability: serde_json::Value = serde_json::from_str(CAPABILITY).unwrap();
+    let allowed = serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"]);
+    assert_eq!(capability["permissions"], allowed);
 }
 
 #[test]
@@ -159,4 +283,11 @@ fn reply_from_the_privileged_process_has_a_fixed_shape() {
     assert_eq!(backups, Reply::Ok(Backups::default()));
     let restored: Reply<Restored> = serde_json::from_str(r#"{"ok":{"replaced":null}}"#).unwrap();
     assert_eq!(restored, Reply::Ok(Restored::default()));
+
+    let catalog: Reply<Catalog> =
+        serde_json::from_str(r#"{"ok":{"versions":[],"complete":["terraria"]}}"#).unwrap();
+    assert!(matches!(catalog, Reply::Ok(it) if it.complete == [Game::Terraria]));
+    let parcel: Reply<Parcel> =
+        serde_json::from_str(r#"{"ok":{"id":"a","fingerprint":"b","size":1}}"#).unwrap();
+    assert!(matches!(parcel, Reply::Ok(it) if it.id == "a" && it.size == 1));
 }

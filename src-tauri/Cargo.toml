@@ -11,10 +11,16 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 heimdall-types.workspace = true
+heimdall-core.workspace = true
+heimdall-sync.workspace = true
 heimdall-bridge = { path = "../crates/heimdall-bridge" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = "2.13"
+tokio = { version = "1.55", features = ["sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.55", features = ["macros", "rt", "test-util"] }
 
 [build-dependencies]
 tauri-build = "2.8"

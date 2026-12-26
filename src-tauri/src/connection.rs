@@ -1,0 +1,178 @@
+//! Commands of the connection with the other phone, and its life on the screen.
+
+use std::path::PathBuf;
+
+use heimdall_bridge::Bridge;
+use heimdall_core::transfer::{INBOX, OUTBOX};
+use heimdall_sync::{Folders, Link};
+use heimdall_types::{Choice, Invitation, LinkState, Peer, Plan, Report};
+use serde::Deserialize;
+use tauri::{AppHandle, Manager, State, Window, WindowEvent, Wry};
+use tokio::sync::{OnceCell, watch};
+
+use crate::phone::AndroidPhone;
+use crate::presence::{self, Presence, Reception};
+
+type Result<T> = std::result::Result<T, String>;
+
+const NO_PRIVATE_FOLDER: &str = "O Heimdall não encontrou a própria pasta no celular. \
+     Feche o app, abra de novo e repita.";
+
+#[derive(Default)]
+pub struct Connection {
+    /// Opened on first use, so that a failure can be tried again.
+    link: OnceCell<Link<AndroidPhone>>,
+    presence: Presence,
+    state: watch::Sender<LinkState>,
+}
+
+impl Connection {
+    async fn link(&self, app: &AppHandle) -> Result<&Link<AndroidPhone>> {
+        self.link.get_or_try_init(|| open(app)).await
+    }
+
+    /// For whoever changes the state or wants to follow it.
+    pub fn state(&self) -> &watch::Sender<LinkState> {
+        &self.state
+    }
+}
+
+async fn open(app: &AppHandle) -> Result<Link<AndroidPhone>> {
+    let private = app.path().app_data_dir().map_err(|error| {
+        eprintln!("link: private folder: {error}");
+        NO_PRIVATE_FOLDER
+    })?;
+    app.state::<Bridge<Wry>>()
+        .call::<()>("createBoxes", ())
+        .await?;
+    let folders = Folders {
+        private: private.join("link"),
+        outbox: PathBuf::from(OUTBOX),
+        inbox: PathBuf::from(INBOX),
+    };
+    Link::open(AndroidPhone::new(app.clone()).await?, folders)
+}
+
+struct OnTheNetwork<'a> {
+    app: &'a AppHandle,
+    connection: &'a Connection,
+}
+
+impl Reception for OnTheNetwork<'_> {
+    async fn open(&self) -> Result<()> {
+        self.connection.link(self.app).await?.resume().await
+    }
+
+    async fn close(&self) {
+        if let Some(link) = self.connection.link.get() {
+            // A copy under way ends by itself, with no one waiting for it.
+            drop(link.pause().await);
+        }
+        let bridge = self.app.state::<Bridge<Wry>>();
+        if let Err(error) = bridge.call::<()>("stopNetwork", ()).await {
+            eprintln!("link: stop: {error}");
+        }
+    }
+}
+
+/// Listens for the other phone as the app enters and leaves the screen.
+pub async fn follow_the_screen(app: AppHandle) {
+    let connection = app.state::<Connection>();
+    let reception = OnTheNetwork {
+        app: &app,
+        connection: &connection,
+    };
+    presence::follow(&connection.presence, reception).await;
+}
+
+#[cfg_attr(not(mobile), allow(unused_variables))] // Only phones suspend a window.
+pub fn on_window_event(window: &Window, event: &WindowEvent) {
+    #[cfg(mobile)]
+    match event {
+        WindowEvent::Suspended => window.state::<Connection>().presence.set_on_screen(false),
+        WindowEvent::Resumed => window.state::<Connection>().presence.set_on_screen(true),
+        _ => {}
+    }
+}
+
+/// From Android 17 on, the person has to allow it. Asked only when they want to
+/// reach the other phone, never on opening the app.
+async fn allow_local_network(app: &AppHandle) -> Result<()> {
+    app.state::<Bridge<Wry>>()
+        .call("allowLocalNetwork", ())
+        .await
+}
+
+/// The last state emitted, for an interface that was not there to hear it.
+#[tauri::command]
+pub fn link_state(connection: State<'_, Connection>) -> LinkState {
+    connection.state.borrow().clone()
+}
+
+#[tauri::command]
+pub async fn peer(app: AppHandle, connection: State<'_, Connection>) -> Result<Option<Peer>> {
+    Ok(connection.link(&app).await?.peer())
+}
+
+#[tauri::command]
+pub async fn invite(app: AppHandle, connection: State<'_, Connection>) -> Result<Invitation> {
+    let _cover = connection.presence.cover();
+    allow_local_network(&app).await?;
+    connection.link(&app).await?.invite().await
+}
+
+#[tauri::command]
+pub async fn wait_for_peer(app: AppHandle, connection: State<'_, Connection>) -> Result<Peer> {
+    let peer = connection.link(&app).await?.wait_for_peer().await?;
+    // Only a paired phone is announced, and this one already was on the screen.
+    connection.presence.paired();
+    Ok(peer)
+}
+
+#[derive(Deserialize)]
+struct Scanned {
+    text: Option<String>,
+}
+
+/// `None` when the person closed the camera without reading a code.
+#[tauri::command]
+pub async fn scan_invitation(
+    app: AppHandle,
+    connection: State<'_, Connection>,
+) -> Result<Option<Peer>> {
+    let _cover = connection.presence.cover();
+    allow_local_network(&app).await?;
+    let scanned: Scanned = app.state::<Bridge<Wry>>().call("scan", ()).await?;
+    match scanned.text {
+        Some(text) => connection.link(&app).await?.accept(&text).await.map(Some),
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub async fn cancel_link(app: AppHandle, connection: State<'_, Connection>) -> Result<()> {
+    connection.link(&app).await?.cancel();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn forget_peer(app: AppHandle, connection: State<'_, Connection>) -> Result<()> {
+    connection.link(&app).await?.forget()
+}
+
+#[tauri::command]
+pub async fn compare(app: AppHandle, connection: State<'_, Connection>) -> Result<Plan> {
+    let _cover = connection.presence.cover();
+    allow_local_network(&app).await?;
+    connection.link(&app).await?.compare().await
+}
+
+#[tauri::command]
+pub async fn sync(
+    app: AppHandle,
+    connection: State<'_, Connection>,
+    plan_id: String,
+    choices: Vec<Choice>,
+) -> Result<Report> {
+    connection.link(&app).await?.sync(&plan_id, &choices).await
+}

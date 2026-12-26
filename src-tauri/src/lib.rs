@@ -1,5 +1,10 @@
 //! Heimdall app: exposes what the Kotlin bridge can do to the Leptos interface.
 
+mod connection;
+mod phone;
+mod presence;
+
+use connection::Connection;
 use heimdall_bridge::Bridge;
 use heimdall_types::{Action, Backups, Colors, Reply, Restored, Snapshot, Status};
 use serde::Deserialize;
@@ -68,8 +73,29 @@ fn parse_reply<T: DeserializeOwned>(json: &str, unreadable: &str) -> Result<T, S
 pub fn run() {
     tauri::Builder::default()
         .plugin(heimdall_bridge::init())
+        .manage(Connection::default())
+        .setup(|app| {
+            tauri::async_runtime::spawn(connection::follow_the_screen(app.handle().clone()));
+            tauri::async_runtime::spawn(phone::keep_screen_on_while_copying(app.handle().clone()));
+            Ok(())
+        })
+        .on_window_event(connection::on_window_event)
         .invoke_handler(tauri::generate_handler![
-            status, read_saves, backups, restore, colors, perform
+            status,
+            read_saves,
+            backups,
+            restore,
+            colors,
+            perform,
+            connection::link_state,
+            connection::peer,
+            connection::invite,
+            connection::wait_for_peer,
+            connection::scan_invitation,
+            connection::cancel_link,
+            connection::forget_peer,
+            connection::compare,
+            connection::sync,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the app");

@@ -7,10 +7,10 @@ import kotlin.system.exitProcess
 
 /**
  * Runs with the shell uid, in a process created by Shizuku. All it takes from
- * the app is the id of a listed backup: the folders are fixed in Rust.
+ * the app are ids and a fingerprint: the folders are fixed in Rust.
  */
 class PrivilegedService() : IPrivilegedService.Stub() {
-    private val restoring = Any()
+    private val writing = Any()
 
     /** Shizuku 13 or newer prefers this constructor. */
     @Keep
@@ -23,15 +23,23 @@ class PrivilegedService() : IPrivilegedService.Stub() {
     override fun backups(): String = text { PrivilegedCore.backups() }
 
     override fun restore(backupId: String): String =
-        synchronized(restoring) { text { PrivilegedCore.restore(backupId) } }
+        synchronized(writing) { text { PrivilegedCore.restore(backupId) } }
+
+    override fun catalog(): String = text { PrivilegedCore.catalog() }
+
+    override fun stage(saveId: String): String =
+        synchronized(writing) { text { PrivilegedCore.stage(saveId) } }
+
+    override fun install(saveId: String, parcelId: String, expected: String): String =
+        synchronized(writing) { text { PrivilegedCore.install(saveId, parcelId, expected) } }
 
     /**
      * Shizuku calls this on unbind and when the app dies, and leaves the exit to
-     * us. Waiting keeps either one from cutting a restore in half. If Shizuku
+     * us. Waiting keeps either one from cutting a write in half. If Shizuku
      * itself dies, the process ends at once and never gets here.
      */
     override fun destroy() {
-        synchronized(restoring) { exitProcess(0) }
+        synchronized(writing) { exitProcess(0) }
     }
 
     private fun text(call: () -> String?): String {
@@ -61,6 +69,18 @@ internal object PrivilegedCore {
     /** JSON of `Reply<Restored>`. */
     @JvmStatic
     external fun restore(backupId: String): String?
+
+    /** JSON of `Reply<Catalog>`. */
+    @JvmStatic
+    external fun catalog(): String?
+
+    /** JSON of `Reply<Parcel>`. */
+    @JvmStatic
+    external fun stage(saveId: String): String?
+
+    /** JSON of `Reply<Restored>`. */
+    @JvmStatic
+    external fun install(saveId: String, parcelId: String, expected: String): String?
 
     /**
      * The classloader created by Shizuku has the APK in its native path, so
