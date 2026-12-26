@@ -177,6 +177,8 @@ pub enum LinkState {
     },
     /// Also shown on the phone that did not start the sync.
     Copying {
+        /// This phone started the sync.
+        leads: bool,
         save_id: String,
         name: String,
         direction: Direction,

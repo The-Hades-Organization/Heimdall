@@ -34,6 +34,9 @@ internal object Notifications {
         manager(context).cancel(RESULT)
     }
 
+    /** Shown without the service too, if Android refused to start it. */
+    fun endCopy(context: Context) = manager(context).cancel(COPY)
+
     fun updateCopy(context: Context, copy: CopyGlance) {
         manager(context).notify(COPY, progress(context, copy))
     }

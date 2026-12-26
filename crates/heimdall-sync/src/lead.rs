@@ -70,7 +70,7 @@ struct Showing<P: Phone>(Arc<Inner<P>>);
 
 impl<P: Phone> Drop for Showing<P> {
     fn drop(&mut self) {
-        self.0.phone.show(LinkState::Idle);
+        self.0.stop_leading();
     }
 }
 

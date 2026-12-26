@@ -240,6 +240,38 @@ async fn both_people_tapping_at_once_is_one_sync_after_the_other() {
     }
 }
 
+/// What the app keeps alive while a copy runs depends on it.
+#[tokio::test]
+async fn giving_up_on_a_turn_does_not_end_the_copy_being_served() {
+    let (ana, bia) = pair().await;
+    let peer = ana.link.peer().unwrap();
+    let inner = &ana.link.inner;
+    let last = || ana.states.borrow().last().cloned();
+
+    let _waiting = inner.turns.ask().await;
+    inner.start_serving(peer.clone());
+    let _ = inner.progress(WORLD, "Earth", Direction::Receive, 1);
+    assert!(matches!(
+        last(),
+        Some(LinkState::Copying { leads: false, .. })
+    ));
+    inner.stop_leading();
+    assert!(matches!(last(), Some(LinkState::Copying { .. })));
+    inner.stop_serving();
+    assert_eq!(last(), Some(LinkState::Idle));
+
+    bia.play(WORLD, "w");
+    drop(_waiting);
+    sync(&bia).await;
+    let led =
+        |phone: &Handset, expected| {
+            phone.states.borrow().iter().any(
+                |state| matches!(state, LinkState::Copying { leads, .. } if *leads == expected),
+            )
+        };
+    assert!(led(&bia, true) && !led(&bia, false));
+}
+
 #[tokio::test]
 async fn pausing_waits_for_the_copy_under_way() {
     let (ana, bia) = synced_pair().await;

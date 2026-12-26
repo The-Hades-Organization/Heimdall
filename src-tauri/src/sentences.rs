@@ -200,9 +200,11 @@ pub fn served() -> Glance {
 }
 
 /// The connection only fails as a whole before the first save.
-pub fn not_started(reason: &str) -> Glance {
+pub fn not_started(reason: &str, has_served: bool) -> Glance {
+    // The other phone may have copied some while this one waited.
+    let nothing = (!has_served).then(|| "Nenhum save foi copiado.".into());
     Glance {
-        support: Some(format!("{reason} Nenhum save foi copiado.")),
+        support: sentences([Some(reason.into()), nothing]),
         ..glance(
             GlanceTone::Failure,
             "A sincronização não começou",

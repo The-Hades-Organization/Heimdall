@@ -14,7 +14,7 @@ use tokio::sync::{OnceCell, watch};
 use crate::copies::Copies;
 use crate::phone::AndroidPhone;
 use crate::presence::{self, Presence, Reception};
-use crate::sentences::{self, Queue};
+use crate::sentences::Queue;
 use crate::shortcuts;
 
 type Result<T> = std::result::Result<T, String>;
@@ -223,9 +223,6 @@ pub async fn sync(
         Ok(link) => link.sync(&plan_id, &choices).await,
         Err(reason) => Err(reason),
     };
-    lead.finish(|queue| match &result {
-        Ok(report) => queue.finished(report),
-        Err(reason) => Some(sentences::not_started(reason)),
-    });
+    lead.finish(&result);
     result
 }

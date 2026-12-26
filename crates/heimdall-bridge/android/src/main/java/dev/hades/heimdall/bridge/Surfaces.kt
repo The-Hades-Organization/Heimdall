@@ -29,9 +29,11 @@ internal object Surfaces {
     fun endCopy(context: Context, result: Glance?) {
         copy = null
         CopyService.end()
-        if (result != null && !isAppVisible) {
+        Notifications.endCopy(context)
+        // The one from before the copy no longer holds.
+        if (result != null) {
             Memory(context).glance = result
-            Notifications.showResult(context, result)
+            if (!isAppVisible) Notifications.showResult(context, result)
         }
         redraw(context)
     }

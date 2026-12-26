@@ -87,6 +87,10 @@ impl Turns {
         self.is_local_waiting.load(Ordering::Relaxed)
     }
 
+    pub fn stop_waiting(&self) {
+        self.is_local_waiting.store(false, Ordering::Relaxed);
+    }
+
     async fn take(&self, new: Holder, can_take: impl Fn(Holder) -> bool) {
         let mut changes = self.holder.subscribe();
         loop {

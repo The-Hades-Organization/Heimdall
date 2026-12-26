@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use heimdall_types::{CopyGlance, Glance, LinkState};
+use heimdall_types::{CopyGlance, Glance, LinkState, Report};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
@@ -13,31 +13,45 @@ use crate::sentences::{self, Queue, Step};
 /// Android drops the updates of a notification that come too fast.
 const PACE: Duration = Duration::from_millis(500);
 
+/// One of the two roles of this phone in a copy.
 struct Run {
-    /// `None` when the other phone leads.
-    led: Option<Queue>,
     glance: CopyGlance,
     /// Until the copy ends, leaving the app does not close the connection.
     _cover: Cover,
 }
 
+struct Led {
+    run: Run,
+    queue: Queue,
+    /// The other phone copied while this one waited for its turn.
+    has_served: bool,
+}
+
+/// Both roles at once when both people tap: the copy led from here waits.
 #[derive(Default)]
 struct Board {
-    run: Option<Run>,
-    /// How many runs ended, so that an end is noticed even if another begins at once.
+    led: Option<Led>,
+    served: Option<Run>,
+    /// How many times it all ended, noticed even if another copy begins at once.
     ends: u64,
     result: Option<Glance>,
 }
 
 impl Board {
     fn glance(&self) -> Option<&CopyGlance> {
-        self.run.as_ref().map(|run| &run.glance)
+        let run = self
+            .served
+            .as_ref()
+            .or(self.led.as_ref().map(|led| &led.run));
+        run.map(|run| &run.glance)
     }
 
+    /// Unless the other role goes on, which will tell its own result.
     fn end(&mut self, result: Option<Glance>) {
-        self.run = None;
-        self.ends += 1;
-        self.result = result;
+        if self.glance().is_none() {
+            self.ends += 1;
+            self.result = result;
+        }
     }
 }
 
@@ -48,10 +62,13 @@ impl Copies {
     /// This phone starts a sync. It lasts until the result is dropped.
     pub fn lead(&self, queue: Queue, cover: Cover) -> Lead<'_> {
         self.0.send_modify(|board| {
-            board.run = Some(Run {
-                glance: queue.preparing(),
-                led: Some(queue),
-                _cover: cover,
+            board.led = Some(Led {
+                run: Run {
+                    glance: queue.preparing(),
+                    _cover: cover,
+                },
+                queue,
+                has_served: board.served.is_some(),
             });
         });
         Lead {
@@ -64,6 +81,7 @@ impl Copies {
     pub fn observe(&self, state: &LinkState, cover: impl FnOnce() -> Cover) {
         self.0.send_if_modified(|board| match state {
             LinkState::Copying {
+                leads,
                 save_id,
                 name,
                 direction,
@@ -77,17 +95,22 @@ impl Copies {
                     done: *done,
                     total: *total,
                 };
-                match &mut board.run {
-                    Some(run) => {
-                        run.glance = match &mut run.led {
-                            Some(queue) => queue.advance(step),
-                            None => sentences::serving(step),
-                        };
-                    }
+                if *leads {
+                    let Some(led) = &mut board.led else {
+                        return false;
+                    };
+                    led.run.glance = led.queue.advance(step);
+                    return true;
+                }
+                if let Some(led) = &mut board.led {
+                    led.has_served = true;
+                }
+                let glance = sentences::serving(step);
+                match &mut board.served {
+                    Some(run) => run.glance = glance,
                     None => {
-                        board.run = Some(Run {
-                            led: None,
-                            glance: sentences::serving(step),
+                        board.served = Some(Run {
+                            glance,
                             _cover: cover(),
                         });
                     }
@@ -97,11 +120,11 @@ impl Copies {
             // Another save may come.
             LinkState::Connected { .. } => false,
             LinkState::Idle | LinkState::Searching => {
-                let is_served = board.run.as_ref().is_some_and(|run| run.led.is_none());
-                if is_served {
+                let was_serving = board.served.take().is_some();
+                if was_serving {
                     board.end(Some(sentences::served()));
                 }
-                is_served
+                was_serving
             }
         });
     }
@@ -115,18 +138,27 @@ pub struct Lead<'a> {
 }
 
 impl Lead<'_> {
-    pub fn finish(mut self, result: impl FnOnce(&Queue) -> Option<Glance>) {
-        let board = self.copies.0.borrow();
-        let queue = board.run.as_ref().and_then(|run| run.led.as_ref());
-        self.result = queue.and_then(result);
-        drop(board);
+    pub fn finish(mut self, report: &Result<Report, String>) {
+        self.result = self
+            .copies
+            .0
+            .borrow()
+            .led
+            .as_ref()
+            .and_then(|led| match report {
+                Ok(report) => led.queue.finished(report),
+                Err(reason) => Some(sentences::not_started(reason, led.has_served)),
+            });
     }
 }
 
 impl Drop for Lead<'_> {
     fn drop(&mut self) {
         let result = self.result.take();
-        self.copies.0.send_modify(|board| board.end(result));
+        self.copies.0.send_modify(|board| {
+            board.led = None;
+            board.end(result);
+        });
     }
 }
 
@@ -177,7 +209,12 @@ mod tests {
     use crate::sentences::tests::two_saves;
 
     fn copying(save_id: &str, done: u64) -> LinkState {
+        step(false, save_id, done)
+    }
+
+    fn step(leads: bool, save_id: &str, done: u64) -> LinkState {
         LinkState::Copying {
+            leads,
             save_id: save_id.into(),
             name: save_id.into(),
             direction: Direction::Receive,
@@ -284,16 +321,71 @@ mod tests {
     async fn a_sync_led_from_here_ends_with_its_own_result() {
         let calls = run(async |copies, presence| {
             let lead = copies.lead(two_saves(), presence.cover());
-            for state in [LinkState::Searching, connected(), copying("a", 7)] {
+            for state in [LinkState::Searching, connected(), step(true, "a", 7)] {
                 copies.observe(&state, || presence.cover());
             }
             sleep(PACE * 2).await;
             // The connection rests just before the report comes.
             copies.observe(&LinkState::Idle, || presence.cover());
-            lead.finish(|_| Some(sentences::not_started("Motivo.")));
+            lead.finish(&Err("Motivo.".into()));
         })
         .await;
         assert_eq!(calls, ["Recebendo a 7", "end: A sincronização não começou"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn failing_to_lead_does_not_end_the_copy_being_served() {
+        let calls = run(async |copies, presence| {
+            presence.set_on_screen(false);
+            let observe = |state| copies.observe(&state, || presence.cover());
+            let lead = copies.lead(two_saves(), presence.cover());
+            observe(LinkState::Searching);
+            observe(copying("a", 1));
+            sleep(PACE * 2).await;
+            lead.finish(&Err("Ocupado.".into()));
+            sleep(PACE * 2).await;
+            assert!(presence.is_here());
+            observe(copying("a", 2));
+            sleep(PACE * 2).await;
+            observe(LinkState::Idle);
+            assert!(!presence.is_here());
+        })
+        .await;
+        assert_eq!(
+            calls,
+            ["Recebendo a 1", "Recebendo a 2", "end: Cópia encerrada"]
+        );
+    }
+
+    /// Stopping the service in between could leave no way to start it again.
+    #[tokio::test(start_paused = true)]
+    async fn the_copy_led_from_here_goes_on_after_the_one_being_served() {
+        let calls = run(async |copies, presence| {
+            let observe = |state| copies.observe(&state, || presence.cover());
+            let lead = copies.lead(two_saves(), presence.cover());
+            observe(copying("b", 1));
+            sleep(PACE * 2).await;
+            observe(LinkState::Searching);
+            sleep(PACE * 2).await;
+            let glance = |board: &Board| board.glance().unwrap().position.clone();
+            assert_eq!(glance(&copies.0.borrow()).as_deref(), Some("1 de 2"));
+            observe(step(true, "a", 3));
+            assert_eq!(glance(&copies.0.borrow()).as_deref(), Some("1 de 2"));
+            sleep(PACE * 2).await;
+            lead.finish(&Err("Motivo.".into()));
+            let result = copies.0.borrow().result.clone().unwrap();
+            assert_eq!(result.support.as_deref(), Some("Motivo."));
+        })
+        .await;
+        assert_eq!(
+            calls,
+            [
+                "Recebendo b 1",
+                "Preparando os saves 0",
+                "Recebendo a 3",
+                "end: A sincronização não começou"
+            ]
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -301,7 +393,7 @@ mod tests {
         let copies = Copies::default();
         drop(copies.lead(two_saves(), Presence::default().cover()));
         let board = copies.0.borrow();
-        assert!(board.run.is_none());
+        assert!(board.glance().is_none());
         assert_eq!(board.result.as_ref().unwrap().tone, GlanceTone::Attention);
     }
 

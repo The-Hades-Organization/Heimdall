@@ -133,12 +133,7 @@ struct Showing<P: Phone>(Arc<Inner<P>>);
 
 impl<P: Phone> Drop for Showing<P> {
     fn drop(&mut self) {
-        let state = if self.0.turns.is_local_waiting() {
-            LinkState::Searching
-        } else {
-            LinkState::Idle
-        };
-        self.0.phone.show(state);
+        self.0.stop_serving();
     }
 }
 
@@ -209,7 +204,7 @@ impl<P: Phone> Inner<P> {
             connection.send(&Answer::Busy).await?;
             return Ok(None);
         };
-        self.phone.show(LinkState::Connected { peer: peer.clone() });
+        self.start_serving(peer.clone());
         Ok(Some(Session {
             connection,
             peer,

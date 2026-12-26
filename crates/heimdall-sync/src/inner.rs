@@ -74,6 +74,8 @@ pub struct Inner<P> {
     pub port: AtomicU16,
     paired: Mutex<Option<Paired>>,
     ledger: Mutex<Ledger>,
+    /// The other phone leads. This one may be waiting for its turn meanwhile.
+    is_serving: Mutex<bool>,
 }
 
 /// What became of a parcel handed to the privileged process.
@@ -123,6 +125,7 @@ impl<P: Phone> Inner<P> {
             port: AtomicU16::new(store.port()?),
             paired: Mutex::new(store.paired()?),
             ledger: Mutex::new(Ledger::open(&store)?),
+            is_serving: Mutex::default(),
             folders,
             store,
         })
@@ -304,6 +307,33 @@ impl<P: Phone> Inner<P> {
         Installed { failure, replaced }
     }
 
+    pub fn start_serving(&self, peer: Peer) {
+        let mut is_serving = lock(&self.is_serving);
+        *is_serving = true;
+        self.phone.show(LinkState::Connected { peer });
+    }
+
+    /// Goes back to what this phone was doing. The lock keeps the last state shown
+    /// right when both roles end together.
+    pub fn stop_serving(&self) {
+        let mut is_serving = lock(&self.is_serving);
+        *is_serving = false;
+        self.phone.show(if self.turns.is_local_waiting() {
+            LinkState::Searching
+        } else {
+            LinkState::Idle
+        });
+    }
+
+    /// Giving up on a turn does not end what the other phone is doing here.
+    pub fn stop_leading(&self) {
+        let is_serving = lock(&self.is_serving);
+        self.turns.stop_waiting();
+        if !*is_serving {
+            self.phone.show(LinkState::Idle);
+        }
+    }
+
     /// Shows the progress of one save, at most once per percent.
     pub fn progress(
         &self,
@@ -312,8 +342,11 @@ impl<P: Phone> Inner<P> {
         direction: Direction,
         total: u64,
     ) -> impl FnMut(u64) + Send {
+        // While serving, this phone does not have the turn to lead.
+        let leads = !*lock(&self.is_serving);
         let show = move |done| {
             self.phone.show(LinkState::Copying {
+                leads,
                 save_id: save_id.into(),
                 name: name.into(),
                 direction,
