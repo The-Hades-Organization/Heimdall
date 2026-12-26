@@ -1,6 +1,6 @@
 //! Dates, numbers and save descriptions, in Portuguese.
 
-use heimdall_types::{Details, Difficulty, Save, SaveKind, Season, Warning, WorldMode};
+use heimdall_types::{Backup, Details, Difficulty, Save, SaveKind, Season, Warning, WorldMode};
 
 /// An instant already converted to the device time zone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -136,6 +136,14 @@ pub fn saves(n: usize) -> String {
     }
 }
 
+pub fn backups(n: usize) -> String {
+    if n == 1 {
+        "1 backup".into()
+    } else {
+        format!("{n} backups")
+    }
+}
+
 fn season_day(day: u32, season: Season) -> String {
     let season = match season {
         Season::Spring => "da primavera",
@@ -265,6 +273,63 @@ pub fn description(save: &Save) -> String {
             SaveKind::World => "Mundo do Terraria".into(),
         },
     }
+}
+
+fn farm_date(details: Option<&Details>) -> Option<String> {
+    match details {
+        Some(Details::Farm {
+            season, day, year, ..
+        }) => Some(format!("dia {}, ano {year}", season_day(*day, *season))),
+        Some(Details::Character { .. } | Details::World { .. }) | None => None,
+    }
+}
+
+/// The two lines of a backup in the list: what identifies it, then the rest.
+pub fn backup_row(backup: &Backup, created: Moment, now: Moment) -> (String, String) {
+    let save = &backup.save;
+    let created = if backup.created_at == 0 {
+        "Sem data".into()
+    } else {
+        created.full(now)
+    };
+    if let Some(date) = farm_date(save.details.as_ref()) {
+        return (date.replacen('d', "D", 1), with_size(created, save.size));
+    }
+    let support = match &save.details {
+        Some(Details::Character { played_ms, .. }) => format!("{} de jogo", duration(*played_ms)),
+        Some(Details::World { times_saved: 1, .. }) => "Salvo 1 vez".into(),
+        Some(Details::World { times_saved, .. }) => {
+            format!("Salvo {} vezes", integer((*times_saved).into()))
+        }
+        Some(Details::Farm { .. }) | None if save.size == 0 => "Sem detalhes".into(),
+        Some(Details::Farm { .. }) | None => size(save.size),
+    };
+    (created, support)
+}
+
+/// The version on the phone that a restore would replace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Current {
+    Present,
+    Gone,
+    /// The saves could not be read, so a promise would be a guess.
+    Unknown,
+}
+
+/// What the confirmation dialog says before restoring.
+pub fn restore_question(backup: &Backup, created: Moment, now: Moment, current: Current) -> String {
+    let destination = match farm_date(backup.save.details.as_ref()) {
+        Some(date) => format!("o {date}"),
+        None if backup.created_at == 0 => "este backup".into(),
+        None => format!("o backup de {}", created.full(now).to_lowercase()),
+    };
+    let consequence = match current {
+        Current::Present => "A versão atual vira backup.",
+        Current::Gone => "Este save não está mais no celular, então nada é substituído.",
+        Current::Unknown => "Se houver uma versão atual, ela vira backup.",
+    };
+    let game = backup.save.game.name();
+    format!("Volta para {destination}. {consequence} Deixe o {game} fechado.")
 }
 
 #[cfg(test)]
@@ -414,6 +479,95 @@ mod tests {
             description(&s),
             "Mundo do Terraria, modo não reconhecido, 6400 × 1800 blocos"
         );
+    }
+
+    fn backup(created_at: u64, save: Save) -> Backup {
+        Backup {
+            id: "b".into(),
+            created_at,
+            save,
+        }
+    }
+
+    fn farm() -> Save {
+        save(
+            SaveKind::Farm,
+            Some(Details::Farm {
+                farmer: "Téo".into(),
+                season: Season::Fall,
+                day: 8,
+                year: 2,
+                gold: 1,
+                played_ms: 1,
+            }),
+        )
+    }
+
+    fn world(times_saved: u32) -> Save {
+        save(
+            SaveKind::World,
+            Some(Details::World {
+                seed: "secret".into(),
+                width: 1,
+                height: 1,
+                mode: None,
+                times_saved,
+            }),
+        )
+    }
+
+    #[test]
+    fn backup_row_shows_what_tells_versions_apart() {
+        let created = moment(2026, 12, 22);
+        let character = save(
+            SaveKind::Character,
+            Some(Details::Character {
+                difficulty: None,
+                played_ms: 2_430 * 60_000,
+            }),
+        );
+        let without_size = Save {
+            size: 0,
+            ..save(SaveKind::World, None)
+        };
+        for (save, title, support) in [
+            (farm(), "Dia 8 do outono, ano 2", "Terça, 09:05, 3,4 MB"),
+            (character, "Terça, 09:05", "40 h 30 min de jogo"),
+            (world(1), "Terça, 09:05", "Salvo 1 vez"),
+            (world(1_208), "Terça, 09:05", "Salvo 1.208 vezes"),
+            (save(SaveKind::World, None), "Terça, 09:05", "3,4 MB"),
+            (without_size, "Terça, 09:05", "Sem detalhes"),
+        ] {
+            assert_eq!(
+                backup_row(&backup(1, save), created, NOW),
+                (title.into(), support.into())
+            );
+        }
+        assert_eq!(backup_row(&backup(0, world(2)), created, NOW).0, "Sem data");
+    }
+
+    #[test]
+    fn restore_question_promises_only_what_is_known() {
+        let created = moment(2026, 12, 22);
+        for (backup, current, text) in [
+            (
+                backup(1, farm()),
+                Current::Present,
+                "Volta para o dia 8 do outono, ano 2. A versão atual vira backup. Deixe o Terraria fechado.",
+            ),
+            (
+                backup(1, world(2)),
+                Current::Gone,
+                "Volta para o backup de terça, 09:05. Este save não está mais no celular, então nada é substituído. Deixe o Terraria fechado.",
+            ),
+            (
+                backup(0, world(2)),
+                Current::Unknown,
+                "Volta para este backup. Se houver uma versão atual, ela vira backup. Deixe o Terraria fechado.",
+            ),
+        ] {
+            assert_eq!(restore_question(&backup, created, NOW, current), text);
+        }
     }
 
     #[test]

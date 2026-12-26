@@ -3,12 +3,10 @@
 use heimdall_types::{Action, Save};
 use leptos::html;
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
-use web_sys::HtmlElement;
 
-use crate::app::{App, Layer, Sheet, focus_heading};
+use crate::app::{App, Layer, Sheet, hold_focus};
 use crate::icons::{Icon, draw};
-use crate::{clock, panel, text};
+use crate::{backups, clock, panel, text};
 
 #[component]
 pub fn Sheets() -> impl IntoView {
@@ -27,28 +25,7 @@ pub fn Sheets() -> impl IntoView {
 fn SheetFrame(#[prop(into)] name: Signal<String>, children: Children) -> impl IntoView {
     let app = expect_context::<App>();
     let dialog = NodeRef::<html::Div>::new();
-    let opener = StoredValue::new_local(
-        document()
-            .active_element()
-            .and_then(|e| e.dyn_into::<HtmlElement>().ok())
-            .filter(|e| e.tag_name() != "BODY"),
-    );
-    Effect::new(move || {
-        if let Some(dialog) = dialog.get() {
-            // The dialog just entered the screen and has a tabindex: focus only fails if it is already gone.
-            dialog.focus().ok();
-        }
-    });
-    on_cleanup(move || {
-        let opener = opener.try_get_value().flatten();
-        // One frame later, once the background is no longer `inert`.
-        request_animation_frame(move || match opener.filter(|e| e.is_connected()) {
-            Some(opener) => {
-                opener.focus().ok();
-            }
-            None => focus_heading(),
-        });
-    });
+    hold_focus(dialog);
     view! {
         <button class="scrim" aria-label="Fechar" tabindex="-1" on:click=move |_| app.close()></button>
         <div
@@ -68,14 +45,21 @@ fn SheetFrame(#[prop(into)] name: Signal<String>, children: Children) -> impl In
 #[component]
 fn Details(id: String) -> impl IntoView {
     let app = expect_context::<App>();
+    let id = StoredValue::new(id);
     let save = Memo::new(move |_| {
         app.snapshot.with(|snapshot| {
-            snapshot
-                .iter()
-                .flat_map(|l| &l.games)
-                .flat_map(|j| &j.saves)
-                .find(|s| s.id == id)
-                .cloned()
+            id.with_value(|id| backups::find_save(snapshot.as_ref()?, id).cloned())
+        })
+    });
+    let kept = Memo::new(move |_| {
+        app.backups.with(|backups| {
+            id.with_value(|id| {
+                backups
+                    .iter()
+                    .flatten()
+                    .filter(|b| b.save.id == *id)
+                    .count()
+            })
         })
     });
     Effect::new(move || {
@@ -103,6 +87,17 @@ fn Details(id: String) -> impl IntoView {
                 {move || stale_note.get().map(|note| view! { <p class="body-large lead">{note}</p> })}
                 {move || save.get().map(|save| fact_sheet(&save, app.now.get()))}
             </div>
+            <Show when=move || { kept.get() > 0 }>
+                <div class="footer">
+                    <button
+                        class="text-button title-medium pressable"
+                        on:click=move |_| app.replace_top(Layer::Backups(Some(id.get_value())))
+                    >
+                        {draw(Icon::History)}
+                        <span>{move || format!("Ver {}", text::backups(kept.get()))}</span>
+                    </button>
+                </div>
+            </Show>
         </SheetFrame>
     }
 }

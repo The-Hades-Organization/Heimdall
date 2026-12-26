@@ -5,23 +5,30 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use heimdall_types::{
-    Action, Details, Difficulty, FolderState, Game, GameSaves, InstalledGame, SETUP_STEPS, Save,
-    SaveKind, Season, ShizukuStatus, Snapshot, Status, Warning, WorldMode,
+    Action, Backup, Details, Difficulty, FolderState, Game, GameSaves, InstalledGame, Restored,
+    SETUP_STEPS, Save, SaveKind, Season, ShizukuStatus, Snapshot, Status, Warning, WorldMode,
 };
 use leptos::prelude::*;
+use leptos::task::spawn_local;
+use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::app::{App, Layer, Sheet};
-use crate::{bridge, clock, storage};
+use crate::bridge::{self, RestoreFailure};
+use crate::{clock, storage};
 
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
+const DAY: u64 = 24 * HOUR;
+const FOREVER: i32 = 600_000;
+const READ_FAILURE: &str = "O Shizuku não respondeu a tempo.";
 const FIELD: &str = include_str!("../samples/field.svg");
 const LAYERS: &str = include_str!("../samples/layers.svg");
 
 thread_local! {
     static STEP: Cell<Option<usize>> = const { Cell::new(None) };
     static READS: Cell<u32> = const { Cell::new(0) };
+    static RESTORES: Cell<u32> = const { Cell::new(0) };
 }
 
 fn param(name: &str) -> Option<String> {
@@ -69,7 +76,7 @@ pub fn prepare() {
                 ..snapshot()
             });
         }
-        "stopped-no-list" => storage::save_ready(),
+        "stopped-no-list" | "backups-stopped" => storage::save_ready(),
         "collapsed" | "collapsed-warning" => {
             storage::save_collapsed(&Game::ALL.into_iter().collect());
         }
@@ -89,6 +96,10 @@ pub fn stage(app: App) {
         "setup-help" => sheet(Sheet::HowTo),
         "stopped-help" => sheet(Sheet::HowToFix),
         "check-steps" => Some(Layer::Setup),
+        "backups-target" => Some(Layer::Backups(Some("vale".into()))),
+        name if name.starts_with("backups") || name.starts_with("restore") => {
+            Some(Layer::Backups(None))
+        }
         _ => None,
     };
     set_timeout(
@@ -101,6 +112,8 @@ pub fn stage(app: App) {
                 "reloading" => app.reload(true),
                 "permission-refused" => app.perform(Action::RequestShizukuPermission),
                 "notice" => app.perform(Action::InstallShizuku),
+                "backups-reloading" | "backups-stale" => app.reload(true),
+                name if name.starts_with("restore") => press_restore(name != "restore"),
                 _ => {}
             }
         },
@@ -108,11 +121,32 @@ pub fn stage(app: App) {
     );
 }
 
+/// Taps the second backup and, if asked, confirms.
+fn press_restore(confirm: bool) {
+    let click = |selector, index| {
+        document()
+            .query_selector_all(selector)
+            .expect("valid selector")
+            .get(index)
+            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+            .expect("the scene has this button")
+            .click();
+    };
+    spawn_local(async move {
+        sleep(100).await;
+        click(".kept button", 1);
+        if confirm {
+            sleep(100).await;
+            click(".choices button", 1);
+        }
+    });
+}
+
 fn first_step() -> usize {
     match scene().as_str() {
         "first-use" | "setup-help" | "notice" => 0,
         "setup-progress" | "setup-wifi" | "setup-failure" => 2,
-        "stopped" | "stopped-help" | "stopped-no-list" | "check-steps" => 3,
+        "stopped" | "stopped-help" | "stopped-no-list" | "check-steps" | "backups-stopped" => 3,
         "step-undone" | "setup-done" | "setup-denied" | "permission-refused" => 4,
         _ => SETUP_STEPS,
     }
@@ -187,16 +221,107 @@ pub async fn perform(action: Action) -> Result<(), String> {
 }
 
 pub async fn read_saves() -> Result<Snapshot, String> {
-    const FOREVER: i32 = 600_000;
     let reads = READS.get();
     READS.set(reads + 1);
     match scene().as_str() {
         "reading" => sleep(FOREVER).await,
         "reloading" if reads > 0 => sleep(FOREVER).await,
-        "failure" | "failure-no-list" => return Err("O Shizuku não respondeu a tempo.".into()),
+        "failure" | "failure-no-list" => return Err(READ_FAILURE.into()),
         _ => sleep(100).await,
     }
     Ok(snapshot())
+}
+
+pub async fn backups() -> Result<Vec<Backup>, String> {
+    let reads = READS.get();
+    match scene().as_str() {
+        "backups-loading" => sleep(FOREVER).await,
+        "backups-reloading" if reads > 1 => sleep(FOREVER).await,
+        "backups-failure" | "backups-reloading" => return Err(READ_FAILURE.into()),
+        "backups-stale" if reads > 1 => return Err(READ_FAILURE.into()),
+        "backups-empty" => return Ok(Vec::new()),
+        _ => sleep(100).await,
+    }
+    Ok(kept())
+}
+
+pub async fn restore(_id: String) -> Result<Restored, RestoreFailure> {
+    match scene().as_str() {
+        "restore-running" => sleep(FOREVER).await,
+        "restore-game-open" => {
+            return Err(RestoreFailure::Said(
+                "O Stardew Valley está aberto. Feche o jogo e tente de novo. Nada mudou.".into(),
+            ));
+        }
+        "restore-no-answer" => return Err(RestoreFailure::Unknown),
+        _ => sleep(400).await,
+    }
+    RESTORES.set(RESTORES.get() + 1);
+    Ok(Restored {
+        replaced: (scene() != "restore-no-undo").then(|| format!("replaced-{}", RESTORES.get())),
+    })
+}
+
+fn kept() -> Vec<Backup> {
+    let saves: Vec<Save> = snapshot().games.into_iter().flat_map(|g| g.saves).collect();
+    let copy = |save: &str, age, change: fn(&mut Save)| {
+        let mut save = saves
+            .iter()
+            .find(|s| s.id == save)
+            .cloned()
+            .expect("the sample save exists");
+        change(&mut save);
+        Backup {
+            id: format!("{}-{age}", save.id),
+            created_at: clock::now() - age,
+            save,
+        }
+    };
+    fn farm_day(save: &mut Save, new_day: u32, new_season: Season) {
+        if let Some(Details::Farm { day, season, .. }) = &mut save.details {
+            *day = new_day;
+            *season = new_season;
+        }
+    }
+    fn times(save: &mut Save, times: u32) {
+        if let Some(Details::World { times_saved, .. }) = &mut save.details {
+            *times_saved = times;
+        }
+    }
+    let mut kept: Vec<Backup> = (1..=RESTORES.get())
+        .rev()
+        .map(|n| Backup {
+            id: format!("replaced-{n}"),
+            ..copy("cambuca", 0, |_| {})
+        })
+        .collect();
+    kept.extend([
+        copy("cambuca", DAY, |s| farm_day(s, 11, Season::Fall)),
+        copy("cambuca", 2 * DAY, |s| farm_day(s, 8, Season::Fall)),
+        copy("cambuca", 4 * DAY, |s| farm_day(s, 26, Season::Summer)),
+        copy("ravena", 4 * DAY + HOUR, |_| {}),
+        copy("vale", 4 * DAY + 2 * HOUR, |s| times(s, 208)),
+        copy("vale", 6 * DAY, |s| times(s, 199)),
+    ]);
+    if scene() == "backups-extremes" {
+        kept.push(Backup {
+            id: "gone".into(),
+            created_at: clock::now() - 400 * DAY,
+            save: Save {
+                id: "gone".into(),
+                name: "Ravena".into(),
+                details: None,
+                warning: Some(Warning::UnknownFormat),
+                ..save(Game::Terraria, SaveKind::World, "gone", "Ravena")
+            },
+        });
+        for backup in &mut kept {
+            if backup.save.id == "cambuca" {
+                backup.save.size = 1_234_500_000;
+            }
+        }
+    }
+    kept
 }
 
 fn save(game: Game, kind: SaveKind, id: &str, name: &str) -> Save {
@@ -293,7 +418,7 @@ fn snapshot() -> Snapshot {
             // The core may keep the details of a save it does not fully trust.
             terraria[2].warning = Some(Warning::Incomplete);
         }
-        "long-names" => {
+        "long-names" | "backups-extremes" | "restore-long-name" => {
             stardew[0].name = "Fazenda do Vale Encantado das Mangueiras Centenárias".into();
             terraria[0].name = "Mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm".into();
         }

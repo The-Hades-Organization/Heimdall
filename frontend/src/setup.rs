@@ -8,7 +8,8 @@ use wasm_bindgen::JsCast;
 
 use crate::app::{App, Layer, Sheet};
 use crate::icons::{Icon, draw};
-use crate::panel::{self, Failure, PanelAction, Step};
+use crate::panel::{self, Step};
+use crate::problem::{Problem, ProblemCard};
 
 /// The opening step stays hidden, and refuses focus, until its transition starts.
 const STEP_VISIBLE: Duration = Duration::from_millis(60);
@@ -127,47 +128,8 @@ pub fn Setup() -> impl IntoView {
 #[component]
 fn CheckFailure() -> impl IntoView {
     let app = expect_context::<App>();
-    let reason = Memo::new(move |_| {
-        app.failure.with(|failure| match failure {
-            Some(Failure::Status(reason)) => Some(reason.clone()),
-            Some(Failure::Read(_)) | None => None,
-        })
-    });
-    let busy = move || app.busy.get();
-    view! {
-        <div role="status">
-            {move || {
-                reason
-                    .get()
-                    .map(|reason| {
-                        view! {
-                            <div class="check-failure">
-                                <p class="title-medium">"O Android não respondeu"</p>
-                                <p class="body-medium">{reason}</p>
-                                <button
-                                    class="text-button title-medium pressable"
-                                    aria-disabled=move || busy().then_some("true")
-                                    on:click=move |_| {
-                                        if !app.busy.get_untracked() {
-                                            app.reload(true);
-                                        }
-                                    }
-                                >
-                                    {move || {
-                                        if busy() {
-                                            view! { <i class="spinner"></i> }.into_any()
-                                        } else {
-                                            draw(PanelAction::Retry.icon()).into_any()
-                                        }
-                                    }}
-                                    <span>{PanelAction::Retry.label()}</span>
-                                </button>
-                            </div>
-                        }
-                    })
-            }}
-        </div>
-    }
+    let problem = Memo::new(move |_| app.failure.with(|f| f.as_ref().and_then(Problem::status)));
+    view! { <ProblemCard problem busy=app.busy /> }
 }
 
 fn step(app: App, n: usize) -> Step {

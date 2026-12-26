@@ -222,6 +222,10 @@ dd {
   color: var(--on-surface-variant);
 }
 
+.top-bar:not(.large) .icon-button + .heading {
+  padding-left: 4px;
+}
+
 .top-bar.large {
   flex-wrap: wrap;
   padding-bottom: 12px;
@@ -255,7 +259,8 @@ dd {
   scrollbar-width: none;
 }
 
-.setup .scroll {
+.setup .scroll,
+.backups .scroll {
   padding-bottom: calc(var(--safe-bottom) + 16px);
 }
 
@@ -801,7 +806,7 @@ dd {
   text-align: center;
 }
 
-.check-failure {
+.problem-card {
   margin-bottom: 16px;
   padding: 16px 16px 8px;
   border-radius: 24px;
@@ -809,17 +814,115 @@ dd {
   color: var(--on-tertiary-container);
 }
 
-.check-failure .body-medium {
+.problem-card .body-medium {
   margin-top: 4px;
   overflow-wrap: anywhere;
 }
 
-.check-failure .text-button {
+.problem-card .text-button {
   margin: 4px 0 0 -12px;
   color: inherit;
 }
 
-/* Sheet and snackbar */
+/* Backups */
+.group-title {
+  padding: 20px 16px 8px;
+  overflow-wrap: anywhere;
+  color: var(--primary);
+}
+
+section:first-of-type > .group-title {
+  padding-top: 8px;
+}
+
+.kept {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 20px;
+}
+
+.kept .item {
+  gap: 16px;
+  min-height: 72px;
+  margin-top: 0;
+  padding: 10px 16px;
+}
+
+.kept .support {
+  display: block;
+}
+
+.restore {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--primary);
+}
+
+.restore .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.closing-note,
+.empty {
+  max-width: 60ch;
+  padding: 16px 16px 0;
+}
+
+.closing-note,
+.empty .body-medium {
+  color: var(--on-surface-variant);
+}
+
+.empty .body-medium {
+  margin-top: 4px;
+}
+
+/* Dialog, sheet and snackbar */
+.dialog {
+  position: fixed;
+  z-index: 21;
+  inset: 0;
+  width: calc(100% - 48px);
+  max-width: 400px;
+  height: fit-content;
+  max-height: 80%;
+  margin: auto;
+  overflow: auto;
+  padding: 24px;
+  border-radius: 28px;
+  background: var(--surface-container-high);
+  scrollbar-width: none;
+  animation: fade-in 0.2s;
+}
+
+.dialog .headline-small {
+  overflow-wrap: anywhere;
+}
+
+.dialog .body-medium {
+  margin-top: 16px;
+  overflow-wrap: anywhere;
+  color: var(--on-surface-variant);
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.choices .text-button[aria-disabled="true"] {
+  color: var(--on-surface-variant);
+  cursor: default;
+}
+
 .scrim {
   position: fixed;
   z-index: 20;
@@ -987,13 +1090,29 @@ dd {
 }
 
 .snackbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-height: 48px;
-  padding: 14px 16px;
+  padding: 4px 8px 4px 16px;
   border-radius: 12px;
   background: var(--inverse-surface);
   box-shadow: 0 3px 8px rgb(0 0 0 / 0.2);
   color: var(--inverse-on-surface);
   animation: emerge 0.25s var(--ease-out);
+}
+
+.snackbar p {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+
+.snackbar .text-button {
+  flex: none;
+  color: inherit;
+  pointer-events: auto;
 }
 
 @keyframes emerge {
@@ -1021,6 +1140,28 @@ dd {
 .large-text .item > .icon {
   align-self: flex-start;
   margin-top: 10px;
+}
+
+@media (max-width: 700px) {
+  .large-text .snackbar:has(button) {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 0;
+  }
+
+  .large-text .snackbar:has(button) p {
+    flex-basis: 100%;
+  }
+
+  .large-text .kept .item {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding-left: 16px;
+  }
+
+  .large-text .kept .text {
+    flex-basis: 100%;
+  }
 }
 
 /* Wide window: list on the left, panel on the right */
@@ -1052,7 +1193,9 @@ dd {
   }
 
   .setup .scroll,
-  .setup .top-bar {
+  .setup .top-bar,
+  .backups .scroll,
+  .backups .top-bar {
     width: 100%;
     max-width: 640px;
     margin-inline: auto;

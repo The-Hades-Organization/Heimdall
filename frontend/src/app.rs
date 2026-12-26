@@ -3,14 +3,17 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use heimdall_types::{Action, Game, SETUP_STEPS, Snapshot, Status};
+use heimdall_types::{Action, Backup, Game, SETUP_STEPS, Snapshot, Status};
 use leptos::ev;
+use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 
+use crate::backups::BackupsScreen;
 use crate::home::Home;
-use crate::panel::{self, Failure};
+use crate::panel::{self, Failure, PanelAction};
+use crate::restore::{Request, RestoreDialog, Stage};
 use crate::setup::Setup;
 use crate::sheet::Sheets;
 use crate::{bridge, clock, storage};
@@ -22,6 +25,8 @@ const SAME_RETURN_MS: f64 = 500.0;
 /// If the request only opened a dialog, the app never hides and no event signals the return.
 const RETURN_WAIT: Duration = Duration::from_secs(3);
 const NOTICE_TIME: Duration = Duration::from_secs(6);
+/// Long enough to find the button with a screen reader.
+const UNDO_TIME: Duration = Duration::from_secs(20);
 const PERMISSION_REFUSED: &str = "Sem essa permissão, o Heimdall não alcança os saves.";
 /// From here on the layout adapts to enlarged text.
 const LARGE_TEXT_SCALE: f64 = 1.3;
@@ -38,6 +43,23 @@ pub enum Sheet {
 pub enum Layer {
     Setup,
     Sheet(Sheet),
+    /// With the save to show first, when it came from the details.
+    Backups(Option<String>),
+    Restore(Request),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Screen {
+    Opening,
+    Setup,
+    Backups(Option<String>),
+    Home,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    text: String,
+    undo: Option<Request>,
 }
 
 #[derive(Clone, Copy)]
@@ -45,6 +67,12 @@ pub struct App {
     pub status: RwSignal<Option<Status>>,
     pub snapshot: RwSignal<Option<Snapshot>>,
     pub failure: RwSignal<Option<Failure>>,
+    /// `None` until the first read that works.
+    pub backups: RwSignal<Option<Vec<Backup>>>,
+    pub backups_failure: RwSignal<Option<String>>,
+    /// The user asked for a reload and the backups have not arrived yet.
+    pub backups_busy: RwSignal<bool>,
+    pub restore_stage: RwSignal<Stage>,
     /// A read is in progress and has taken long enough to show.
     pub busy: RwSignal<bool>,
     pub now: RwSignal<u64>,
@@ -54,7 +82,8 @@ pub struct App {
     pub undone: RwSignal<Option<usize>>,
     /// A request opened another app or dialog and the user has not come back yet.
     pub waiting: RwSignal<bool>,
-    pub notice: RwSignal<Option<String>>,
+    pub notice: RwSignal<Option<Notice>>,
+    notice_timer: StoredValue<Option<TimeoutHandle>>,
     /// For TalkBack only.
     pub announcement: RwSignal<&'static str>,
     pub layers: RwSignal<Vec<Layer>>,
@@ -74,6 +103,10 @@ impl App {
             status: RwSignal::new(None),
             snapshot: RwSignal::new(storage::snapshot()),
             failure: RwSignal::new(None),
+            backups: RwSignal::new(None),
+            backups_failure: RwSignal::new(None),
+            backups_busy: RwSignal::new(false),
+            restore_stage: RwSignal::new(Stage::default()),
             busy: RwSignal::new(false),
             now: RwSignal::new(clock::now()),
             collapsed: RwSignal::new(storage::collapsed()),
@@ -82,6 +115,7 @@ impl App {
             undone: RwSignal::new(None),
             waiting: RwSignal::new(false),
             notice: RwSignal::new(None),
+            notice_timer: StoredValue::new(None),
             announcement: RwSignal::new(""),
             layers: RwSignal::new(Vec::new()),
             setting_up: RwSignal::new(false),
@@ -105,8 +139,42 @@ impl App {
     pub fn sheet(self) -> Option<Sheet> {
         self.layers.with(|c| match c.last() {
             Some(Layer::Sheet(sheet)) => Some(sheet.clone()),
-            Some(Layer::Setup) | None => None,
+            Some(Layer::Setup | Layer::Backups(_) | Layer::Restore(_)) | None => None,
         })
+    }
+
+    pub fn restore_request(self) -> Option<Request> {
+        self.layers.with(|c| match c.last() {
+            Some(Layer::Restore(request)) => Some(request.clone()),
+            Some(Layer::Setup | Layer::Backups(_) | Layer::Sheet(_)) | None => None,
+        })
+    }
+
+    /// Something modal covers the screen.
+    fn is_covered(self) -> bool {
+        self.layers
+            .with(|c| matches!(c.last(), Some(Layer::Sheet(_) | Layer::Restore(_))))
+    }
+
+    fn screen(self) -> Screen {
+        if self.opening() {
+            return Screen::Opening;
+        }
+        if self.in_setup() {
+            return Screen::Setup;
+        }
+        self.layers.with(|c| {
+            c.iter()
+                .find_map(|layer| match layer {
+                    Layer::Backups(save) => Some(Screen::Backups(save.clone())),
+                    Layer::Setup | Layer::Sheet(_) | Layer::Restore(_) => None,
+                })
+                .unwrap_or(Screen::Home)
+        })
+    }
+
+    fn is_restoring(self) -> bool {
+        self.restore_stage.with_untracked(|s| *s == Stage::Running)
     }
 
     pub fn steps(self) -> [bool; SETUP_STEPS] {
@@ -129,7 +197,7 @@ impl App {
         self.request.get_value() == request
     }
 
-    /// Rereads the status and, once ready, the saves. Only the latest request changes the screen.
+    /// Rereads the status and, once ready, the saves and the backups. Only the latest request changes the screen.
     pub fn reload(self, by_user: bool) {
         self.request.update_value(|n| *n = n.wrapping_add(1));
         let request = self.request.get_value();
@@ -137,6 +205,7 @@ impl App {
         self.announcement.set("");
         if by_user {
             self.busy.set(true);
+            self.backups_busy.set(true);
         } else {
             set_timeout(
                 move || {
@@ -153,19 +222,48 @@ impl App {
                 return;
             }
             self.now.set(clock::now());
-            if self.receive_status(status) {
+            let ready = self.receive_status(status);
+            if ready {
                 let snapshot = bridge::read_saves().await;
                 if !self.is_latest(request) {
                     return;
                 }
                 self.receive_snapshot(snapshot);
-                if by_user && self.failure.with_untracked(Option::is_none) {
+                if by_user && !self.in_backups() && self.failure.with_untracked(Option::is_none) {
                     self.announcement.set("Lista atualizada");
                 }
             }
             self.in_progress.set(false);
             self.busy.set(false);
+            if ready {
+                let backups = bridge::backups().await;
+                if !self.is_latest(request) {
+                    return;
+                }
+                self.receive_backups(backups);
+                if by_user
+                    && self.in_backups()
+                    && self.backups_failure.with_untracked(Option::is_none)
+                {
+                    self.announcement.set("Backups atualizados");
+                }
+            }
+            self.backups_busy.set(false);
         });
+    }
+
+    fn in_backups(self) -> bool {
+        matches!(untrack(|| self.screen()), Screen::Backups(_))
+    }
+
+    fn receive_backups(self, backups: Result<Vec<Backup>, String>) {
+        match backups {
+            Ok(backups) => {
+                self.backups.set(Some(backups));
+                self.backups_failure.set(None);
+            }
+            Err(reason) => self.backups_failure.set(Some(reason)),
+        }
     }
 
     /// Returns whether the saves can be read.
@@ -188,13 +286,15 @@ impl App {
         self.permission_answered.set_value(false);
         // A permanent refusal already changes the step itself.
         if answered && !status.shizuku.granted && !status.shizuku.denied {
-            self.notify(PERMISSION_REFUSED.into());
+            self.notify(PERMISSION_REFUSED);
         }
         let ready = status.is_ready();
         let was_known = self.status.with_untracked(Option::is_some);
         let before = untrack(|| self.steps());
         if !ready && !panel::only_needs_restart(&status, self.was_ready.get_untracked()) {
             self.setting_up.set(true);
+            // Setup becomes the root, so nothing about the backups may stay underneath.
+            self.leave_from(|layer| matches!(layer, Layer::Backups(_) | Layer::Restore(_)));
         }
         self.status.set(Some(status));
         let after = untrack(|| self.steps());
@@ -215,14 +315,20 @@ impl App {
 
     /// With Shizuku back, the help and steps opened over the list no longer make sense.
     fn leave_shizuku_help(self) {
-        let open_layers = self.layers.with_untracked(|c| {
-            let about_shizuku = |layer: &Layer| match layer {
-                Layer::Setup => true,
-                Layer::Sheet(Sheet::HowToFix) => true,
-                Layer::Sheet(Sheet::HowTo | Sheet::Save(_)) => false,
-            };
-            c.iter().position(about_shizuku).map_or(0, |i| c.len() - i)
+        self.leave_from(|layer| match layer {
+            Layer::Setup => true,
+            Layer::Sheet(Sheet::HowToFix) => true,
+            Layer::Sheet(Sheet::HowTo | Sheet::Save(_)) | Layer::Backups(_) | Layer::Restore(_) => {
+                false
+            }
         });
+    }
+
+    /// Closes the first matching layer and everything above it.
+    fn leave_from(self, matches: impl FnMut(&Layer) -> bool) {
+        let open_layers = self
+            .layers
+            .with_untracked(|c| c.iter().position(matches).map_or(0, |i| c.len() - i));
         self.go_back(open_layers);
     }
 
@@ -238,7 +344,8 @@ impl App {
     }
 
     fn on_return(self) {
-        if document().hidden() {
+        // A restore reloads everything when it ends.
+        if document().hidden() || self.is_restoring() {
             return;
         }
         let now = window().performance().map_or(0.0, |p| p.now());
@@ -251,7 +358,7 @@ impl App {
     }
 
     pub fn perform(self, action: Action) {
-        self.notice.set(None);
+        self.dismiss_notice();
         self.waiting.set(true);
         spawn_local(async move {
             if let Err(reason) = bridge::perform(action).await {
@@ -280,16 +387,100 @@ impl App {
         });
     }
 
-    fn notify(self, reason: String) {
-        self.notice.set(Some(reason.clone()));
-        set_timeout(
-            move || {
-                if self.notice.with_untracked(|r| r.as_ref() == Some(&reason)) {
-                    self.notice.set(None);
+    pub fn run(self, action: PanelAction) {
+        match action {
+            PanelAction::Refresh | PanelAction::Retry => {
+                if !self.busy.get_untracked() {
+                    self.reload(true);
                 }
-            },
-            NOTICE_TIME,
-        );
+            }
+            PanelAction::OpenShizuku => self.perform(Action::OpenShizuku),
+            PanelAction::HowToFix => self.open(Layer::Sheet(Sheet::HowToFix)),
+        }
+    }
+
+    pub fn ask_restore(self, request: Request) {
+        // The second tap of a double tap would open the dialog twice.
+        if untrack(|| self.is_covered()) {
+            return;
+        }
+        self.restore_stage.set(Stage::Asking);
+        self.open(Layer::Restore(request));
+    }
+
+    /// Undoing is a restore of the version just replaced, already confirmed by the tap.
+    fn undo(self, request: Request) {
+        if untrack(|| self.is_covered()) {
+            return;
+        }
+        self.ask_restore(request.clone());
+        self.restore(request);
+    }
+
+    pub fn restore(self, request: Request) {
+        if matches!(
+            self.restore_stage.get_untracked(),
+            Stage::Running | Stage::Done
+        ) {
+            return;
+        }
+        self.restore_stage.set(Stage::Running);
+        spawn_local(async move {
+            match bridge::restore(request.backup_id.clone()).await {
+                Ok(restored) => {
+                    self.restore_stage.set(Stage::Done);
+                    self.close();
+                    self.notify_restored(request, restored.replaced);
+                }
+                Err(failure) => self.restore_stage.set(Stage::Failed(failure)),
+            }
+            // Even a failed attempt may have created a backup.
+            self.reload(false);
+        });
+    }
+
+    fn notify_restored(self, request: Request, replaced: Option<String>) {
+        let name = &request.save_name;
+        if request.question.is_none() {
+            self.notify(format!("Restauração de {name} desfeita"));
+            return;
+        }
+        self.show_notice(Notice {
+            text: format!("Backup de {name} restaurado"),
+            undo: replaced.map(|backup_id| Request {
+                backup_id,
+                question: None,
+                ..request
+            }),
+        });
+    }
+
+    fn notify(self, text: impl Into<String>) {
+        self.show_notice(Notice {
+            text: text.into(),
+            undo: None,
+        });
+    }
+
+    fn show_notice(self, notice: Notice) {
+        self.dismiss_notice();
+        let time = if notice.undo.is_some() {
+            UNDO_TIME
+        } else {
+            NOTICE_TIME
+        };
+        self.notice.set(Some(notice));
+        // Without a timer the notice just stays until the next one.
+        self.notice_timer
+            .set_value(set_timeout_with_handle(move || self.notice.set(None), time).ok());
+    }
+
+    fn dismiss_notice(self) {
+        if let Some(timer) = self.notice_timer.get_value() {
+            timer.clear();
+        }
+        self.notice_timer.set_value(None);
+        self.notice.set(None);
     }
 
     pub fn toggle_group(self, game: Game) {
@@ -308,8 +499,14 @@ impl App {
 
     pub fn open(self, layer: Layer) {
         let depth = self.layers.with_untracked(Vec::len) + 1;
-        // Without a history entry, Android's back gesture would close the app.
-        with_history(|h| h.push_state(&(depth as u32).into(), ""));
+        // Its button would sit outside whatever opens now.
+        if self
+            .notice
+            .with_untracked(|n| n.as_ref().is_some_and(|n| n.undo.is_some()))
+        {
+            self.dismiss_notice();
+        }
+        push_entry(depth);
         self.going_back.set_value(false);
         self.layers.update(|c| c.push(layer));
     }
@@ -328,7 +525,7 @@ impl App {
 
     fn go_back(self, count: usize) {
         let count = count.min(self.layers.with_untracked(Vec::len));
-        if self.going_back.get_value() {
+        if self.going_back.get_value() || self.is_restoring() {
             return;
         }
         if let Ok(count @ 1..) = i32::try_from(count) {
@@ -339,10 +536,22 @@ impl App {
 
     fn returned_to(self, depth: usize) {
         self.going_back.set_value(false);
+        if self.is_restoring() {
+            // Leaving would look like a cancel, so the gesture is undone.
+            for depth in depth..self.layers.with_untracked(Vec::len) {
+                push_entry(depth + 1);
+            }
+            return;
+        }
         if self.layers.with_untracked(Vec::len) > depth {
             self.layers.update(|c| c.truncate(depth));
         }
     }
+}
+
+/// Without a history entry, Android's back gesture would close the app.
+fn push_entry(depth: usize) {
+    with_history(|h| h.push_state(&(depth as u32).into(), ""));
 }
 
 fn with_history(run: impl FnOnce(&web_sys::History) -> Result<(), JsValue>) {
@@ -371,6 +580,32 @@ pub fn focus_heading() {
             // An element that left the screen cannot take focus, and there is nothing to do about it.
             title.focus().ok();
         }
+    });
+}
+
+/// Focuses a dialog when it opens and gives focus back to what opened it.
+pub fn hold_focus(dialog: NodeRef<html::Div>) {
+    let opener = StoredValue::new_local(
+        document()
+            .active_element()
+            .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
+            .filter(|e| e.tag_name() != "BODY"),
+    );
+    Effect::new(move || {
+        if let Some(dialog) = dialog.get() {
+            // The dialog just entered the screen and has a tabindex: focus only fails if it is already gone.
+            dialog.focus().ok();
+        }
+    });
+    on_cleanup(move || {
+        let opener = opener.try_get_value().flatten();
+        // One frame later, once the background is no longer `inert`.
+        request_animation_frame(move || match opener.filter(|e| e.is_connected()) {
+            Some(opener) => {
+                opener.focus().ok();
+            }
+            None => focus_heading(),
+        });
     });
 }
 
@@ -408,7 +643,7 @@ pub fn Root() -> impl IntoView {
         window_event_listener(ev::visibilitychange, move |_| app.on_return()),
         window_event_listener(ev::resize, |_| measure_font()),
         window_event_listener(ev::keydown, move |e| {
-            if e.key() == "Escape" && app.sheet().is_some() {
+            if e.key() == "Escape" && untrack(|| app.is_covered()) {
                 app.close();
             }
         }),
@@ -428,28 +663,48 @@ pub fn Root() -> impl IntoView {
         crate::samples::stage(app);
     });
 
-    let has_sheet = Memo::new(move |_| app.sheet().is_some());
-    let in_setup = Memo::new(move |_| app.in_setup());
-    let opening = Memo::new(move |_| app.opening());
+    let is_covered = Memo::new(move |_| app.is_covered());
+    let screen = Memo::new(move |_| app.screen());
+    let restore_request = Memo::new(move |_| app.restore_request());
     view! {
         <div id="ruler" aria-hidden="true"></div>
-        <div class="app" inert=move || has_sheet.get()>
-            {move || {
-                if opening.get() {
-                    None
-                } else if in_setup.get() {
-                    Some(view! { <Setup /> }.into_any())
-                } else {
-                    Some(view! { <Home /> }.into_any())
-                }
+        <div class="app" inert=move || is_covered.get()>
+            {move || match screen.get() {
+                Screen::Opening => None,
+                Screen::Setup => Some(view! { <Setup /> }.into_any()),
+                Screen::Backups(target) => Some(view! { <BackupsScreen target /> }.into_any()),
+                Screen::Home => Some(view! { <Home /> }.into_any()),
             }}
         </div>
         <Sheets />
-        <div class="snackbar-slot" class:above-panel=move || !in_setup.get() role="status">
+        {move || restore_request.get().map(|request| view! { <RestoreDialog request /> })}
+        <div
+            class="snackbar-slot"
+            class:above-panel=move || screen.get() == Screen::Home
+            role="status"
+        >
             {move || {
                 app.notice
                     .get()
-                    .map(|notice| view! { <p class="snackbar body-medium">{notice}</p> })
+                    .map(|notice| {
+                        view! {
+                            <div class="snackbar">
+                                <p class="body-medium">{notice.text}</p>
+                                {notice
+                                    .undo
+                                    .map(|request| {
+                                        view! {
+                                            <button
+                                                class="text-button label-large pressable"
+                                                on:click=move |_| app.undo(request.clone())
+                                            >
+                                                "Desfazer"
+                                            </button>
+                                        }
+                                    })}
+                            </div>
+                        }
+                    })
             }}
         </div>
         <p class="sr-only" role="status">

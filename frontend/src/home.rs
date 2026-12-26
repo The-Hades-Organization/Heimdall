@@ -1,6 +1,6 @@
 //! Main screen: the games, their saves and the status panel at the bottom.
 
-use heimdall_types::{Action, Game, Save, SaveKind};
+use heimdall_types::{Game, Save, SaveKind};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
@@ -9,6 +9,9 @@ use crate::app::{App, Layer, Sheet, reduced_motion};
 use crate::icons::{Icon, draw};
 use crate::panel::{self, Failure, Group, Panel, PanelAction, Tone};
 use crate::{bridge, clock, text};
+
+/// Takes focus back when the Backups screen closes.
+pub const BACKUPS_BUTTON: &str = "open-backups";
 
 #[component]
 pub fn Home() -> impl IntoView {
@@ -28,6 +31,14 @@ pub fn Home() -> impl IntoView {
                     </h1>
                     {move || read_at().map(|read_at| view! { <p class="body-medium tabular">{read_at}</p> })}
                 </div>
+                <button
+                    id=BACKUPS_BUTTON
+                    class="icon-button pressable"
+                    aria-label="Backups"
+                    on:click=move |_| app.open(Layer::Backups(None))
+                >
+                    {draw(Icon::History)}
+                </button>
             </header>
             <div class="scroll">
                 {Game::ALL.map(|game| view! { <GameGroup game /> }).collect_view()}
@@ -261,15 +272,6 @@ fn StatusPanel() -> impl IntoView {
     });
 
     let busy = move || app.busy.get();
-    let run_action = move |action: PanelAction| match action {
-        PanelAction::Refresh | PanelAction::Retry => {
-            if !app.busy.get_untracked() {
-                app.reload(true);
-            }
-        }
-        PanelAction::OpenShizuku => app.perform(Action::OpenShizuku),
-        PanelAction::HowToFix => app.open(Layer::Sheet(Sheet::HowToFix)),
-    };
     let primary = Memo::new(move |_| panel.with(|p| p.primary));
     let secondary = Memo::new(move |_| panel.with(|p| p.secondary));
     // The button that opens Shizuku stays usable during a reload.
@@ -308,7 +310,7 @@ fn StatusPanel() -> impl IntoView {
                             aria-disabled=move || reading().then_some("true")
                             on:click=move |_| {
                                 if let Some(action) = primary.get_untracked() {
-                                    run_action(action);
+                                    app.run(action);
                                 }
                             }
                         >
@@ -334,7 +336,7 @@ fn StatusPanel() -> impl IntoView {
                                 .get()
                                 .map(|action| {
                                     view! {
-                                        <button class="text-button title-medium pressable" on:click=move |_| run_action(action)>
+                                        <button class="text-button title-medium pressable" on:click=move |_| app.run(action)>
                                             {draw(action.icon())}
                                             <span>{action.label()}</span>
                                         </button>

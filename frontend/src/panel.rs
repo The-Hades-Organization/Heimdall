@@ -5,6 +5,9 @@ use heimdall_types::{Action, FolderState, Game, GameSaves, SETUP_STEPS, Save, Sn
 use crate::icons::Icon;
 use crate::text;
 
+pub const NO_STATUS: &str = "O Android não respondeu";
+pub const SHIZUKU_STOPPED: &str = "O Shizuku parou";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     /// Nothing to decide.
@@ -93,12 +96,12 @@ pub fn panel(
     failure: Option<&Failure>,
 ) -> Panel {
     if let Some(Failure::Status(reason)) = failure {
-        return Panel::new(Tone::Attention, "O Android não respondeu")
+        return Panel::new(Tone::Attention, NO_STATUS)
             .with_support(reason)
             .with_actions(PanelAction::Retry, None);
     }
     if status.is_some_and(|e| !shizuku_running(e)) {
-        return Panel::new(Tone::Attention, "O Shizuku parou")
+        return Panel::new(Tone::Attention, SHIZUKU_STOPPED)
             .with_support(if snapshot.is_some() {
                 "Esta lista é antiga, da última leitura."
             } else {
@@ -162,7 +165,7 @@ fn on_this_phone(total: usize) -> String {
     }
 }
 
-fn shizuku_running(status: &Status) -> bool {
+pub fn shizuku_running(status: &Status) -> bool {
     status.shizuku.installed && status.shizuku.running
 }
 
