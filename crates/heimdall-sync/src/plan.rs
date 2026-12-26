@@ -1,0 +1,280 @@
+//! Decides, save by save, what a sync would do.
+
+use heimdall_types::{Comparison, Conflict, Direction, Obstacle, Save, Verdict, Version};
+
+use crate::ledger::Records;
+use crate::view::View;
+
+/// `synced` is what both had in common the last time, by save.
+///
+/// A save gone from both phones needs no decision and is left out.
+pub fn compare(here: &View, there: &View, synced: &Records) -> Vec<Comparison> {
+    let mine = here.catalog().versions.iter();
+    let theirs = there.catalog().versions.iter();
+    let only_theirs = theirs.filter(|version| here.version(&version.save.id).is_none());
+    mine.chain(only_theirs)
+        .map(|Version { save, .. }| {
+            let base = synced
+                .get(&save.id)
+                .map(|record| record.fingerprint.as_str());
+            let save_on = |view: &View| -> Option<Save> {
+                view.version(&save.id).map(|version| version.save.clone())
+            };
+            Comparison {
+                save_id: save.id.clone(),
+                here: save_on(here),
+                there: save_on(there),
+                verdict: decide(&save.id, (here, there), base),
+            }
+        })
+        .collect()
+}
+
+fn decide(save_id: &str, (here, there): (&View, &View), base: Option<&str>) -> Verdict {
+    match (here.version(save_id), there.version(save_id)) {
+        (Some(mine), Some(theirs)) => decide_between(mine, theirs, (here, there), base),
+        (Some(mine), None) => decide_alone(mine, Direction::Send, there, base),
+        (None, Some(theirs)) => decide_alone(theirs, Direction::Receive, here, base),
+        (None, None) => Verdict::Same,
+    }
+}
+
+fn decide_between(
+    mine: &Version,
+    theirs: &Version,
+    (here, there): (&View, &View),
+    base: Option<&str>,
+) -> Verdict {
+    let Some(my_print) = mine.fingerprint.as_deref() else {
+        return Verdict::Blocked(Obstacle::UnreadableHere);
+    };
+    let Some(their_print) = theirs.fingerprint.as_deref() else {
+        return Verdict::Blocked(Obstacle::UnreadableThere);
+    };
+    if my_print == their_print {
+        return Verdict::Same;
+    }
+    let game = mine.save.game;
+    match base {
+        Some(base) if base == my_print && here.is_complete(game) => Verdict::Go(Direction::Receive),
+        Some(base) if base == my_print => Verdict::Blocked(Obstacle::UnreadableHere),
+        Some(base) if base == their_print && there.is_complete(game) => {
+            Verdict::Go(Direction::Send)
+        }
+        Some(base) if base == their_print => Verdict::Blocked(Obstacle::UnreadableThere),
+        Some(_) => Verdict::Ask(Conflict::BothChanged),
+        None => Verdict::Ask(Conflict::NeverSynced),
+    }
+}
+
+/// `direction` is the only one possible: from the phone that has the save.
+fn decide_alone(
+    version: &Version,
+    direction: Direction,
+    destination: &View,
+    base: Option<&str>,
+) -> Verdict {
+    let game = version.save.game;
+    let (unreadable_source, unreadable, no_folder, deleted) = match direction {
+        Direction::Send => (
+            Obstacle::UnreadableHere,
+            Obstacle::UnreadableThere,
+            Obstacle::NoFolderThere,
+            Conflict::DeletedThere,
+        ),
+        Direction::Receive => (
+            Obstacle::UnreadableThere,
+            Obstacle::UnreadableHere,
+            Obstacle::NoFolderHere,
+            Conflict::DeletedHere,
+        ),
+    };
+    if version.fingerprint.is_none() {
+        Verdict::Blocked(unreadable_source)
+    } else if !destination.is_complete(game) {
+        // It may be there without having been listed.
+        Verdict::Blocked(if destination.has_any_of(game) {
+            unreadable
+        } else {
+            no_folder
+        })
+    } else if base.is_some() {
+        Verdict::Ask(deleted)
+    } else {
+        Verdict::Go(direction)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_types::{Catalog, Game, SaveKind};
+
+    use super::*;
+    use crate::ledger::Record;
+    use crate::view::game_of;
+
+    const ID: &str = "terraria/Players/ada.plr";
+
+    /// `None` is absent, `Some("?")` is a save that could not be read.
+    type Side<'a> = Option<&'a str>;
+
+    fn version(id: &str, print: &str) -> Version {
+        Version {
+            save: Save {
+                id: id.into(),
+                game: game_of(id).unwrap(),
+                kind: SaveKind::Character,
+                name: "Ada".into(),
+                saved_at: 1,
+                size: 1,
+                details: None,
+                warning: None,
+            },
+            fingerprint: (print != "?").then(|| print.into()),
+        }
+    }
+
+    fn catalog(print: Side, complete: bool) -> View {
+        View::new(Catalog {
+            versions: print.map(|print| version(ID, print)).into_iter().collect(),
+            complete: complete.then_some(Game::Terraria).into_iter().collect(),
+        })
+    }
+
+    fn synced(base: Option<&str>) -> Records {
+        let record = |base: &str| Record {
+            fingerprint: base.into(),
+            round: 1,
+        };
+        base.map(|base| (ID.into(), record(base)))
+            .into_iter()
+            .collect()
+    }
+
+    fn swap(verdict: Verdict) -> Verdict {
+        use {Conflict as C, Direction as D, Obstacle as O, Verdict as V};
+        match verdict {
+            V::Same => V::Same,
+            V::Go(D::Send) => V::Go(D::Receive),
+            V::Go(D::Receive) => V::Go(D::Send),
+            V::Ask(C::DeletedHere) => V::Ask(C::DeletedThere),
+            V::Ask(C::DeletedThere) => V::Ask(C::DeletedHere),
+            V::Ask(same @ (C::BothChanged | C::NeverSynced)) => V::Ask(same),
+            V::Blocked(O::UnreadableHere) => V::Blocked(O::UnreadableThere),
+            V::Blocked(O::UnreadableThere) => V::Blocked(O::UnreadableHere),
+            V::Blocked(O::NoFolderHere) => V::Blocked(O::NoFolderThere),
+            V::Blocked(O::NoFolderThere) => V::Blocked(O::NoFolderHere),
+        }
+    }
+
+    #[test]
+    fn verdicts_seen_from_both_phones() {
+        use {Conflict as C, Direction as D, Obstacle as O, Verdict as V};
+        let (all, part) = (true, false);
+        type Row<'a> = ((Side<'a>, bool), (Side<'a>, bool), Option<&'a str>, Verdict);
+        let table: &[Row] = &[
+            // On both.
+            ((Some("a"), all), (Some("a"), all), None, V::Same),
+            ((Some("a"), all), (Some("a"), all), Some("a"), V::Same),
+            ((Some("a"), all), (Some("a"), all), Some("old"), V::Same),
+            ((Some("a"), part), (Some("a"), part), None, V::Same),
+            (
+                (Some("b"), all),
+                (Some("a"), all),
+                Some("a"),
+                V::Go(D::Send),
+            ),
+            (
+                (Some("b"), part),
+                (Some("a"), all),
+                Some("a"),
+                V::Go(D::Send),
+            ),
+            (
+                (Some("b"), all),
+                (Some("a"), part),
+                Some("a"),
+                V::Blocked(O::UnreadableThere),
+            ),
+            (
+                (Some("b"), all),
+                (Some("c"), all),
+                Some("a"),
+                V::Ask(C::BothChanged),
+            ),
+            (
+                (Some("b"), all),
+                (Some("c"), all),
+                None,
+                V::Ask(C::NeverSynced),
+            ),
+            (
+                (Some("?"), all),
+                (Some("a"), all),
+                Some("a"),
+                V::Blocked(O::UnreadableHere),
+            ),
+            // On one.
+            ((Some("a"), all), (None, all), None, V::Go(D::Send)),
+            ((Some("a"), part), (None, all), None, V::Go(D::Send)),
+            (
+                (Some("a"), all),
+                (None, all),
+                Some("a"),
+                V::Ask(C::DeletedThere),
+            ),
+            (
+                (Some("b"), all),
+                (None, all),
+                Some("a"),
+                V::Ask(C::DeletedThere),
+            ),
+            (
+                (Some("a"), all),
+                (None, part),
+                None,
+                V::Blocked(O::NoFolderThere),
+            ),
+            (
+                (Some("a"), all),
+                (None, part),
+                Some("a"),
+                V::Blocked(O::NoFolderThere),
+            ),
+            (
+                (Some("?"), all),
+                (None, all),
+                None,
+                V::Blocked(O::UnreadableHere),
+            ),
+        ];
+        for row @ (here, there, base, verdict) in table {
+            let (here, there) = (catalog(here.0, here.1), catalog(there.0, there.1));
+            let of = |here, there| compare(here, there, &synced(*base))[0].verdict;
+            assert_eq!(of(&here, &there), *verdict, "{row:?}");
+            assert_eq!(
+                of(&there, &here),
+                swap(*verdict),
+                "seen from the other: {row:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_that_was_only_partly_listed_is_not_a_missing_one() {
+        let here = catalog(Some("a"), true);
+        let there = View::new(Catalog {
+            versions: vec![version("terraria/Players/bob.plr", "b")],
+            complete: vec![],
+        });
+        let plan = compare(&here, &there, &Records::new());
+        assert_eq!(plan[0].verdict, Verdict::Blocked(Obstacle::UnreadableThere));
+        assert_eq!(plan[1].verdict, Verdict::Go(Direction::Receive));
+    }
+
+    #[test]
+    fn saves_gone_from_both_are_left_out() {
+        let empty = catalog(None, true);
+        assert_eq!(compare(&empty, &empty, &synced(Some("a"))), vec![]);
+    }
+}

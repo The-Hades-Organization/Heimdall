@@ -1,0 +1,360 @@
+//! What the listening and the leading sides share.
+
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use heimdall_types::{Catalog, Direction, LinkState, Peer};
+use tokio::sync::watch;
+use tokio::time::timeout;
+
+use crate::invitation::Invitations;
+use crate::lead::Planned;
+use crate::ledger::{Ledger, Record, Records};
+use crate::parcel::{Incoming, Outgoing};
+use crate::secure::{Connection, Wire};
+use crate::store::{Identity, Paired, Store, id_of};
+use crate::turns::Turns;
+use crate::view::{Found, View};
+use crate::wire::{Hello, VERSION, clean_name};
+use crate::{Folders, Phone, Result, messages, qr};
+
+/// Addresses remembered for the paired phone.
+const MAX_ADDRESSES: usize = 4;
+
+/// How long to wait for each thing.
+#[derive(Clone)]
+pub struct Limits {
+    pub invitation: Duration,
+    /// For Android to look for the other phone or say something about this one.
+    pub search: Duration,
+    /// To open a connection, and again to agree on its keys.
+    pub connect: Duration,
+    /// For each frame to come or go.
+    pub reply: Duration,
+    /// For one call to the privileged process, which may copy a whole save.
+    pub work: Duration,
+    /// For a sync that is already going on.
+    pub turn: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            invitation: Duration::from_secs(5 * 60),
+            search: Duration::from_secs(12),
+            connect: Duration::from_secs(5),
+            reply: Duration::from_secs(20),
+            work: Duration::from_secs(2 * 60),
+            turn: Duration::from_secs(2 * 60),
+        }
+    }
+}
+
+impl Limits {
+    /// For the other phone to do its part of a copy: an install, the check
+    /// after it, and the answer.
+    pub fn patience(&self) -> Duration {
+        2 * self.work + self.reply
+    }
+}
+
+pub struct Inner<P> {
+    pub phone: P,
+    pub folders: Folders,
+    pub limits: Limits,
+    pub identity: Identity,
+    pub store: Store,
+    pub turns: Arc<Turns>,
+    pub invitations: Invitations,
+    pub plan: Mutex<Option<Planned>>,
+    /// Counts the cancellations, so that each only ends what was under way.
+    pub cancelled: watch::Sender<u64>,
+    pub port: AtomicU16,
+    paired: Mutex<Option<Paired>>,
+    ledger: Mutex<Ledger>,
+}
+
+/// What became of a parcel handed to the privileged process.
+#[derive(Debug, Default, PartialEq)]
+pub struct Installed {
+    pub failure: Option<String>,
+    /// Set even with a failure, if something was replaced.
+    pub replaced: Option<String>,
+}
+
+impl Installed {
+    pub fn failed(message: impl Into<String>) -> Self {
+        Self {
+            failure: Some(message.into()),
+            replaced: None,
+        }
+    }
+}
+
+/// One save on its way in.
+pub struct Install {
+    pub peer: String,
+    pub save_id: String,
+    pub expected: Option<String>,
+    pub record: Record,
+    pub incoming: Incoming,
+}
+
+/// Nothing here panics while holding one of these, and all of it stays valid.
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl<P: Phone> Inner<P> {
+    pub fn open(phone: P, folders: Folders, limits: Limits) -> Result<Self> {
+        let store = Store::open(folders.private.clone())?;
+        crate::parcel::clear(&folders.inbox);
+        crate::parcel::clear(&folders.outbox);
+        Ok(Self {
+            phone,
+            limits,
+            identity: store.identity()?,
+            turns: Turns::new(),
+            invitations: Invitations::default(),
+            plan: Mutex::default(),
+            cancelled: watch::Sender::new(0),
+            port: AtomicU16::new(store.port()?),
+            paired: Mutex::new(store.paired()?),
+            ledger: Mutex::new(Ledger::open(&store)?),
+            folders,
+            store,
+        })
+    }
+
+    pub fn paired(&self) -> Option<Paired> {
+        lock(&self.paired).clone()
+    }
+
+    pub fn set_paired(&self, new: Option<Paired>) -> Result<()> {
+        let mut paired = lock(&self.paired);
+        self.store.save_paired(new.as_ref())?;
+        *paired = new;
+        *lock(&self.plan) = None;
+        Ok(())
+    }
+
+    /// Remembers where the paired phone was found, for when Android does not
+    /// find it by itself.
+    pub fn learn(&self, peer: &Peer, address: Option<SocketAddr>) {
+        let mut paired = lock(&self.paired);
+        let Some(known) = paired.as_mut().filter(|known| known.peer().id == peer.id) else {
+            return;
+        };
+        let mut new = known.clone();
+        new.name.clone_from(&peer.name);
+        if let Some(address) = address.and_then(lasting) {
+            new.addresses.retain(|known| *known != address);
+            new.addresses.insert(0, address);
+            new.addresses.truncate(MAX_ADDRESSES);
+        }
+        if new != *known {
+            // Only makes the next search easier.
+            if let Err(error) = self.store.save_paired(Some(&new)) {
+                eprintln!("address of the other phone: {error}");
+            }
+            *known = new;
+        }
+    }
+
+    pub fn hello(&self) -> Hello {
+        Hello {
+            version: VERSION,
+            name: clean_name(&self.phone.name()),
+            port: self.port.load(Ordering::Relaxed),
+        }
+    }
+
+    /// What the phone at the other end of `connection` says about itself.
+    pub fn describe(
+        &self,
+        connection: &Connection,
+        hello: &Hello,
+    ) -> Option<(Paired, Option<SocketAddr>)> {
+        let ip = connection.remote_address().ok()?.ip().to_canonical();
+        let address = (hello.port != 0).then(|| SocketAddr::new(ip, hello.port));
+        let paired = Paired {
+            key: connection.remote_key()?,
+            name: clean_name(&hello.name),
+            addresses: address.and_then(lasting).into_iter().collect(),
+        };
+        Some((paired, address))
+    }
+
+    pub async fn announce(&self) -> Result<()> {
+        let id = id_of(&self.identity.public);
+        let port = self.port.load(Ordering::Relaxed);
+        timeout(self.limits.search, self.phone.announce(&id, port))
+            .await
+            .unwrap_or_else(|_| Err(messages::NO_NETWORK.into()))
+    }
+
+    pub async fn catalog(&self) -> Result<Catalog> {
+        timeout(self.limits.work, self.phone.catalog())
+            .await
+            .unwrap_or_else(|_| Err(messages::TOO_SLOW.into()))
+    }
+
+    /// Reads this phone's side, and closes the installs that were cut short.
+    pub async fn take_stock(&self, peer: &str) -> Result<(View, Records)> {
+        let view = View::new(self.catalog().await?);
+        let records = self.with_ledger(peer, |ledger, store| {
+            ledger.settle(store, peer, &view)?;
+            Ok(ledger.records(peer))
+        })?;
+        Ok((view, records))
+    }
+
+    /// Refused if that phone is no longer the paired one.
+    pub fn with_ledger<T>(
+        &self,
+        peer: &str,
+        change: impl FnOnce(&mut Ledger, &Store) -> Result<T>,
+    ) -> Result<T> {
+        let paired = lock(&self.paired);
+        if paired.as_ref().is_none_or(|known| known.peer().id != peer) {
+            return Err(messages::NOT_PAIRED.into());
+        }
+        change(&mut lock(&self.ledger), &self.store)
+    }
+
+    /// Both phones have this version. Failing to write it down is not a failure
+    /// of the copy: the next comparison finds out by itself.
+    pub fn record(&self, peer: &str, save_id: &str, record: &Record) {
+        let synced = Records::from([(save_id.to_owned(), record.clone())]);
+        if let Err(error) =
+            self.with_ledger(peer, |ledger, store| ledger.record(store, peer, &synced))
+        {
+            eprintln!("{save_id} was synced but not recorded: {error}");
+        }
+    }
+
+    /// Copies a save to the outbox, if it is still the one with `fingerprint`.
+    pub async fn stage(&self, save_id: &str, fingerprint: &str) -> Result<Outgoing> {
+        let parcel = timeout(self.limits.work, self.phone.stage(save_id))
+            .await
+            .unwrap_or_else(|_| Err(messages::TOO_SLOW.into()))?;
+        let outgoing = Outgoing::open(&self.folders.outbox, &parcel.id).await?;
+        if parcel.fingerprint == fingerprint {
+            Ok(outgoing)
+        } else {
+            Err(messages::CHANGED.into())
+        }
+    }
+
+    /// Goes on to the end even if whoever called is dropped, because half an
+    /// install would be left without a record. `turn` is kept until then.
+    pub async fn install(
+        self: &Arc<Self>,
+        install: Install,
+        turn: impl Send + Sync + 'static,
+    ) -> Installed {
+        let inner = self.clone();
+        let task = tokio::spawn(async move {
+            let installed = inner.install_now(install).await;
+            drop(turn);
+            installed
+        });
+        task.await.unwrap_or_else(|error| {
+            eprintln!("install: {error}");
+            Installed::failed(messages::UNCHECKED)
+        })
+    }
+
+    async fn install_now(&self, install: Install) -> Installed {
+        let Install {
+            peer,
+            save_id,
+            expected,
+            record,
+            incoming,
+        } = install;
+        let installing = Records::from([(save_id.clone(), record.clone())]);
+        if let Err(message) = self.with_ledger(&peer, |ledger, store| {
+            ledger.expect(store, &peer, &installing)
+        }) {
+            return Installed::failed(message);
+        }
+        let call = self
+            .phone
+            .install(&save_id, &incoming.id, expected.as_deref());
+        let replaced = match timeout(self.limits.work, call).await {
+            Ok(Ok(restored)) => restored.replaced,
+            Ok(Err(message)) => return Installed::failed(message),
+            Err(_) => return Installed::failed(messages::INSTALL_TOO_SLOW),
+        };
+        drop(incoming);
+        let failure = match self.catalog().await.map(View::new) {
+            Ok(view) => match view.look_up(&save_id) {
+                Found::Exactly(now) if now == record.fingerprint => None,
+                Found::Exactly(_) | Found::Nothing => Some(messages::DIFFERENT.into()),
+                Found::Unknown => Some(messages::UNCHECKED.into()),
+            },
+            Err(_) => Some(messages::UNCHECKED.into()),
+        };
+        if failure.is_none() {
+            self.record(&peer, &save_id, &record);
+        }
+        Installed { failure, replaced }
+    }
+
+    /// Shows the progress of one save, at most once per percent.
+    pub fn progress(
+        &self,
+        save_id: &str,
+        name: &str,
+        direction: Direction,
+        total: u64,
+    ) -> impl FnMut(u64) + Send {
+        let show = move |done| {
+            self.phone.show(LinkState::Copying {
+                save_id: save_id.into(),
+                name: name.into(),
+                direction,
+                done,
+                total,
+            });
+        };
+        show(0);
+        let mut shown = 0;
+        move |done| {
+            let percent = done.saturating_mul(100) / total.max(1);
+            if percent > shown {
+                shown = percent;
+                show(done);
+            }
+        }
+    }
+
+    pub async fn receive_parcel(
+        &self,
+        connection: &mut Connection,
+        incoming: &Incoming,
+        (save_id, name): (&str, &str),
+    ) -> Wire<std::result::Result<(), crate::parcel::Unreceived>> {
+        let progress = self.progress(save_id, name, Direction::Receive, incoming.total());
+        incoming.receive(connection, progress).await
+    }
+
+    pub async fn send_parcel(
+        &self,
+        connection: &mut Connection,
+        outgoing: Outgoing,
+        (save_id, name): (&str, &str),
+    ) -> Wire<Result<()>> {
+        let total = outgoing.infos().iter().map(|file| file.size).sum();
+        let progress = self.progress(save_id, name, Direction::Send, total);
+        outgoing.send(connection, progress).await
+    }
+}
+
+/// The address, if it will still mean the same later.
+fn lasting(address: SocketAddr) -> Option<SocketAddr> {
+    qr::is_reachable(&address.ip()).then_some(address)
+}

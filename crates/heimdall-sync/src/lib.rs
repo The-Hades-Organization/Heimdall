@@ -3,13 +3,39 @@
 //! Runs in the app's own process, without Tauri or Android: the phone comes in
 //! through [`Phone`], so two of them can talk to each other in a test.
 
+mod hex;
+mod inner;
+mod invitation;
+mod lead;
+mod ledger;
+mod messages;
+mod pair;
+mod parcel;
+mod plan;
+mod qr;
+mod reach;
+mod secure;
+mod serve;
+mod store;
+#[cfg(test)]
+mod tests;
+mod turns;
+mod view;
+mod wire;
+
 use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use heimdall_types::{
     Catalog, Choice, Invitation, LinkState, Parcel, Peer, Plan, Report, Restored,
 };
+use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
+
+use inner::{Inner, Limits};
+use serve::Listener;
 
 /// Errors are ready for the person to read.
 pub type Result<T> = std::result::Result<T, String>;
@@ -20,8 +46,10 @@ pub trait Phone: Send + Sync + 'static {
     fn name(&self) -> String;
     fn catalog(&self) -> impl Future<Output = Result<Catalog>> + Send;
     fn stage(&self, save_id: &str) -> impl Future<Output = Result<Parcel>> + Send;
+    /// Refused if the parcel carries a save other than `save_id`.
     fn install(
         &self,
+        save_id: &str,
         parcel_id: &str,
         expected: Option<&str>,
     ) -> impl Future<Output = Result<Restored>> + Send;
@@ -42,69 +70,116 @@ pub struct Folders {
     pub inbox: PathBuf,
 }
 
-pub struct Link<P> {
-    _phone: P,
-    _folders: Folders,
+/// Everything but [`Link::open`] must be called inside a Tokio runtime.
+pub struct Link<P: Phone> {
+    inner: Arc<Inner<P>>,
+    /// Dropped with this, it stops listening.
+    listener: Mutex<Option<Listener>>,
 }
 
 impl<P: Phone> Link<P> {
     /// Reads the identity of this phone, or creates it the first time.
-    pub fn open(_phone: P, _folders: Folders) -> Result<Self> {
-        todo!()
+    pub fn open(phone: P, folders: Folders) -> Result<Self> {
+        Self::open_with(phone, folders, Limits::default())
+    }
+
+    fn open_with(phone: P, folders: Folders, limits: Limits) -> Result<Self> {
+        Ok(Self {
+            inner: Arc::new(Inner::open(phone, folders, limits)?),
+            listener: Mutex::new(None),
+        })
     }
 
     pub fn peer(&self) -> Option<Peer> {
-        todo!()
+        self.inner.paired().map(|paired| paired.peer())
     }
 
     /// Listens for the paired phone while the app is on screen.
     pub async fn resume(&self) -> Result<()> {
-        todo!()
+        let is_paired = self.peer().is_some();
+        if is_paired || self.inner.invitations.secret().is_some() {
+            self.listen().await?;
+        }
+        if is_paired {
+            self.inner.announce().await?;
+        }
+        Ok(())
     }
 
-    /// Stops listening once any copy under way ends.
-    pub async fn pause(&self) {
-        todo!()
+    /// Stops listening before it returns. A copy under way goes on, even if the
+    /// handle, which ends with it, is dropped.
+    pub async fn pause(&self) -> JoinHandle<()> {
+        let sessions = match self.listener.lock().await.take() {
+            Some(listener) => listener.stop().await,
+            None => None,
+        };
+        tokio::spawn(async move {
+            if let Some(sessions) = sessions {
+                sessions.finish().await;
+            }
+        })
     }
 
     /// Replaces any earlier invitation.
     pub async fn invite(&self) -> Result<Invitation> {
-        todo!()
+        let port = self.listen().await?;
+        self.inner.invite(port).await
     }
 
     /// Waits for the other phone to accept the current invitation.
     pub async fn wait_for_peer(&self) -> Result<Peer> {
-        todo!()
+        self.inner.invitations.wait(self.inner.limits.reply).await
     }
 
     /// Accepts the invitation whose QR code says `text`.
-    pub async fn accept(&self, _text: &str) -> Result<Peer> {
-        todo!()
+    pub async fn accept(&self, text: &str) -> Result<Peer> {
+        // First of all, so that the other phone learns where to find this one.
+        self.listen().await?;
+        let peer = self.inner.accept(text).await?;
+        // The app announces again each time it comes back to the screen.
+        if let Err(message) = self.inner.announce().await {
+            eprintln!("announce: {message}");
+        }
+        Ok(peer)
     }
 
-    /// Ends the invitation or the search under way.
+    /// Ends the invitation or the search under way. A copy that already started
+    /// goes on to the end.
     pub fn cancel(&self) {
-        todo!()
+        self.inner.invitations.close();
+        self.inner.cancelled.send_modify(|count| *count += 1);
     }
 
     /// Unpairs. The backups and the saves stay.
     pub fn forget(&self) -> Result<()> {
-        todo!()
+        self.inner.set_paired(None)
     }
 
     /// Connects to the paired phone and compares both.
     pub async fn compare(&self) -> Result<Plan> {
-        todo!()
+        self.inner.compare().await
     }
 
     /// Copies what the plan decided and what the person chose, one save at a time.
     /// A save that fails does not stop the others.
-    pub async fn sync(&self, _plan_id: &str, _choices: &[Choice]) -> Result<Report> {
-        todo!()
+    pub async fn sync(&self, plan_id: &str, choices: &[Choice]) -> Result<Report> {
+        self.inner.sync(plan_id, choices).await
+    }
+
+    async fn listen(&self) -> Result<u16> {
+        let mut listener = self.listener.lock().await;
+        if let Some(running) = listener.as_ref().filter(|running| running.is_running()) {
+            return Ok(running.port);
+        }
+        let started = Listener::start(&self.inner).await?;
+        let port = started.port;
+        self.inner.invitations.close_unless_on(port);
+        *listener = Some(started);
+        Ok(port)
     }
 }
 
 /// Where the parcel `id` lives. `None` if `id` is not a plain name.
-pub fn parcel_folder(_box_folder: &Path, _id: &str) -> Option<PathBuf> {
-    todo!()
+pub fn parcel_folder(box_folder: &Path, id: &str) -> Option<PathBuf> {
+    wire::is_plain_name(id).then(|| box_folder.join(id))
 }
