@@ -1,6 +1,6 @@
 # Heimdall
 
-[English](README.md)
+[English](README.md) · [Site](https://heimdall-hades.vercel.app/pt-br/)
 
 App Android para sincronizar saves de Terraria e Stardew Valley entre dois dispositivos Android, sem root.
 
