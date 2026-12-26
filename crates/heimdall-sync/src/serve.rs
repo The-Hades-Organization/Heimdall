@@ -315,6 +315,10 @@ impl<P: Phone> Session<P> {
         save_id: &str,
         record: &Record,
     ) -> Wire<Result<()>> {
+        // This session may have outlived the pairing.
+        if let Err(message) = inner.with_ledger(&self.peer.id, |_, _| Ok(())) {
+            return Ok(Err(message));
+        }
         let version = view
             .version(save_id)
             .filter(|version| version.fingerprint.as_ref() == Some(&record.fingerprint));

@@ -123,7 +123,7 @@ impl Failure {
                                   tente de novo."
                 .into(),
             Self::SavesFolderMissing(game) => format!(
-                "A pasta de saves do {} não existe neste celular. Nada foi alterado. Instale o \
+                "Falta a pasta de saves do {}. Nada foi alterado. Instale o \
                  jogo, abra-o uma vez e tente de novo.",
                 game.name()
             ),

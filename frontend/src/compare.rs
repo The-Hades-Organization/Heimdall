@@ -233,6 +233,13 @@ pub fn Decisions(
                     {move || picked.get().map(|_| draw(Icon::Check))}
                     <span>{label}</span>
                 </button>
+                <button
+                    class="text-button title-medium pressable"
+                    on:click=move |_| decide(Decision::Leave)
+                >
+                    {draw(Icon::Check)}
+                    <span>"Deixar como está"</span>
+                </button>
             }
             .into_any()
         }

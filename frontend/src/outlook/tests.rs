@@ -63,7 +63,10 @@ fn finished(comparisons: Vec<Comparison>, copied: Vec<Copied>) -> Outlook {
     outlook(Phase::Finished {
         plan: plan(comparisons),
         queue,
-        report: Report { copied },
+        report: Report {
+            copied,
+            others_same: false,
+        },
     })
 }
 
@@ -87,6 +90,7 @@ fn every_verdict() -> Vec<Verdict> {
         [
             Conflict::BothChanged,
             Conflict::NeverSynced,
+            Conflict::Unrecognized,
             Conflict::DeletedHere,
             Conflict::DeletedThere,
         ]
@@ -113,12 +117,12 @@ fn every_verdict_has_its_own_words() {
         badges.push(outlook.badge("a").unwrap().text);
         leads.push(outlook.story("a").unwrap().lead);
     }
-    // Both conflicts of version ask the same thing in the list.
+    // The conflicts of version ask the same thing in the list.
     badges.dedup();
     assert_eq!(badges.len(), 10);
     leads.sort();
     leads.dedup();
-    assert_eq!(leads.len(), 11);
+    assert_eq!(leads.len(), 12);
 }
 
 #[test]
@@ -250,6 +254,36 @@ fn a_save_missing_from_the_report_is_not_called_copied() {
     assert_eq!(panel(&outlook).title, "Falta o resultado de 1 save");
     assert_eq!(outlook.badge("b").unwrap().text, "Sem resultado");
     assert!(!outlook.all_arrived());
+}
+
+#[test]
+fn after_a_sync_equal_depends_on_what_the_phones_said_then() {
+    let mut outlook = finished(
+        vec![
+            compared("a", Verdict::Go(Direction::Send)),
+            compared("b", Verdict::Same),
+        ],
+        vec![result("a", None)],
+    );
+    assert_eq!(panel(&outlook).title, "1 save sincronizado");
+    let Phase::Finished { report, .. } = &mut outlook.phase else {
+        panic!("not finished")
+    };
+    report.others_same = true;
+    assert_eq!(panel(&outlook).title, "Tudo igual nos dois");
+}
+
+#[test]
+fn a_sync_that_did_not_begin_leaves_no_doubt() {
+    let comparisons = vec![compared("a", Verdict::Go(Direction::Receive))];
+    let outlook = outlook(Phase::Stopped {
+        queue: planned(comparisons.clone()).queue(),
+        plan: plan(comparisons),
+        reason: Some("Motivo.".into()),
+    });
+    let support = panel(&outlook).support.unwrap();
+    assert_eq!(support, "Motivo. Nenhum save foi copiado.");
+    assert_eq!(outlook.badge("a").unwrap().text, "Receber");
 }
 
 #[test]

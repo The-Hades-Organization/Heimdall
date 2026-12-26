@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use heimdall_types::{Catalog, Save};
+use heimdall_types::{Catalog, Game, Save};
 use serde::{Deserialize, Serialize};
 
 use crate::ledger::{Record, Records};
@@ -122,6 +122,8 @@ pub fn clean_message(message: &str) -> String {
 pub fn check_catalog(catalog: &Catalog) -> Wire<()> {
     let mut ids = HashSet::new();
     let is_valid = catalog.versions.len() <= MAX_SAVES
+        && catalog.complete.len() <= Game::ALL.len()
+        && catalog.unread.len() <= Game::ALL.len()
         && catalog.versions.iter().all(|version| {
             ids.insert(version.save.id.as_str())
                 && is_valid_save(&version.save)

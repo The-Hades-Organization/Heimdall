@@ -147,7 +147,10 @@ impl<P: Phone> Inner<P> {
         }
         // Until here nothing was copied and the person can try the same plan.
         lock(&self.plan).take_if(|plan| plan.id == plan_id);
-        let mut report = Report::default();
+        let mut report = Report {
+            others_same: meeting.is_same_but_for(&tasks),
+            ..Report::default()
+        };
         for task in tasks {
             let installed = meeting.copy(self, &task).await;
             report.copied.push(Copied {
@@ -268,6 +271,19 @@ impl Planned {
 }
 
 impl<P: Phone> Meeting<P> {
+    fn is_same_but_for(&self, tasks: &[Task]) -> bool {
+        let is_whole = |view: &View| view.catalog().unread.is_empty();
+        let synced = merge(&self.mine, &self.theirs);
+        is_whole(&self.here)
+            && is_whole(&self.there)
+            && plan::compare(&self.here, &self.there, &synced)
+                .iter()
+                .all(|comparison| {
+                    comparison.verdict == Verdict::Same
+                        || tasks.iter().any(|task| task.save_id == comparison.save_id)
+                })
+    }
+
     /// Writes down, on both phones, the saves that are already equal, and forgets
     /// those that neither has.
     async fn agree(&mut self, inner: &Inner<P>) -> Result<()> {

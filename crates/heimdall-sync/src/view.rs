@@ -67,6 +67,11 @@ impl View {
         self.catalog.complete.contains(&game)
     }
 
+    /// The folder is there and could not be read whole.
+    pub fn is_unread(&self, game: Game) -> bool {
+        self.catalog.unread.contains(&game)
+    }
+
     pub fn has_any_of(&self, game: Game) -> bool {
         self.seen.contains(&game)
     }

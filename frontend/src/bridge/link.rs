@@ -96,12 +96,18 @@ pub async fn forget_peer() -> Result<(), String> {
     Ok(call("forget_peer", NoArgs {}, Some(QUICK_MS)).await?)
 }
 
-pub async fn compare() -> Result<Plan, String> {
+/// Unless `may_ask`, a missing permission is just a failure.
+pub async fn compare(may_ask: bool) -> Result<Plan, String> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Args {
+        may_ask: bool,
+    }
     #[cfg(feature = "samples")]
     if !in_app() {
         return crate::samples::sync::compare().await;
     }
-    Ok(call("compare", NoArgs {}, Some(COMPARE_MS)).await?)
+    Ok(call("compare", Args { may_ask }, Some(COMPARE_MS)).await?)
 }
 
 /// No timeout: how long it takes depends on the saves, and the caller watches the events.

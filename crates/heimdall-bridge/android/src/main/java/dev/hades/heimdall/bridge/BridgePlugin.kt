@@ -200,11 +200,16 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
             ?.takeUnless { it.isBlank() }
             ?: Build.MODEL
 
-    /** Resolves once the person allowed it. Before Android 17 there is nothing to ask. */
+    /**
+     * Resolves once the person allowed it, and fails without `ask`. Before Android 17
+     * there is nothing to ask.
+     */
     @Command
     fun allowLocalNetwork(invoke: Invoke) = attempt(invoke) {
         if (localNetworkAllowed()) {
             invoke.resolve()
+        } else if (!invoke.getArgs().getBoolean("ask")) {
+            throw ReadableFailure(NETWORK_DENIED)
         } else {
             requestPermissionForAlias(LOCAL_NETWORK, invoke, "onLocalNetworkAnswer")
         }

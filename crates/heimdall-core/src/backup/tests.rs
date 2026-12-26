@@ -327,19 +327,36 @@ fn going_back_and_forth_keeps_every_other_version() {
             phone.create(WORLD)
         })
         .collect();
-    let (oldest, newest) = (&made[0], &made[KEPT_PER_SAVE - 1]);
-    let ids = phone.ids();
-    for _ in 0..3 {
-        for (target, current, version) in [
-            (oldest, newest, "version 0"),
-            (newest, oldest, &format!("version {}", KEPT_PER_SAVE - 1)),
-        ] {
-            let replaced = phone.restore(target).unwrap().replaced;
-            assert_eq!(replaced.as_ref(), Some(current));
-            assert_eq!(phone.files(WORLDS)["earth.wld"], version);
-            assert_eq!(phone.ids(), ids);
-        }
+    let others = &made[1..KEPT_PER_SAVE - 1];
+    let mut target = made[0].clone();
+    let last = format!("version {}", KEPT_PER_SAVE - 1);
+    for version in ["version 0", &last].repeat(3) {
+        let replaced = phone.restore(&target).unwrap().replaced.unwrap();
+        assert_eq!(phone.files(WORLDS)["earth.wld"], version);
+        let ids = phone.ids();
+        assert_eq!(ids.len(), KEPT_PER_SAVE);
+        assert!(others.iter().all(|id| ids.contains(id)));
+        target = replaced;
     }
+}
+
+#[test]
+fn a_reused_backup_is_not_the_first_to_go() {
+    let phone = Phone::new("backup-reused-is-newest");
+    let main = format!("{WORLDS}/earth.wld");
+    let made: Vec<_> = (0..KEPT_PER_SAVE)
+        .map(|version| {
+            phone.write(&main, &format!("version {version}"));
+            phone.create(WORLD)
+        })
+        .collect();
+    phone.restore(&made[0]).unwrap();
+    let replaced = phone.restore(&made[1]).unwrap().replaced.unwrap();
+    phone.write(&main, "played");
+    phone.create(WORLD);
+    assert!(phone.ids().contains(&replaced));
+    phone.restore(&replaced).unwrap();
+    assert_eq!(phone.files(WORLDS)["earth.wld"], "version 0");
 }
 
 #[test]
@@ -348,10 +365,9 @@ fn restoring_the_version_in_place_still_makes_it_the_newest() {
     phone.write(&format!("{WORLDS}/earth.wld"), "world");
     let id = phone.create(WORLD);
     let replaced = phone.restore(&id).unwrap().replaced;
-    assert_eq!(replaced.as_ref(), Some(&id));
     let main = phone.metadata(&format!("{WORLDS}/earth.wld"));
     assert_eq!(main.modified().unwrap(), now());
-    assert_eq!(phone.ids(), [id]);
+    assert_eq!(phone.ids(), [replaced.unwrap()]);
 }
 
 #[test]
@@ -688,7 +704,7 @@ fn a_second_call_waits_its_turn() {
         assert!(matches!(phone.restore(&id), Err(Failure::Busy)));
         let second = phone.vault(&never_fails).create(WORLD);
         assert!(matches!(second, Err(Failure::Busy)));
-        assert!(phone.ids().contains(&id));
+        assert_eq!(phone.ids().len(), 1);
         Ok(())
     };
     phone.vault(&before).restore(&id).unwrap();
@@ -876,17 +892,26 @@ fn a_reused_backup_survives_a_failure_or_a_death_at_any_step() {
             for at in 0.. {
                 let (phone, id) = scenario.phone("reused", KEPT_PER_SAVE - 2);
                 phone.create(scenario.save_id);
-                let ids = phone.ids();
+                let reused = phone.ids()[0].clone();
+                let others = || {
+                    let mut ids = phone.ids();
+                    assert_eq!(ids.len(), KEPT_PER_SAVE);
+                    // Reusing a backup makes it the newest, with another id.
+                    ids.retain(|other| *other != id && *other < reused);
+                    ids
+                };
+                let before = others();
+                assert_eq!(before.len(), KEPT_PER_SAVE - 2);
                 let (_, stopped) = scenario.run(&phone, &id, |step| step == at, stop);
                 let context = format!("{} at step {at}", scenario.name);
-                assert_eq!(phone.ids(), ids, "{context}");
+                assert_eq!(others(), before, "{context}");
                 assert!(phone.has_backup_of(&scenario.old), "{context}");
                 phone.vault(&never_fails).recover().unwrap();
                 let files = phone.files(scenario.folder);
                 assert!(files == scenario.old || files == scenario.new, "{context}");
                 phone.restore(&id).unwrap();
                 assert_eq!(phone.files(scenario.folder), scenario.new, "{context}");
-                assert_eq!(phone.ids(), ids, "{context}");
+                assert_eq!(others(), before, "{context}");
                 if !stopped {
                     break;
                 }

@@ -269,3 +269,23 @@ async fn pausing_waits_for_the_copy_under_way() {
     let gone = ana.link.compare().await;
     assert_eq!(gone, Err(messages::not_found("Bia")));
 }
+
+#[tokio::test]
+async fn the_report_notices_what_changed_since_the_plan() {
+    let (ana, bia) = pair().await;
+    ana.play(WORLD, "w1");
+    ana.play(FARM, "f1");
+    sync(&ana).await;
+
+    ana.play(FARM, "f2");
+    let plan = ana.link.compare().await.unwrap();
+    let report = ana.link.sync(&plan.id, &[]).await.unwrap();
+    assert!(report.others_same);
+
+    ana.play(FARM, "f3");
+    let plan = ana.link.compare().await.unwrap();
+    bia.play(WORLD, "w2");
+    let report = ana.link.sync(&plan.id, &[]).await.unwrap();
+    assert_eq!(report.copied.len(), 1);
+    assert!(!report.others_same);
+}

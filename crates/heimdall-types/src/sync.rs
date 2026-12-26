@@ -73,6 +73,8 @@ pub enum Conflict {
     BothChanged,
     /// They differ and were never synced, so there is no telling which is newer.
     NeverSynced,
+    /// Only one changed, into something Heimdall cannot read, maybe damaged.
+    Unrecognized,
     /// Synced before and no longer on this phone.
     DeletedHere,
     /// Synced before and no longer on the other phone.
@@ -148,6 +150,8 @@ pub struct Copied {
 #[serde(rename_all = "camelCase", default)]
 pub struct Report {
     pub copied: Vec<Copied>,
+    /// Right before copying, every save left out of the copy was equal on both phones.
+    pub others_same: bool,
 }
 
 /// Name of the Tauri event that carries [`LinkState`].

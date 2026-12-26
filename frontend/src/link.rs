@@ -15,7 +15,7 @@ use crate::text;
 /// Longer than any single step of a copy, on either phone, so silence means nobody will answer.
 const SILENCE_MS: f64 = 600_000.0;
 const SILENCE_CHECK: Duration = Duration::from_secs(20);
-/// Between two saves the other phone may look idle for a moment.
+/// The other phone may start again right after ending.
 const SERVED_AFTER: Duration = Duration::from_secs(4);
 /// An event of this phone's own sync may arrive after its report.
 const ECHO_MS: f64 = 2_000.0;
@@ -38,6 +38,8 @@ pub struct Link {
     synced_at: StoredValue<f64>,
     /// The pairing screen uses the connection, so nothing else may.
     pairing: StoredValue<bool>,
+    /// The last comparison answered, for the answers that still hold in the next one.
+    answered: StoredValue<Option<(Plan, BTreeMap<String, Decision>)>>,
     /// A copy may already be running when the screen appears, so comparing waits to know.
     state_known: StoredValue<bool>,
     compare_when_known: StoredValue<bool>,
@@ -61,6 +63,7 @@ impl Link {
             last_sign: StoredValue::new(0.0),
             synced_at: StoredValue::new(f64::MIN),
             pairing: StoredValue::new(false),
+            answered: StoredValue::new(None),
             state_known: StoredValue::new(false),
             compare_when_known: StoredValue::new(false),
         }
@@ -132,6 +135,12 @@ impl Link {
     }
 
     fn forget_plan(self, phase: Phase) {
+        let decisions = self.decisions.get_untracked();
+        if let Phase::Planned(plan) = self.phase.get_untracked()
+            && !decisions.is_empty()
+        {
+            self.answered.set_value(Some((plan, decisions)));
+        }
         self.decisions.set(BTreeMap::new());
         self.copying.set(Copying::default());
         self.phase.set(phase);
@@ -147,7 +156,8 @@ impl Link {
         }
     }
 
-    pub async fn compare(self) {
+    /// `by_user` allows interrupting the person with a permission request.
+    pub async fn compare(self, by_user: bool) {
         if !self.state_known.get_value() {
             self.compare_when_known.set_value(true);
             return;
@@ -161,13 +171,18 @@ impl Link {
         if self.phase.with_untracked(|p| *p != Phase::Searching) {
             self.forget_plan(Phase::Searching);
         }
-        let plan = bridge::compare().await;
+        let plan = bridge::compare(by_user).await;
         if !self.is_latest(attempt) {
             return;
         }
         self.phase.set(match plan {
             Ok(plan) => {
                 self.know_peer(Some(plan.peer.clone()));
+                if let Some((before, decisions)) =
+                    self.answered.try_update_value(Option::take).flatten()
+                {
+                    self.decisions.set(still_valid(&before, decisions, &plan));
+                }
                 Phase::Planned(plan)
             }
             Err(reason) => Phase::NotCompared {
@@ -215,11 +230,38 @@ impl Link {
         self.know_peer(Some(peer));
     }
 
+    /// A pairing given up at the last moment may have worked.
+    pub async fn check_peer(self) {
+        match bridge::peer().await {
+            Ok(Some(peer)) if self.peer.with_untracked(|p| p.as_ref() != Some(&peer)) => {
+                self.paired_with(peer);
+            }
+            Ok(_) => {}
+            Err(reason) => self.peer_failure.set(Some(reason)),
+        }
+    }
+
     pub fn unpaired(self) {
         self.next_attempt();
         self.forget_plan(Phase::Resting);
         self.know_peer(None);
     }
+}
+
+/// The answers about saves that did not change on either phone.
+fn still_valid(
+    before: &Plan,
+    mut decisions: BTreeMap<String, Decision>,
+    now: &Plan,
+) -> BTreeMap<String, Decision> {
+    decisions.retain(|save_id, _| {
+        let of = |plan: &Plan| {
+            let mut comparisons = plan.comparisons.iter();
+            comparisons.find(|c| c.save_id == *save_id).cloned()
+        };
+        before.peer.id == now.peer.id && of(now).is_some_and(|now| of(before) == Some(now))
+    });
+    decisions
 }
 
 impl App {
@@ -230,7 +272,7 @@ impl App {
             bridge::watch(move |state| self.on_link_state(state)).await;
             link.state_known.set_value(true);
             if link.compare_when_known.get_value() {
-                link.compare().await;
+                link.compare(false).await;
             }
         });
     }
@@ -247,6 +289,7 @@ impl App {
         let attempt = link.next_attempt();
         let choices = link.choices(&plan);
         let plan_id = plan.id.clone();
+        link.answered.set_value(None);
         link.copying.set(Copying::default());
         link.phase.set(Phase::Syncing {
             plan: plan.clone(),
@@ -315,9 +358,10 @@ impl App {
             direction,
             done,
             total,
-        } = state
+        } = state.clone()
         else {
-            if serving {
+            // Connected, it may still be preparing the next save.
+            if serving && matches!(state, LinkState::Idle | LinkState::Searching) {
                 self.end_serving_soon();
             }
             return;

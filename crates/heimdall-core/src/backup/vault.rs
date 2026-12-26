@@ -139,7 +139,13 @@ impl Vault<'_> {
         } = replacement;
         verify(&source, &manifest)?;
         self.require_closed(location.game())?;
-        self.settle(&store, location.game(), Hopeless::Forget)?;
+        // A received save may not be the one in pieces, which would then pass for a good one.
+        let hopeless = if id.is_some() {
+            Hopeless::Forget
+        } else {
+            Hopeless::Leave
+        };
+        self.settle(&store, location.game(), hopeless)?;
 
         let mut spot = Spot::open(self.root, &location).map_err(|error| match error.kind() {
             io::ErrorKind::NotFound => Failure::SavesFolderMissing(location.game()),
@@ -181,15 +187,24 @@ impl Vault<'_> {
             }
             return Err(failure);
         }
+        // An old backup that was reused holds what was replaced last, not first.
+        let renewed = replaced.map(|id| {
+            if is_new_copy {
+                id
+            } else {
+                self.renew(&store, id).unwrap_or(id)
+            }
+        });
         self.prune(
             &store,
             &location,
-            &[id, replaced].into_iter().flatten().collect::<Vec<_>>(),
+            &[id, renewed].into_iter().flatten().collect::<Vec<_>>(),
         );
         Ok(Restored {
             replaced: current
                 .filter(|(_, manifest)| manifest.has_main())
-                .map(|(id, _)| id.to_string()),
+                .and(renewed)
+                .map(|id| id.to_string()),
         })
     }
 
@@ -324,6 +339,15 @@ impl Vault<'_> {
             id = id.max(after.unwrap_or(id));
         }
         Ok(id)
+    }
+
+    /// Makes a backup the newest, for the list and for retention.
+    fn renew(&self, store: &Folder, id: BackupId) -> io::Result<BackupId> {
+        let new = self.next_id(store)?;
+        self.disk.rename(store, &id.to_string(), &new.to_string())?;
+        // Lost in a power cut, it only goes back to its old place.
+        self.disk.sync(store).ok();
+        Ok(new)
     }
 
     /// Failing only leaves more copies than needed, and the next backup tries again.

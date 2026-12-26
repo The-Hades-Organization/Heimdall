@@ -55,7 +55,17 @@ fn decide_between(
         return Verdict::Same;
     }
     let game = mine.save.game;
+    // A damaged file can pass for a newer format. Once both phones have that
+    // format, neither stands out and nothing is asked.
+    let is_doubtful =
+        |from: &Version, to: &Version| from.save.warning.is_some() && to.save.warning.is_none();
     match base {
+        Some(base)
+            if (base == my_print && is_doubtful(theirs, mine))
+                || (base == their_print && is_doubtful(mine, theirs)) =>
+        {
+            Verdict::Ask(Conflict::Unrecognized)
+        }
         Some(base) if base == my_print && here.is_complete(game) => Verdict::Go(Direction::Receive),
         Some(base) if base == my_print => Verdict::Blocked(Obstacle::UnreadableHere),
         Some(base) if base == their_print && there.is_complete(game) => {
@@ -93,11 +103,8 @@ fn decide_alone(
         Verdict::Blocked(unreadable_source)
     } else if !destination.is_complete(game) {
         // It may be there without having been listed.
-        Verdict::Blocked(if destination.has_any_of(game) {
-            unreadable
-        } else {
-            no_folder
-        })
+        let is_there = destination.has_any_of(game) || destination.is_unread(game);
+        Verdict::Blocked(if is_there { unreadable } else { no_folder })
     } else if base.is_some() {
         Verdict::Ask(deleted)
     } else {
@@ -107,7 +114,7 @@ fn decide_alone(
 
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{Catalog, Game, SaveKind};
+    use heimdall_types::{Catalog, Game, SaveKind, Warning};
 
     use super::*;
     use crate::ledger::Record;
@@ -160,7 +167,7 @@ mod tests {
             V::Go(D::Receive) => V::Go(D::Send),
             V::Ask(C::DeletedHere) => V::Ask(C::DeletedThere),
             V::Ask(C::DeletedThere) => V::Ask(C::DeletedHere),
-            V::Ask(same @ (C::BothChanged | C::NeverSynced)) => V::Ask(same),
+            V::Ask(same @ (C::BothChanged | C::NeverSynced | C::Unrecognized)) => V::Ask(same),
             V::Blocked(O::UnreadableHere) => V::Blocked(O::UnreadableThere),
             V::Blocked(O::UnreadableThere) => V::Blocked(O::UnreadableHere),
             V::Blocked(O::NoFolderHere) => V::Blocked(O::NoFolderThere),
@@ -272,6 +279,41 @@ mod tests {
         let plan = compare(&here, &there, &Records::new());
         assert_eq!(plan[0].verdict, Verdict::Blocked(Obstacle::UnreadableThere));
         assert_eq!(plan[1].verdict, Verdict::Go(Direction::Receive));
+    }
+
+    #[test]
+    fn a_folder_that_did_not_open_is_not_a_missing_one() {
+        let here = catalog(Some("a"), true);
+        let there = View::new(Catalog {
+            unread: vec![Game::Terraria],
+            ..Catalog::default()
+        });
+        let plan = compare(&here, &there, &Records::new());
+        assert_eq!(plan[0].verdict, Verdict::Blocked(Obstacle::UnreadableThere));
+    }
+
+    #[test]
+    fn an_unrecognized_version_never_replaces_a_known_one_by_itself() {
+        let side = |print, warning| {
+            let mut version = version(ID, print);
+            version.save.warning = warning;
+            View::new(Catalog {
+                versions: vec![version],
+                complete: vec![Game::Terraria],
+                unread: vec![],
+            })
+        };
+        let odd = Some(Warning::UnknownFormat);
+        let verdict =
+            |here: &View, there: &View| compare(here, there, &synced(Some("a")))[0].verdict;
+        let (good, changed) = (side("a", None), side("b", odd));
+        let ask = Verdict::Ask(Conflict::Unrecognized);
+        assert_eq!(verdict(&good, &changed), ask);
+        assert_eq!(verdict(&changed, &good), ask);
+        // The game was updated on both phones.
+        let receive = Verdict::Go(Direction::Receive);
+        assert_eq!(verdict(&side("a", odd), &changed), receive);
+        assert_eq!(verdict(&side("a", odd), &side("b", None)), receive);
     }
 
     #[test]

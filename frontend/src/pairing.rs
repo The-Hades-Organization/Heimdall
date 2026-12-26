@@ -184,6 +184,7 @@ pub fn Pairing() -> impl IntoView {
         }
         spawn_local(async move {
             bridge::cancel_link().await;
+            app.link.check_peer().await;
             app.link.set_pairing(false);
             // The search for the phone already paired had stopped for this screen.
             app.reload(false);

@@ -37,11 +37,12 @@ pub enum Phase {
         queue: Queue,
         report: Report,
     },
-    /// It ended without a report, so any save of the queue may have been copied.
+    /// It ended without a report.
     Stopped {
         plan: Plan,
         queue: Queue,
-        /// `None` when nothing understandable came back.
+        /// Why it did not even begin to copy. `None` when nothing understandable came
+        /// back, so any save of the queue may have been copied.
         reason: Option<String>,
     },
     /// A copy without a plan here: the other phone started it, or this screen was recreated.
@@ -283,7 +284,7 @@ impl Outlook {
         }
     }
 
-    /// Both phones are in touch, as far as this one knows.
+    /// The other phone answered, though the connection only lasts while it is used.
     pub fn is_linked(&self) -> bool {
         self.plan().is_some() || matches!(self.phase, Phase::Serving | Phase::Served)
     }
@@ -399,7 +400,11 @@ impl Outlook {
                     });
                 }
             }
-            Phase::Stopped { queue, .. } if queued(queue).is_some() => {
+            Phase::Stopped {
+                queue,
+                reason: None,
+                ..
+            } if queued(queue).is_some() => {
                 return Some(Badge::new(
                     BadgeTone::Question,
                     Mark::Icon(Icon::Help),
@@ -428,9 +433,9 @@ impl Outlook {
             Verdict::Ask(_) if self.decision(&comparison.save_id) == Some(Decision::Leave) => {
                 Badge::quiet("Fica como está")
             }
-            Verdict::Ask(Conflict::BothChanged | Conflict::NeverSynced) => {
-                question("Escolher versão")
-            }
+            Verdict::Ask(
+                Conflict::BothChanged | Conflict::NeverSynced | Conflict::Unrecognized,
+            ) => question("Escolher versão"),
             Verdict::Ask(Conflict::DeletedHere) => question("Apagado neste celular"),
             Verdict::Ask(Conflict::DeletedThere) => question("Apagado no outro"),
             Verdict::Blocked(obstacle) => match obstacle {
@@ -550,8 +555,8 @@ impl Outlook {
                 report,
             } => self.finished_panel(plan, queue, report, all_read),
             Phase::Stopped { reason, .. } => match reason {
-                Some(reason) => Panel::new(Tone::Failure, "A sincronização parou")
-                    .with_support(format!("{reason} {CHECK_BEFORE_PLAYING}"))
+                Some(reason) => Panel::new(Tone::Failure, "A sincronização não começou")
+                    .with_support(format!("{reason} Nenhum save foi copiado."))
                     .with_actions(PanelAction::Verify, None),
                 None => Panel::new(Tone::Attention, "Sem resposta da sincronização")
                     .with_support(format!(
@@ -704,6 +709,11 @@ impl Outlook {
                 "Cada celular tem uma versão diferente.".to_owned(),
                 PanelAction::CompareVersions,
             ),
+            Conflict::Unrecognized => (
+                format!("Qual {name} vale?"),
+                "O Heimdall não reconhece a versão que mudou.".to_owned(),
+                PanelAction::CompareVersions,
+            ),
             Conflict::DeletedHere => (
                 format!("Receber {name} de novo?"),
                 format!("Não está mais neste celular, só no {peer}."),
@@ -772,12 +782,7 @@ impl Outlook {
             self.comparison(id)
                 .is_some_and(|c| destination(c, *direction).is_some())
         });
-        let everything = all_read
-            && plan.unread_there.is_empty()
-            && plan
-                .comparisons
-                .iter()
-                .all(|c| c.verdict == Verdict::Same || self.direction(c).is_some());
+        let everything = all_read && report.others_same;
         let title = match (everything, arrived) {
             (true, _) => "Tudo igual nos dois".into(),
             (false, 1) => "1 save sincronizado".into(),
@@ -858,9 +863,14 @@ impl Outlook {
                     tell(lead, Body::Facts)
                 }
             }
-            Verdict::Ask(conflict @ (Conflict::BothChanged | Conflict::NeverSynced)) => {
+            Verdict::Ask(
+                conflict @ (Conflict::BothChanged | Conflict::NeverSynced | Conflict::Unrecognized),
+            ) => {
                 let origin = match conflict {
                     Conflict::NeverSynced => "Estas versões nunca foram sincronizadas. ",
+                    Conflict::Unrecognized => {
+                        "O Heimdall não reconhece a versão que mudou, e ela pode estar danificada. "
+                    }
                     _ => "",
                 };
                 let body = if planned {
@@ -935,7 +945,12 @@ impl Outlook {
     fn result_story(&self, comparison: &Comparison, save: &Save) -> Option<Story> {
         let (queue, report) = match &self.phase {
             Phase::Finished { queue, report, .. } => (queue, Some(report)),
-            Phase::Stopped { queue, .. } => (queue, None),
+            // With a reason, nothing had been copied yet.
+            Phase::Stopped {
+                queue,
+                reason: None,
+                ..
+            } => (queue, None),
             _ => return None,
         };
         let id = &comparison.save_id;

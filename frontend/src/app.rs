@@ -281,7 +281,7 @@ impl App {
             self.in_progress.set(false);
             self.busy.set(false);
             if compare && ready && self.failure.with_untracked(Option::is_none) {
-                spawn_local(self.link.compare());
+                spawn_local(self.link.compare(by_user));
             } else if compare {
                 self.link.give_up_comparison();
             }

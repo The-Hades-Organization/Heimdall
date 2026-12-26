@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use heimdall_types::{
     Choice, Comparison, Conflict, Copied, Details, Direction, Game, Invitation, LinkState,
-    Obstacle, Peer, Plan, Report, Save, SaveKind, Season, Verdict,
+    Obstacle, Peer, Plan, Report, Save, SaveKind, Season, Verdict, Warning,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -136,7 +136,10 @@ pub async fn scan_invitation() -> Result<Option<Peer>, String> {
 pub fn sheet_of(scene: &str) -> Option<&'static str> {
     Some(match scene {
         "sync-sheet-send" => "cambuca",
-        "sync-sheet-receive" | "sync-sheet-blocked" | "sync-sheet-one-side" => "vale",
+        "sync-sheet-receive"
+        | "sync-sheet-blocked"
+        | "sync-sheet-one-side"
+        | "sync-unrecognized-sheet" => "vale",
         "sync-sheet-same" => "pipoca",
         "sync-conflict-sheet"
         | "sync-conflict-picked"
@@ -346,6 +349,13 @@ fn comparisons(scene: &str) -> Vec<Comparison> {
             change("ravena", &ask(Conflict::BothChanged));
         }
         "sync-never" | "sync-never-sheet" => change("cambuca", &ask(Conflict::NeverSynced)),
+        "sync-unrecognized" | "sync-unrecognized-sheet" => change("vale", &|c| {
+            c.verdict = Verdict::Ask(Conflict::Unrecognized);
+            if let Some(save) = &mut c.there {
+                save.warning = Some(Warning::UnknownFormat);
+                save.details = None;
+            }
+        }),
         "sync-hidden-difference" => change("cambuca", &|c| {
             c.verdict = Verdict::Ask(Conflict::BothChanged);
             c.there.clone_from(&c.here);
@@ -433,9 +443,7 @@ pub async fn sync(_plan_id: String, choices: Vec<Choice>) -> Result<Report, Sync
     }
     match scene.as_str() {
         "sync-stopped" => {
-            return Err(SyncFailure::Said(
-                "A conexão com o Moto da sala caiu.".into(),
-            ));
+            return Err(SyncFailure::Said("Não achei o Moto da sala.".into()));
         }
         "sync-no-answer" => return Err(SyncFailure::Unknown),
         "sync-missing" => {
@@ -452,7 +460,12 @@ pub async fn sync(_plan_id: String, choices: Vec<Choice>) -> Result<Report, Sync
         }
         _ => None,
     };
+    let is_queued = |c: &Comparison| queue.iter().any(|(id, ..)| *id == c.save_id);
     Ok(Report {
+        others_same: scene != "sync-unread"
+            && comparisons(&scene)
+                .iter()
+                .all(|c| c.verdict == Verdict::Same || is_queued(c)),
         copied: queue
             .into_iter()
             .map(|(save_id, _, direction)| {

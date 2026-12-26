@@ -97,9 +97,13 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 
 /// From Android 17 on, the person has to allow it. Asked only when they want to
 /// reach the other phone, never on opening the app.
-async fn allow_local_network(app: &AppHandle) -> Result<()> {
+///
+/// Unless `may_ask`, it only checks. Asking takes the app off the screen for a
+/// moment, and coming back compares again, so that comparison must not ask.
+async fn allow_local_network(app: &AppHandle, may_ask: bool) -> Result<()> {
     let bridge = app.state::<Bridge<Wry>>();
-    Ok(bridge.call("allowLocalNetwork", ()).await?)
+    let payload = serde_json::json!({ "ask": may_ask });
+    Ok(bridge.call("allowLocalNetwork", payload).await?)
 }
 
 /// The last state emitted, for an interface that was not there to hear it.
@@ -116,7 +120,7 @@ pub async fn peer(app: AppHandle, connection: State<'_, Connection>) -> Result<O
 #[tauri::command]
 pub async fn invite(app: AppHandle, connection: State<'_, Connection>) -> Result<Invitation> {
     let _cover = connection.presence.cover();
-    allow_local_network(&app).await?;
+    allow_local_network(&app, true).await?;
     connection.link(&app).await?.invite().await
 }
 
@@ -140,7 +144,7 @@ pub async fn scan_invitation(
     connection: State<'_, Connection>,
 ) -> Result<Option<Peer>> {
     let _cover = connection.presence.cover();
-    allow_local_network(&app).await?;
+    allow_local_network(&app, true).await?;
     let scanned: Scanned = app.state::<Bridge<Wry>>().call("scan", ()).await?;
     match scanned.text {
         Some(text) => connection.link(&app).await?.accept(&text).await.map(Some),
@@ -160,9 +164,13 @@ pub async fn forget_peer(app: AppHandle, connection: State<'_, Connection>) -> R
 }
 
 #[tauri::command]
-pub async fn compare(app: AppHandle, connection: State<'_, Connection>) -> Result<Plan> {
+pub async fn compare(
+    app: AppHandle,
+    connection: State<'_, Connection>,
+    may_ask: bool,
+) -> Result<Plan> {
     let _cover = connection.presence.cover();
-    allow_local_network(&app).await?;
+    allow_local_network(&app, may_ask).await?;
     connection.link(&app).await?.compare().await
 }
 

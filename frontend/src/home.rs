@@ -25,7 +25,7 @@ pub fn Home() -> impl IntoView {
             let outlook = outlook.as_ref()?;
             outlook
                 .is_linked()
-                .then(|| format!("Ligado ao {}", outlook.peer))
+                .then(|| format!("Pareado com o {}", outlook.peer))
         })
     });
     let read_at = move || {
