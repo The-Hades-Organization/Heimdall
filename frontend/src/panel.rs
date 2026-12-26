@@ -77,6 +77,22 @@ impl PanelAction {
         .into()
     }
 
+    /// A tap outside the app compares and at most copies. For anything else a button
+    /// there would only open the app, which its body already does.
+    pub fn works_outside(self) -> bool {
+        match self {
+            Self::Refresh
+            | Self::Retry
+            | Self::Search
+            | Self::Verify
+            | Self::Sync
+            | Self::SyncOthers(_)
+            | Self::CompareVersions
+            | Self::Decide => true,
+            Self::OpenShizuku | Self::HowToFix | Self::Pair | Self::HowToConnect => false,
+        }
+    }
+
     pub fn icon(self) -> Icon {
         match self {
             Self::Refresh | Self::Search | Self::Verify => Icon::Refresh,

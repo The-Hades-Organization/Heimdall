@@ -19,7 +19,10 @@ pub fn of_panel(panel: &Panel, seen_at: u64) -> Option<Glance> {
         },
         title: panel.title.clone(),
         support: panel.support.clone(),
-        action: panel.primary.map(PanelAction::label),
+        action: panel
+            .primary
+            .filter(|action| action.works_outside())
+            .map(PanelAction::label),
         short: panel.short.clone(),
         is_question: panel.is_question(),
         seen_at,
@@ -165,6 +168,17 @@ mod tests {
         let panel = panel::panel(Some(&Status::default()), Some(&snapshot), None);
         assert!(panel.whole_support().is_some());
         assert_eq!(of_panel(&panel, 1).unwrap().support, None);
+    }
+
+    #[test]
+    fn only_what_a_shortcut_does_gets_a_button() {
+        let stopped = panel::panel(Some(&Status::default()), None, None);
+        assert_eq!(stopped.primary, Some(PanelAction::OpenShizuku));
+        assert_eq!(of_panel(&stopped, 1).unwrap().action, None);
+        let alone = Panel::new(Tone::Neutral, "a", "a").with_actions(PanelAction::Pair, None);
+        assert_eq!(of_panel(&alone, 1).unwrap().action, None);
+        let same = of_panel(&planned(&[Verdict::Same]), 1).unwrap();
+        assert_eq!(same.action.as_deref(), Some("Verificar de novo"));
     }
 
     #[test]

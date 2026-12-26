@@ -173,11 +173,17 @@ pub fn stage(app: App, scene: &str) {
         }
         "sync-serving" => serve(false),
         "sync-served" => serve(true),
+        "sync-served-tapped" => {
+            serve(true);
+            super::shortcuts::tap_later();
+        }
         "sync-copying"
         | "sync-copying-collapsed"
         | "sync-long-copying"
         | "sync-preparing"
         | "sync-stopped"
+        | "sync-turn"
+        | "sync-turn-stopped"
         | "sync-no-answer"
         | "sync-done"
         | "sync-partial"
@@ -228,17 +234,18 @@ pub fn click(selector: &'static str, index: u32) {
 fn serve(until_the_end: bool) {
     spawn_local(async move {
         for done in 1..=if until_the_end { 10 } else { 6 } {
-            emit(step("vale", "Vale Torto", Direction::Receive, done));
+            emit(step(false, "vale", "Vale Torto", Direction::Receive, done));
             sleep(50).await;
         }
         if until_the_end {
-            emit(LinkState::Connected { peer: the_peer() });
+            emit(LinkState::Idle);
         }
     });
 }
 
-fn step(id: &str, name: &str, direction: Direction, tenths: u64) -> LinkState {
+fn step(leads: bool, id: &str, name: &str, direction: Direction, tenths: u64) -> LinkState {
     LinkState::Copying {
+        leads,
         save_id: id.into(),
         name: name.into(),
         direction,
@@ -466,9 +473,21 @@ pub async fn sync(_plan_id: String, choices: Vec<Choice>) -> Result<Report, Sync
     if scene == "sync-preparing" {
         sleep(FOREVER).await;
     }
+    if scene.starts_with("sync-turn") {
+        // The other person tapped first, about a save that is not in this queue.
+        for tenths in 1..=6 {
+            emit(step(false, "pipoca", "Pipoca", Direction::Receive, tenths));
+            sleep(30).await;
+        }
+        if scene == "sync-turn" {
+            sleep(FOREVER).await;
+        }
+        emit(LinkState::Searching);
+        return Err(SyncFailure::Said("Não achei o Moto da sala.".into()));
+    }
     for (n, (id, name, direction)) in queue.iter().enumerate() {
         for tenths in 1..=10 {
-            emit(step(id, name, *direction, tenths));
+            emit(step(true, id, name, *direction, tenths));
             let paused = scene.contains("copying") && n == 1 && tenths == 6;
             sleep(if paused { FOREVER } else { 30 }).await;
         }

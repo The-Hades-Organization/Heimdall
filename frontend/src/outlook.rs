@@ -67,6 +67,10 @@ pub struct Copying {
     /// Saves whose turn is over. Only the report tells how they ended.
     pub passed: Vec<String>,
     pub current: Option<CopyStep>,
+    /// What the other phone copies while the sync of this one waits for its turn.
+    pub theirs: Option<CopyStep>,
+    /// The other phone copied something during the sync of this one.
+    pub has_served: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,7 +83,19 @@ pub struct CopyStep {
 }
 
 impl Copying {
+    /// It takes no turn from the queue of this phone.
+    pub fn serve(&mut self, step: CopyStep) {
+        self.theirs = Some(step);
+        self.has_served = true;
+    }
+
+    /// The save on the move, whoever leads.
+    fn on_the_move(&self) -> Option<&CopyStep> {
+        self.theirs.as_ref().or(self.current.as_ref())
+    }
+
     pub fn advance(&mut self, step: CopyStep) {
+        self.theirs = None;
         if let Some(before) = self.current.take()
             && before.save_id != step.save_id
             && !self.passed.contains(&before.save_id)
@@ -393,32 +409,29 @@ impl Outlook {
     }
 
     pub fn badge(&self, id: &str) -> Option<Badge> {
+        if matches!(self.phase, Phase::Serving | Phase::Syncing { .. })
+            && let Some(step) = self.copying.on_the_move()
+            && step.save_id == id
+        {
+            return Some(Badge::new(
+                BadgeTone::Moving,
+                Mark::Spinner,
+                copying_label(step.direction),
+            ));
+        }
         if self.phase == Phase::Serving {
-            let step = self.copying.current.as_ref()?;
-            return (step.save_id == id).then(|| {
-                Badge::new(
-                    BadgeTone::Moving,
-                    Mark::Spinner,
-                    copying_label(step.direction),
-                )
-            });
+            return None;
         }
         let comparison = self.comparison(id)?;
         let queued = |queue: &Queue| queue.iter().find(|(q, _)| q == id).map(|(_, d)| *d);
         match &self.phase {
             Phase::Syncing { queue, .. } if queued(queue).is_some() => {
-                let step = self.copying.current.as_ref();
-                return Some(match step.filter(|s| s.save_id == id) {
-                    Some(step) => Badge::new(
-                        BadgeTone::Moving,
-                        Mark::Spinner,
-                        copying_label(step.direction),
-                    ),
-                    None if self.copying.passed.iter().any(|p| p == id) => {
-                        Badge::quiet("Conferindo")
-                    }
-                    None => Badge::quiet("Na fila"),
-                });
+                let has_passed = self.copying.passed.iter().any(|p| p == id);
+                return Some(Badge::quiet(if has_passed {
+                    "Conferindo"
+                } else {
+                    "Na fila"
+                }));
             }
             Phase::Finished { queue, report, .. } => {
                 if let Some(direction) = queued(queue) {
@@ -502,7 +515,7 @@ impl Outlook {
 
     /// What a collapsed game says, or `None` when nothing was compared.
     pub fn summary(&self, saves: &[Save]) -> Option<(BadgeTone, String)> {
-        if let Some(step) = &self.copying.current
+        if let Some(step) = self.copying.on_the_move()
             && matches!(self.phase, Phase::Syncing { .. } | Phase::Serving)
             && let Some(save) = saves.iter().find(|s| s.id == step.save_id)
         {
@@ -569,7 +582,10 @@ impl Outlook {
     pub fn panel(&self, base: Panel, readable: bool, all_read: bool) -> Panel {
         let peer = &self.peer;
         match &self.phase {
-            Phase::Syncing { queue, .. } => return self.copying_panel(Some(queue.len())),
+            Phase::Syncing { queue, .. } => {
+                let is_ours = self.copying.theirs.is_none();
+                return self.copying_panel(is_ours.then_some(queue.len()));
+            }
             Phase::Serving => return self.copying_panel(None),
             _ if !readable || base.shape.is_some() => return base,
             _ => {}
@@ -603,7 +619,11 @@ impl Outlook {
             Phase::Stopped { reason, .. } => match reason {
                 Some(reason) => {
                     Panel::new(Tone::Failure, "A sincronização não começou", "Não começou")
-                        .with_support(format!("{reason} Nenhum save foi copiado."))
+                        .with_support(if self.copying.has_served {
+                            reason.clone()
+                        } else {
+                            format!("{reason} Nenhum save foi copiado.")
+                        })
                         .with_actions(PanelAction::Verify, None)
                 }
                 None => Panel::new(
@@ -623,7 +643,8 @@ impl Outlook {
     }
 
     fn copying_panel(&self, count: Option<usize>) -> Panel {
-        let title = match &self.copying.current {
+        let step = self.copying.on_the_move();
+        let title = match step {
             Some(step) => {
                 let name = self
                     .comparison(&step.save_id)
@@ -634,25 +655,20 @@ impl Outlook {
             }
             None => "Preparando os saves".into(),
         };
-        let part = self.copying.current.as_ref().map_or(0.0, |step| {
+        let part = step.map_or(0.0, |step| {
             if step.total == 0 {
                 0.0
             } else {
                 (step.done as f64 / step.total as f64).min(1.0)
             }
         });
-        let bytes = self
-            .copying
-            .current
-            .as_ref()
-            .filter(|step| step.total > 0)
-            .map(|step| {
-                format!(
-                    "{} de {}",
-                    text::size(step.done.min(step.total)),
-                    text::size(step.total)
-                )
-            });
+        let bytes = step.filter(|step| step.total > 0).map(|step| {
+            format!(
+                "{} de {}",
+                text::size(step.done.min(step.total)),
+                text::size(step.total)
+            )
+        });
         let passed = self.copying.passed.len();
         let (fraction, position) = match count {
             Some(count) if count > 0 => (
@@ -889,6 +905,22 @@ impl Outlook {
         }
     }
 
+    /// A sync that failed, or whose result nobody knows, is not over until the person
+    /// does something about it.
+    pub fn is_unresolved(&self) -> bool {
+        match &self.phase {
+            Phase::Finished { .. } => !self.all_arrived(),
+            Phase::Stopped { .. } => true,
+            Phase::Resting
+            | Phase::Searching
+            | Phase::NotCompared { .. }
+            | Phase::Planned(_)
+            | Phase::Syncing { .. }
+            | Phase::Serving
+            | Phase::Served => false,
+        }
+    }
+
     /// What replacing means for the version that loses.
     pub fn consequence(&self, direction: Direction) -> String {
         match direction {
@@ -1085,6 +1117,10 @@ impl Outlook {
 
 /// The version saved last, when both dates are known and differ. It decides nothing.
 pub fn newest(comparison: &Comparison) -> Option<Direction> {
+    // It would speak for the very version in doubt: a restored backup is written last.
+    if comparison.verdict == Verdict::Ask(Conflict::WentBack) {
+        return None;
+    }
     let here = comparison.here.as_ref()?.saved_at;
     let there = comparison.there.as_ref()?.saved_at;
     if here == 0 || there == 0 || here == there {

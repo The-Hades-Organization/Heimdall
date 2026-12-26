@@ -49,10 +49,11 @@ impl App {
         if untrack(|| self.is_busy_elsewhere()) {
             return;
         }
+        self.link.leave_served_copy();
         self.go_home();
         if document().hidden() {
             self.tap.set_value(Tap::Waiting);
-        } else if self.has_just_returned() && untrack(|| self.is_looking()) {
+        } else if self.is_comparing_on_return() {
             // Opening the app already started the comparison that the tap asks for.
             self.tap.set_value(Tap::Comparing);
         } else {
@@ -67,7 +68,7 @@ impl App {
 
     /// Something that a shortcut must not interrupt, or nothing to compare with.
     fn is_busy_elsewhere(self) -> bool {
-        self.link.is_copying()
+        (self.link.is_copying() && !self.link.has_served())
             || self.link.is_unpaired()
             || self.in_setup()
             || self.layers.with(|layers| {
@@ -150,6 +151,14 @@ impl Shortcut {
         }
     }
 
+    /// As a masculine noun.
+    fn name(self) -> &'static str {
+        match self {
+            Self::Tile => "Botão das Configurações rápidas",
+            Self::Widget => "Widget",
+        }
+    }
+
     fn icon(self) -> Icon {
         match self {
             Self::Tile => Icon::Tile,
@@ -197,6 +206,7 @@ type Found = RwSignal<Option<Option<Shortcuts>>>;
 pub fn ShortcutsSheet() -> impl IntoView {
     let found: Found = RwSignal::new(None);
     let answer = RwSignal::new(None::<String>);
+    let added = RwSignal::new(None::<Shortcut>);
     let look = move || {
         spawn_local(async move {
             let now = bridge::shortcuts().await;
@@ -225,14 +235,20 @@ pub fn ShortcutsSheet() -> impl IntoView {
             <div class="content">
                 <h2 class="headline-small">"Sincronizar com um toque"</h2>
                 <p class="body-large lead">
-                    "O atalho abre o Heimdall e compara os saves. Deixe o Heimdall aberto também no outro celular."
+                    "O atalho abre o Heimdall, compara os saves e copia se não houver nada a escolher. Deixe o Heimdall aberto também no outro celular."
                 </p>
                 <ul class="kept shortcuts">
                     {[Shortcut::Tile, Shortcut::Widget]
-                        .map(|shortcut| view! { <Row shortcut found answer /> })
+                        .map(|shortcut| view! { <Row shortcut found answer added /> })
                         .collect_view()}
                 </ul>
                 <div role="status">
+                    // The row shows it; this is for TalkBack.
+                    {move || {
+                        added
+                            .get()
+                            .map(|s| view! { <p class="sr-only">{format!("{} adicionado", s.name())}</p> })
+                    }}
                     {move || answer.get().map(|answer| view! { <p class="body-medium answer">{answer}</p> })}
                 </div>
             </div>
@@ -241,9 +257,21 @@ pub fn ShortcutsSheet() -> impl IntoView {
 }
 
 #[component]
-fn Row(shortcut: Shortcut, found: Found, answer: RwSignal<Option<String>>) -> impl IntoView {
+fn Row(
+    shortcut: Shortcut,
+    found: Found,
+    answer: RwSignal<Option<String>>,
+    added: RwSignal<Option<Shortcut>>,
+) -> impl IntoView {
     let asking = RwSignal::new(false);
     let is_there = Memo::new(move |_| found.get().map(|found| shortcut.is_there(found)));
+    Effect::new(move |before: Option<Option<bool>>| {
+        let now = is_there.get();
+        if before == Some(Some(false)) && now == Some(true) {
+            added.set(Some(shortcut));
+        }
+        now
+    });
     let can_add = move || is_there.get() == Some(false) && !asking.get();
     let add = move |_| {
         if !untrack(can_add) {
@@ -252,17 +280,23 @@ fn Row(shortcut: Shortcut, found: Found, answer: RwSignal<Option<String>>) -> im
         asking.set(true);
         answer.set(None);
         spawn_local(async move {
-            let added = shortcut.add().await;
+            let reply = shortcut.add().await;
             let now = bridge::shortcuts().await;
             // All of these are gone once the sheet closes.
             asking.try_set(false);
             found.try_set(Some(now));
-            answer.try_set(shortcut.answer(added));
+            answer.try_set(shortcut.answer(reply));
         });
     };
     let action = move || {
         if asking.get() {
-            return Some(view! { <i class="spinner"></i> }.into_any());
+            return Some(
+                view! {
+                    <i class="spinner"></i>
+                    <span class="sr-only">"Esperando a resposta do Android"</span>
+                }
+                .into_any(),
+            );
         }
         let (icon, label) = match is_there.get()? {
             true => (Icon::Check, "Adicionado"),

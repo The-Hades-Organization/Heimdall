@@ -505,3 +505,66 @@ fn reasons_that_differ_send_the_person_to_the_list() {
     assert_eq!(panel.support.as_deref(), Some("O outro chegou."));
     assert_eq!(panel.list_note.as_deref(), Some(SEE_EACH_REASON));
 }
+
+#[test]
+fn the_other_phone_copying_first_takes_no_turn_from_the_queue() {
+    let go = |id| compared(id, Verdict::Go(Direction::Send));
+    let comparisons = vec![go("a"), go("b"), compared("c", Verdict::Same)];
+    let mut outlook = outlook(Phase::Syncing {
+        queue: planned(comparisons.clone()).queue(),
+        plan: plan(comparisons.clone()),
+    });
+    let step = |id: &str| CopyStep {
+        save_id: id.into(),
+        name: id.into(),
+        direction: Direction::Receive,
+        done: 50,
+        total: 100,
+    };
+    outlook.copying.serve(step("c"));
+    let theirs = panel(&outlook);
+    assert_eq!(theirs.title, "Recebendo C");
+    assert_eq!(theirs.progress.unwrap().position, None);
+    assert_eq!(outlook.badge("c").unwrap().text, "Recebendo");
+    assert_eq!(outlook.badge("a").unwrap().text, "Na fila");
+    outlook.copying.advance(step("a"));
+    let ours = panel(&outlook).progress.unwrap();
+    assert_eq!(ours.position.as_deref(), Some("1 de 2"));
+    assert!(outlook.copying.passed.is_empty());
+
+    outlook.phase = Phase::Stopped {
+        plan: plan(comparisons),
+        queue: vec![],
+        reason: Some("Motivo.".into()),
+    };
+    assert_eq!(panel(&outlook).support.as_deref(), Some("Motivo."));
+}
+
+#[test]
+fn a_bad_or_unknown_result_waits_for_the_person() {
+    let go = |id| compared(id, Verdict::Go(Direction::Send));
+    let both = || vec![go("a"), go("b")];
+    let good = finished(both(), vec![result("a", None), result("b", None)]);
+    assert!(!good.is_unresolved());
+    let missing = finished(both(), vec![result("a", None)]);
+    let failed = finished(
+        both(),
+        vec![result("a", None), result("b", Some("Motivo."))],
+    );
+    assert!(missing.is_unresolved() && failed.is_unresolved());
+    for reason in [None, Some("Motivo.".to_owned())] {
+        let stopped = Phase::Stopped {
+            plan: plan(both()),
+            queue: vec![],
+            reason,
+        };
+        assert!(outlook(stopped).is_unresolved());
+    }
+    assert!(!planned(both()).is_unresolved());
+}
+
+#[test]
+fn a_version_in_doubt_is_not_called_the_newest() {
+    let comparison = compared("a", Verdict::Ask(Conflict::WentBack));
+    assert_eq!(newest(&comparison), None);
+}

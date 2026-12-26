@@ -36,6 +36,8 @@ pub struct Link {
     /// Of a comparison or a sync; an older answer changes nothing.
     attempt: StoredValue<u32>,
     last_sign: StoredValue<f64>,
+    /// The connection is at rest, as far as the last state says.
+    is_idle: StoredValue<bool>,
     synced_at: StoredValue<f64>,
     /// The pairing screen uses the connection, so nothing else may.
     pairing: StoredValue<bool>,
@@ -58,6 +60,7 @@ impl Link {
             reached: StoredValue::new(false),
             attempt: StoredValue::new(0),
             last_sign: StoredValue::new(0.0),
+            is_idle: StoredValue::new(true),
             synced_at: StoredValue::new(f64::MIN),
             pairing: StoredValue::new(false),
             answered: StoredValue::new(None),
@@ -139,6 +142,18 @@ impl Link {
         self.peer.with_untracked(Option::is_some)
             && !untrack(|| self.is_copying())
             && !self.pairing.get_value()
+    }
+
+    /// The other phone is done, but the screen still waits to see whether it starts again.
+    pub fn has_served(self) -> bool {
+        self.is_idle.get_value() && self.phase.with(|phase| *phase == Phase::Serving)
+    }
+
+    /// A tap does not wait for that.
+    pub fn leave_served_copy(self) {
+        if untrack(|| self.has_served()) {
+            self.forget_plan(Phase::Served);
+        }
     }
 
     fn forget_plan(self, phase: Phase) {
@@ -367,18 +382,23 @@ impl App {
         ) {
             link.reached.set_value(true);
         }
+        let is_idle = matches!(state, LinkState::Idle | LinkState::Searching);
+        link.is_idle.set_value(is_idle);
         let serving = link.phase.with_untracked(|phase| *phase == Phase::Serving);
         let LinkState::Copying {
+            leads,
             save_id,
             name,
             direction,
             done,
             total,
-        } = state.clone()
+        } = state
         else {
             // Connected, it may still be preparing the next save.
-            if serving && matches!(state, LinkState::Idle | LinkState::Searching) {
+            if serving && is_idle {
                 self.end_serving_soon();
+            } else if is_idle && link.copying.with_untracked(|c| c.theirs.is_some()) {
+                link.copying.update(|copying| copying.theirs = None);
             }
             return;
         };
@@ -393,7 +413,7 @@ impl App {
             return;
         }
         if !ours && !serving {
-            if instant() - link.synced_at.get_value() < ECHO_MS {
+            if leads && instant() - link.synced_at.get_value() < ECHO_MS {
                 return;
             }
             let attempt = link.next_attempt();
@@ -403,13 +423,18 @@ impl App {
             self.watch_silence(attempt);
         }
         link.copying.update(|copying| {
-            copying.advance(CopyStep {
+            let step = CopyStep {
                 save_id,
                 name,
                 direction,
                 done,
                 total,
-            });
+            };
+            if ours && !leads {
+                copying.serve(step);
+            } else {
+                copying.advance(step);
+            }
         });
     }
 

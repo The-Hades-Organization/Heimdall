@@ -24,11 +24,9 @@ use crate::{bridge, clock, storage};
 
 /// Before this, an automatic reload changes nothing on screen.
 const SLOW_READ: Duration = Duration::from_millis(400);
-/// `visibilitychange` and `focus` arrive together when returning to the app.
-const SAME_RETURN_MS: f64 = 500.0;
 /// Opening the app and learning that a shortcut opened it take less than this.
 const RETURN_MS: f64 = 5_000.0;
-/// How long the result of a copy that ended off screen waits for the person before it
+/// How long the good result of a copy that ended off screen waits for the person before it
 /// needs a new comparison.
 const UNSEEN_RESULT_MS: u64 = 60_000;
 /// If the request only opened a dialog, the app never hides and no event signals the return.
@@ -116,6 +114,11 @@ pub struct App {
     in_progress: RwSignal<bool>,
     request: StoredValue<u32>,
     returned_at: StoredValue<f64>,
+    /// The app left the screen, or lost the focus to a dialog of Android, since the last
+    /// return. `focus` may come long after `visibilitychange`, in the same return.
+    has_left: StoredValue<bool>,
+    /// The read under way, or the last one, leads to a comparison.
+    leads_to_comparison: StoredValue<bool>,
     /// The permission dialog was answered; the next status tells how.
     permission_answered: StoredValue<bool>,
     /// History answers later, so a double tap could go back twice.
@@ -158,6 +161,8 @@ impl App {
             in_progress: RwSignal::new(false),
             request: StoredValue::new(0),
             returned_at: StoredValue::new(f64::MIN),
+            has_left: StoredValue::new(true),
+            leads_to_comparison: StoredValue::new(false),
             permission_answered: StoredValue::new(false),
             going_back: StoredValue::new(false),
         }
@@ -284,6 +289,7 @@ impl App {
     fn read(self, by_user: bool, compare: bool) {
         self.request.update_value(|n| *n = n.wrapping_add(1));
         let request = self.request.get_value();
+        self.leads_to_comparison.set_value(compare);
         self.in_progress.set(true);
         self.announcement.set("");
         if by_user {
@@ -449,41 +455,45 @@ impl App {
         }
     }
 
-    /// The first look at the screen after a copy that ended without the person.
-    fn takes_unseen_result(self) -> bool {
-        self.unseen_result
-            .try_update_value(Option::take)
-            .flatten()
-            .is_some_and(|ended| clock::now().saturating_sub(ended) < UNSEEN_RESULT_MS)
-    }
-
-    pub fn has_just_returned(self) -> bool {
+    /// Returning to the app has just started a comparison, which a tap may take over.
+    pub fn is_comparing_on_return(self) -> bool {
         instant() - self.returned_at.get_value() < RETURN_MS
+            && self.leads_to_comparison.get_value()
+            && untrack(|| self.is_looking())
     }
 
     fn on_return(self) {
-        if document().hidden() && self.tap.get_value() == Tap::Comparing {
-            self.tap.set_value(Tap::None);
+        if document().hidden() {
+            self.has_left.set_value(true);
+            if self.tap.get_value() == Tap::Comparing {
+                self.tap.set_value(Tap::None);
+            }
+            return;
         }
+        let had_left = self.has_left.get_value();
+        self.has_left.set_value(false);
         // A restore and a copy reload everything when they end.
-        if document().hidden() || self.is_restoring() || untrack(|| self.link.is_copying()) {
+        if self.is_restoring() || untrack(|| self.link.is_copying()) {
             return;
         }
-        let now = instant();
-        if now - self.returned_at.get_value() < SAME_RETURN_MS
-            && self.tap.get_value() != Tap::Waiting
-        {
+        let tap = self.tap.get_value();
+        if !had_left && tap != Tap::Waiting {
             return;
         }
-        self.returned_at.set_value(now);
+        self.returned_at.set_value(instant());
         measure_font();
-        let unseen_result = self.takes_unseen_result();
-        match self.tap.get_value() {
-            Tap::Waiting => self.compare_for_shortcut(),
-            // The tap arrived before the event of the return, and is already comparing.
-            Tap::Comparing => {}
-            Tap::None if unseen_result => {}
-            Tap::None => self.reload(false),
+        let unseen_result = self.unseen_result.try_update_value(Option::take).flatten();
+        let result = LastResult {
+            is_unresolved: self
+                .outlook
+                .with_untracked(|o| o.as_ref().is_some_and(Outlook::is_unresolved)),
+            is_news: unseen_result.is_some_and(|ended| is_recent(ended, clock::now())),
+        };
+        match first_look(tap, result) {
+            FirstLook::CompareForTap => self.compare_for_shortcut(),
+            FirstLook::Keep => {}
+            FirstLook::Refresh => self.reload_without_comparing(),
+            FirstLook::Compare => self.reload(false),
         }
     }
 
@@ -738,6 +748,40 @@ pub fn instant() -> f64 {
     window().performance().map_or(0.0, |p| p.now())
 }
 
+/// What the last copy left on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LastResult {
+    is_unresolved: bool,
+    /// It ended a moment ago, without the person looking.
+    is_news: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FirstLook {
+    CompareForTap,
+    Keep,
+    /// Reads this phone again under the same result, which may be hours old.
+    Refresh,
+    Compare,
+}
+
+fn first_look(tap: Tap, result: LastResult) -> FirstLook {
+    match tap {
+        Tap::Waiting => FirstLook::CompareForTap,
+        // The tap arrived before the event of the return, and is already comparing.
+        Tap::Comparing => FirstLook::Keep,
+        Tap::None if result.is_unresolved => FirstLook::Refresh,
+        Tap::None if result.is_news => FirstLook::Keep,
+        Tap::None => FirstLook::Compare,
+    }
+}
+
+/// With the clock set back there is no telling, so it is not.
+fn is_recent(ended: u64, now: u64) -> bool {
+    now.checked_sub(ended)
+        .is_some_and(|age| age < UNSEEN_RESULT_MS)
+}
+
 fn is_readable(status: Option<&Status>, failure: Option<&Failure>) -> bool {
     failure.is_none() && status.is_none_or(panel::shizuku_running)
 }
@@ -860,6 +904,7 @@ pub fn Root() -> impl IntoView {
         }),
         window_event_listener(ev::focus, move |_| app.on_return()),
         window_event_listener(ev::visibilitychange, move |_| app.on_return()),
+        window_event_listener(ev::blur, move |_| app.has_left.set_value(true)),
         window_event_listener(ev::resize, |_| measure_font()),
         window_event_listener(ev::keydown, move |e| {
             if e.key() == "Escape" && untrack(|| app.is_covered()) {
@@ -949,5 +994,43 @@ pub fn Root() -> impl IntoView {
         <p class="sr-only" role="status">
             {move || app.announcement.get()}
         </p>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NO_RESULT: LastResult = LastResult {
+        is_unresolved: false,
+        is_news: false,
+    };
+
+    #[test]
+    fn only_a_result_that_still_matters_survives_the_return() {
+        let news = LastResult {
+            is_news: true,
+            ..NO_RESULT
+        };
+        let unresolved = LastResult {
+            is_unresolved: true,
+            ..NO_RESULT
+        };
+        assert_eq!(first_look(Tap::None, NO_RESULT), FirstLook::Compare);
+        assert_eq!(first_look(Tap::None, news), FirstLook::Keep);
+        assert_eq!(first_look(Tap::None, unresolved), FirstLook::Refresh);
+        for result in [news, unresolved] {
+            assert_eq!(first_look(Tap::Waiting, result), FirstLook::CompareForTap);
+        }
+        assert_eq!(first_look(Tap::Comparing, NO_RESULT), FirstLook::Keep);
+    }
+
+    #[test]
+    fn a_clock_set_back_does_not_make_a_result_recent() {
+        let ended = 10 * UNSEEN_RESULT_MS;
+        assert!(is_recent(ended, ended));
+        assert!(is_recent(ended, ended + UNSEEN_RESULT_MS - 1));
+        assert!(!is_recent(ended, ended + UNSEEN_RESULT_MS));
+        assert!(!is_recent(ended, ended - 1));
     }
 }
