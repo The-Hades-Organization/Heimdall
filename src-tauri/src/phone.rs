@@ -1,16 +1,17 @@
-//! This phone, as the connection sees it: everything goes through the Kotlin bridge.
+//! This phone, as the connection with the other one sees it.
 
 use std::net::{IpAddr, SocketAddr};
 
-use heimdall_bridge::{Bridge, CallError};
+use heimdall_bridge::Bridge;
 use heimdall_sync::{Phone, Result};
-use heimdall_types::{Catalog, LINK_EVENT, LinkState, Parcel, Restored};
+use heimdall_types::{Catalog, LINK_EVENT, LinkState, Parcel, Request, Restored};
 use serde::Deserialize;
 use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 
+use crate::access::Failure;
 use crate::connection::Connection;
-use crate::{RawReply, parse_list, parse_or};
+use crate::{ask, parse_list, parse_or};
 
 const UNREADABLE_PARCEL: &str = "O Heimdall não entendeu a resposta ao preparar o save para envio. \
      Nada foi alterado. Atualize o app e tente de novo.";
@@ -54,14 +55,14 @@ impl Phone for AndroidPhone {
     }
 
     async fn catalog(&self) -> Result<Catalog> {
-        let raw: RawReply = self.bridge().call("catalog", ()).await?;
-        parse_list(&raw.json)
+        parse_list(&ask(&self.app, &Request::Catalog).await?)
     }
 
     async fn stage(&self, save_id: &str) -> Result<Parcel> {
-        let payload = json!({ "id": save_id });
-        let raw: RawReply = self.bridge().call("stage", payload).await?;
-        parse_or(&raw.json, UNREADABLE_PARCEL)
+        let request = Request::Stage {
+            save_id: save_id.into(),
+        };
+        parse_or(&ask(&self.app, &request).await?, UNREADABLE_PARCEL)
     }
 
     async fn install(
@@ -70,9 +71,12 @@ impl Phone for AndroidPhone {
         parcel_id: &str,
         expected: Option<&str>,
     ) -> Result<Restored> {
-        let expected = expected.unwrap_or_default();
-        let payload = json!({ "saveId": save_id, "id": parcel_id, "expected": expected });
-        parse_installed(self.bridge().call("install", payload).await)
+        let request = Request::Install {
+            save_id: save_id.into(),
+            parcel_id: parcel_id.into(),
+            expected: expected.map(Into::into),
+        };
+        parse_installed(ask(&self.app, &request).await)
     }
 
     async fn announce(&self, id: &str, port: u16) -> Result<()> {
@@ -103,14 +107,8 @@ impl Phone for AndroidPhone {
     }
 }
 
-/// Without an answer the save may already have been replaced, which the message of the
-/// bridge does not say.
-fn parse_installed(raw: std::result::Result<RawReply, CallError>) -> Result<Restored> {
-    match raw {
-        Ok(raw) => parse_or(&raw.json, UNREADABLE_INSTALL),
-        Err(CallError::Refused(message)) => Err(message),
-        Err(CallError::NoAnswer(_)) => Err(UNREADABLE_INSTALL.into()),
-    }
+fn parse_installed(json: std::result::Result<String, Failure>) -> Result<Restored> {
+    parse_or(&json?, UNREADABLE_INSTALL)
 }
 
 /// One task applies every change, so that they reach Android in order.
@@ -147,15 +145,11 @@ mod tests {
 
     #[test]
     fn an_install_without_a_clear_answer_is_uncertain() {
-        let raw = |json: &str| Ok(RawReply { json: json.into() });
-        let unclear = [
-            raw(r#"{"ok":{"replaced":"i"#),
-            Err(CallError::NoAnswer("reason".into())),
-        ];
-        for reply in unclear {
-            assert_eq!(parse_installed(reply), Err(UNREADABLE_INSTALL.into()));
-        }
-        let told = parse_installed(raw(r#"{"unsure":"reason"}"#));
+        let cut = parse_installed(Ok(r#"{"ok":{"replaced":"i"#.into()));
+        assert_eq!(cut, Err(UNREADABLE_INSTALL.into()));
+        let lost = parse_installed(Err(Failure::Unsure("reason".into())));
+        assert_eq!(lost, Err("reason".into()));
+        let told = parse_installed(Ok(r#"{"unsure":"reason"}"#.into()));
         assert_eq!(told, Err("reason".into()));
         assert!(!UNREADABLE_INSTALL.contains("Nada foi alterado"));
     }

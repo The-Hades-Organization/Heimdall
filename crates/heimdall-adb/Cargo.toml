@@ -1,0 +1,20 @@
+[package]
+name = "heimdall-adb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libadb = { version = "=0.10.0", features = ["tokio", "pairing", "host-keys"] }
+tokio = { version = "1.55", features = ["net", "time"] }
+
+# The same series libadb uses, for a phone that answers the pairing in the tests.
+[dev-dependencies]
+aes-gcm = "0.10"
+hkdf = "0.12"
+sha2 = "0.10"
+tokio = { version = "1.55", features = ["macros", "rt", "test-util"] }
+
+[lints]
+workspace = true

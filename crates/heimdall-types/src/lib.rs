@@ -231,14 +231,14 @@ pub enum RestoreFailure {
     Unsure(String),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// Heimdall as an ADB client of this same phone. Known by the app, not by Kotlin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct ShizukuStatus {
-    pub installed: bool,
-    pub running: bool,
-    pub granted: bool,
-    /// Permanently denied: it can only be granted inside Shizuku.
-    pub denied: bool,
+pub struct Access {
+    /// The phone accepted the key once. It may have forgotten it since.
+    pub paired: bool,
+    /// The phone answered during this check.
+    pub connected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -249,40 +249,38 @@ pub struct InstalledGame {
     pub icon: Option<String>,
 }
 
-/// What the Kotlin layer knows without opening any save.
+/// What is known without opening any save.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Status {
-    pub shizuku: ShizukuStatus,
+    pub access: Access,
     pub developer_options: bool,
     /// `None` when Android does not let us read it.
     pub wireless_debugging: Option<bool>,
+    /// Wireless debugging only works on a Wi-Fi network.
+    pub on_wifi: bool,
     /// Installed games only.
     pub games: Vec<InstalledGame>,
 }
 
-pub const SETUP_STEPS: usize = 5;
+pub const SETUP_STEPS: usize = 3;
 
 impl Status {
-    /// Install Shizuku, Developer options, Wireless debugging, start Shizuku
-    /// and allow Heimdall.
-    ///
-    /// Once Shizuku is running, the first four have served their purpose, even
-    /// if Wireless debugging turned itself off afterwards.
+    /// Developer options, Wireless debugging and pairing. A connection proves
+    /// all three.
     pub fn setup_steps(&self) -> [bool; SETUP_STEPS] {
-        let shizuku = &self.shizuku;
-        let running = shizuku.installed && shizuku.running;
+        let Access { paired, connected } = self.access;
+        let debugging = self.developer_options && self.wireless_debugging == Some(true);
         [
-            shizuku.installed,
-            running || self.developer_options,
-            running || (self.developer_options && self.wireless_debugging == Some(true)),
-            running,
-            running && shizuku.granted,
+            connected || self.developer_options,
+            connected || debugging,
+            connected || paired,
         ]
     }
 
+    /// Finished steps are not enough: the phone may have forgotten the key.
     pub fn is_ready(&self) -> bool {
-        self.setup_steps().iter().all(|done| *done)
+        self.access.connected
     }
 }
 
@@ -290,24 +288,45 @@ impl Status {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Action {
-    InstallShizuku,
     OpenAboutPhone,
     OpenDeveloperOptions,
-    OpenShizuku,
-    RequestShizukuPermission,
+    OpenWirelessDebugging,
 }
 
 impl Action {
     /// Command name in the Kotlin plugin.
     pub fn command(self) -> &'static str {
         match self {
-            Self::InstallShizuku => "installShizuku",
             Self::OpenAboutPhone => "openAboutPhone",
             Self::OpenDeveloperOptions => "openDeveloperOptions",
-            Self::OpenShizuku => "openShizuku",
-            Self::RequestShizukuPermission => "requestShizukuPermission",
+            Self::OpenWirelessDebugging => "openWirelessDebugging",
         }
     }
+}
+
+/// The only things the program with the shell uid does. No variant takes a
+/// path: ids are looked up in lists the program makes itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Request {
+    /// Answers `Reply<Snapshot>`.
+    ReadSaves,
+    /// Answers `Reply<Backups>`.
+    Backups,
+    /// Answers `Reply<Restored>`.
+    Restore { backup_id: String },
+    /// Answers `Reply<Catalog>`.
+    Catalog,
+    /// Copies a save to the outbox. Answers `Reply<Parcel>`.
+    Stage { save_id: String },
+    /// Puts a parcel from the inbox in place if the current version still has
+    /// the fingerprint `expected`; `None` stands for no save. Answers
+    /// `Reply<Restored>`.
+    Install {
+        save_id: String,
+        parcel_id: String,
+        expected: Option<String>,
+    },
 }
 
 /// Material roles (`primary`, `on-primary-container`, ...) as `#rrggbb`, per
@@ -323,38 +342,52 @@ pub struct Colors {
 mod tests {
     use super::*;
 
-    fn status(installed: bool, running: bool, granted: bool) -> Status {
-        Status {
-            shizuku: ShizukuStatus {
-                installed,
-                running,
-                granted,
-                denied: false,
+    #[test]
+    fn a_connection_completes_every_step() {
+        let connected = Status {
+            access: Access {
+                paired: true,
+                connected: true,
             },
             ..Status::default()
-        }
-    }
-
-    #[test]
-    fn running_shizuku_completes_the_earlier_steps() {
-        assert_eq!(
-            status(true, true, false).setup_steps(),
-            [true, true, true, true, false]
-        );
-        assert!(status(true, true, true).is_ready());
-    }
-
-    #[test]
-    fn nothing_is_ready_without_shizuku() {
-        assert_eq!(
-            status(false, true, true).setup_steps(),
-            [false; SETUP_STEPS]
-        );
-        let partial = Status {
-            developer_options: true,
-            ..status(true, false, true)
         };
-        assert_eq!(partial.setup_steps(), [true, true, false, false, false]);
+        assert_eq!(connected.setup_steps(), [true; SETUP_STEPS]);
+        assert!(connected.is_ready());
+    }
+
+    #[test]
+    fn a_paired_phone_that_does_not_answer_is_not_ready() {
+        let silent = Status {
+            access: Access {
+                paired: true,
+                connected: false,
+            },
+            developer_options: true,
+            wireless_debugging: Some(true),
+            ..Status::default()
+        };
+        assert_eq!(silent.setup_steps(), [true; SETUP_STEPS]);
+        assert!(!silent.is_ready());
+    }
+
+    #[test]
+    fn wireless_debugging_needs_the_developer_options() {
+        let odd = Status {
+            wireless_debugging: Some(true),
+            ..Status::default()
+        };
+        assert_eq!(odd.setup_steps(), [false; SETUP_STEPS]);
+    }
+
+    #[test]
+    fn request_json_names_the_operation() {
+        let request = Request::Stage {
+            save_id: "a".into(),
+        };
+        assert_eq!(
+            serde_json::to_string(&request).unwrap(),
+            r#"{"stage":{"saveId":"a"}}"#
+        );
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use heimdall_types::{
     Action, Backups, Catalog, CopyGlance, Game, Glance, GlanceTone, Parcel, Reply, RestoreFailure,
-    Restored, Shortcuts, Snapshot,
+    Restored, Shortcuts, Snapshot, Status,
 };
 
 const MANIFEST: &str = include_str!("../../heimdall-bridge/android/src/main/AndroidManifest.xml");
@@ -21,12 +21,9 @@ macro_rules! kotlin {
 }
 
 const PLUGIN: &str = kotlin!("BridgePlugin.kt");
-const ACCESS: &str = kotlin!("ShizukuAccess.kt");
-const SERVICE: &str = kotlin!("PrivilegedService.kt");
-const AIDL: &str = include_str!(
-    "../../heimdall-bridge/android/src/main/aidl/dev/hades/heimdall/bridge/IPrivilegedService.aidl"
-);
-const JNI: &str = include_str!("../../heimdall-privileged/src/lib.rs");
+const SHARED_FOLDERS: &str = kotlin!("PrivilegedSide.kt");
+const WORKFLOW: &str = include_str!("../../../.github/workflows/apk.yml");
+const ADB: &str = include_str!("../../../src-tauri/src/android.rs");
 const APP: &str = include_str!("../../../src-tauri/src/lib.rs");
 const PHONE: &str = include_str!("../../../src-tauri/src/phone.rs");
 const CONNECTION: &str = include_str!("../../../src-tauri/src/connection.rs");
@@ -43,22 +40,19 @@ const COLORS: &str = kotlin!("SystemColors.kt");
 #[test]
 fn every_command_exists_in_the_plugin() {
     let actions = [
-        Action::InstallShizuku,
         Action::OpenAboutPhone,
         Action::OpenDeveloperOptions,
-        Action::OpenShizuku,
-        Action::RequestShizukuPermission,
+        Action::OpenWirelessDebugging,
     ];
     let commands = actions.map(Action::command);
     let others = [
         "status",
-        "readSaves",
-        "backups",
-        "restore",
+        "privilegedProgram",
+        "findAdb",
+        "turnOnWirelessDebugging",
+        "awaitPairingCode",
+        "endPairing",
         "colors",
-        "catalog",
-        "stage",
-        "install",
         "createBoxes",
         "scan",
         "phone",
@@ -80,7 +74,7 @@ fn every_command_exists_in_the_plugin() {
         let signature = format!("@Command\n    fun {command}(invoke: Invoke)");
         assert!(PLUGIN.contains(&signature), "missing {command}");
     }
-    let app = [APP, PHONE, CONNECTION, SHORTCUTS].concat();
+    let app = [APP, PHONE, CONNECTION, SHORTCUTS, ADB].concat();
     for command in others {
         assert!(app.contains(&format!("\"{command}\"")), "unused {command}");
     }
@@ -92,6 +86,7 @@ fn callbacks_named_by_text_exist() {
         ("PermissionCallback", "onCameraAnswer"),
         ("PermissionCallback", "onLocalNetworkAnswer"),
         ("PermissionCallback", "onNotificationsAnswer"),
+        ("PermissionCallback", "onPairingAnswer"),
         ("ActivityCallback", "onScanned"),
     ] {
         assert!(PLUGIN.contains(&format!(", \"{name}\")")), "unused {name}");
@@ -99,70 +94,44 @@ fn callbacks_named_by_text_exist() {
     }
 }
 
-/// `(AIDL signature, app call, JNI name)` of each privileged operation.
-const PRIVILEGED: [(&str, &str, &str); 6] = [
-    ("String readSaves() = 1;", "readSaves()", "read"),
-    ("String backups() = 2;", "backups()", "backups"),
-    (
-        "String restore(String backupId) = 3;",
-        "restore(backupId)",
-        "restore",
-    ),
-    ("String catalog() = 4;", "catalog()", "catalog"),
-    ("String stage(String saveId) = 5;", "stage(saveId)", "stage"),
-    (
-        "String install(String saveId, String parcelId, String expected) = 6;",
-        "install(saveId, parcelId, expected)",
-        "install",
-    ),
-];
-
 #[test]
-fn every_privileged_operation_reaches_the_core() {
-    for (signature, call, native) in PRIVILEGED {
-        assert!(AIDL.contains(signature), "AIDL lacks {signature}");
-        assert!(ACCESS.contains(&format!("service.{call}")), "app: {call}");
-        let method = call.split('(').next().unwrap();
-        assert!(
-            SERVICE.contains(&format!("override fun {method}(")),
-            "service: {method}"
-        );
-        assert!(
-            SERVICE.contains(&format!("    @JvmStatic\n    external fun {native}(")),
-            "Kotlin side of JNI: {native}"
-        );
-        assert!(
-            JNI.contains(&format!(
-                "fn Java_dev_hades_heimdall_bridge_PrivilegedCore_{native}<"
-            )),
-            "Rust side of JNI: {native}"
-        );
+fn access_arguments_have_one_name_on_both_sides() {
+    for (rust, kotlin) in [
+        (
+            r#"json!({ "problem": problem })"#,
+            r#"invoke.getArgs().textOrNull("problem")"#,
+        ),
+        (
+            r#"json!({ "paired": is_paired })"#,
+            r#"getBoolean("paired")"#,
+        ),
+    ] {
+        assert!(ADB.contains(rust), "Rust lacks {rust}");
+        assert!(PLUGIN.contains(kotlin), "Kotlin lacks {kotlin}");
     }
-    assert_eq!(AIDL.matches("    String ").count(), PRIVILEGED.len());
+    for field in ["path", "port", "on", "code"] {
+        assert!(PLUGIN.contains(&format!(".put(\"{field}\", ")), "{field}");
+    }
 }
 
 #[test]
-fn restore_id_has_one_name_on_both_sides() {
-    assert!(APP.contains(r#"json!({ "id": id })"#));
-    assert!(PLUGIN.contains(r#"invoke.getArgs().getString("id")"#));
+fn kotlin_fills_the_status_except_the_access() {
+    for field in fields(Status::default()) {
+        let sent = PLUGIN.contains(&format!(".put(\"{field}\", "));
+        assert_eq!(sent, field != "access", "{field}");
+    }
+}
+
+#[test]
+fn the_program_has_one_name_in_the_build_and_in_the_app() {
+    let name = "libheimdall_privileged.so";
+    assert!(SHARED_FOLDERS.contains(&format!("const val PROGRAM = \"{name}\"")));
+    assert!(WORKFLOW.contains(&format!("jniLibs/arm64-v8a/{name}")));
 }
 
 #[test]
 fn sync_arguments_have_one_name_on_both_sides() {
     for (rust, kotlin) in [
-        (
-            r#""id": save_id"#,
-            r#"val saveId = invoke.getArgs().getString("id")"#,
-        ),
-        (
-            r#""saveId": save_id"#,
-            r#"val saveId = args.getString("saveId")"#,
-        ),
-        (
-            r#""id": parcel_id"#,
-            r#"val parcelId = args.getString("id")"#,
-        ),
-        (r#""expected": expected"#, r#"args.getString("expected")"#),
         (
             r#""id": id, "port": port"#,
             r#"args.getString("id"), args.getInt("port")"#,
@@ -240,20 +209,16 @@ fn what_shows_outside_the_app_is_declared() {
         let line = format!("<uses-permission android:name=\"android.permission.{permission}\" />");
         assert!(MANIFEST.contains(&line), "missing {permission}");
     }
-    for component in ["ShortcutActivity", "CopyService", "SyncTile", "SyncWidget"] {
+    for component in [
+        "ShortcutActivity",
+        "CopyService",
+        "PairingService",
+        "SyncTile",
+        "SyncWidget",
+    ] {
         let line = format!("android:name=\".{component}\"");
         assert!(MANIFEST.contains(&line), "missing {component}");
     }
-}
-
-#[test]
-fn an_interrupted_write_is_never_reported_as_not_started() {
-    assert!(ACCESS.contains(r#"JSObject().put("unsure", "#));
-    for operation in ["restore", "stage", "install"] {
-        let guarded = format!("synchronized(writing) {{ text {{ PrivilegedCore.{operation}(");
-        assert!(SERVICE.contains(&guarded), "{operation} can be cut short");
-    }
-    assert!(SERVICE.contains("synchronized(writing) { exitProcess(0) }"));
 }
 
 #[test]
@@ -265,7 +230,7 @@ fn parcels_live_in_folders_the_app_creates() {
             format!("const {constant}: &str = \"/sdcard/Android/data/{id}/files/{name}\";");
         assert!(TRANSFER.contains(&folder), "missing {folder}");
     }
-    assert!(ACCESS.contains(r#"listOf("outbox", "inbox")"#));
+    assert!(SHARED_FOLDERS.contains(r#"listOf("outbox", "inbox")"#));
 }
 
 #[test]
@@ -280,6 +245,7 @@ fn the_camera_and_the_network_are_declared() {
         let line = format!("<uses-permission android:name=\"android.permission.{permission}\" />");
         assert!(MANIFEST.contains(&line), "missing {permission}");
     }
+    assert!(MANIFEST.contains("android:name=\"android.permission.WRITE_SECURE_SETTINGS\""));
     assert!(MANIFEST.contains("android:name=\".ScanActivity\""));
     assert!(SCAN.contains("class ScanActivity : AppCompatActivity()"));
 }
@@ -292,14 +258,17 @@ fn the_window_may_only_listen_to_events() {
 }
 
 #[test]
-fn backups_live_in_the_folder_the_app_creates() {
+fn backups_outlive_the_app() {
     let config: serde_json::Value = serde_json::from_str(APP_CONFIG).unwrap();
     let id = config["identifier"].as_str().unwrap();
-    let store = format!("const STORE: &str = \"/sdcard/Android/data/{id}/files/backups\";");
-    assert!(BACKUP.contains(&store), "missing {store}");
-    // `/sdcard` is `/storage/emulated/0` for the privileged process.
-    assert!(ACCESS.contains("context.getExternalFilesDir(null)"));
-    assert!(ACCESS.contains("\"/storage/emulated/0/Android/data/${context.packageName}/files\""));
+    assert!(BACKUP.contains("pub const STORE: &str = \"/sdcard/Documents/Heimdall/backups\";"));
+    let old = format!("const OLD_STORE: &str = \"/sdcard/Android/data/{id}/files/backups\";");
+    assert!(BACKUP.contains(&old), "missing {old}");
+    // `/sdcard` is `/storage/emulated/0` for the program.
+    assert!(
+        SHARED_FOLDERS
+            .contains("\"/storage/emulated/0/Android/data/${context.packageName}/files\"")
+    );
 }
 
 #[test]
@@ -375,7 +344,6 @@ fn reply_from_the_privileged_process_has_a_fixed_shape() {
 fn an_uncertain_restore_has_one_shape_everywhere() {
     let unsure: Reply<Restored> = serde_json::from_str(r#"{"unsure":"reason"}"#).unwrap();
     assert_eq!(unsure, Reply::Unsure("reason".into()));
-    assert!(ACCESS.contains(r#"JSObject().put("unsure", "#));
     for (failure, json) in [
         (
             RestoreFailure::Unchanged("reason".into()),

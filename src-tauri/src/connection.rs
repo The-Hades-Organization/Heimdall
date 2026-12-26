@@ -64,11 +64,16 @@ impl Connection {
     }
 }
 
+/// Where only this app gets.
+pub fn private_folder(app: &AppHandle) -> Result<PathBuf> {
+    app.path().app_data_dir().map_err(|error| {
+        eprintln!("private folder: {error}");
+        NO_PRIVATE_FOLDER.into()
+    })
+}
+
 async fn open(app: &AppHandle) -> Result<Link<AndroidPhone>> {
-    let private = app.path().app_data_dir().map_err(|error| {
-        eprintln!("link: private folder: {error}");
-        NO_PRIVATE_FOLDER
-    })?;
+    let private = private_folder(app)?;
     app.state::<Bridge<Wry>>()
         .call::<()>("createBoxes", ())
         .await?;
