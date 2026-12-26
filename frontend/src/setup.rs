@@ -8,7 +8,7 @@ use wasm_bindgen::JsCast;
 
 use crate::app::{App, Layer, Sheet};
 use crate::icons::{Icon, draw};
-use crate::panel::{self, Step};
+use crate::panel::{self, Failure, PanelAction, Step};
 
 /// The opening step stays hidden, and refuses focus, until its transition starts.
 const STEP_VISIBLE: Duration = Duration::from_millis(60);
@@ -92,6 +92,7 @@ pub fn Setup() -> impl IntoView {
                 </div>
             </header>
             <div class="scroll">
+                <CheckFailure />
                 <ol class="steps">
                     {(0..SETUP_STEPS).map(|n| view! { <StepRow n steps current /> }).collect_view()}
                 </ol>
@@ -119,6 +120,53 @@ pub fn Setup() -> impl IntoView {
                 </Show>
             </div>
         </main>
+    }
+}
+
+/// Without this, a failed check after coming back would leave the step stuck in silence.
+#[component]
+fn CheckFailure() -> impl IntoView {
+    let app = expect_context::<App>();
+    let reason = Memo::new(move |_| {
+        app.failure.with(|failure| match failure {
+            Some(Failure::Status(reason)) => Some(reason.clone()),
+            Some(Failure::Read(_)) | None => None,
+        })
+    });
+    let busy = move || app.busy.get();
+    view! {
+        <div role="status">
+            {move || {
+                reason
+                    .get()
+                    .map(|reason| {
+                        view! {
+                            <div class="check-failure">
+                                <p class="title-medium">"O Android não respondeu"</p>
+                                <p class="body-medium">{reason}</p>
+                                <button
+                                    class="text-button title-medium pressable"
+                                    aria-disabled=move || busy().then_some("true")
+                                    on:click=move |_| {
+                                        if !app.busy.get_untracked() {
+                                            app.reload(true);
+                                        }
+                                    }
+                                >
+                                    {move || {
+                                        if busy() {
+                                            view! { <i class="spinner"></i> }.into_any()
+                                        } else {
+                                            draw(PanelAction::Retry.icon()).into_any()
+                                        }
+                                    }}
+                                    <span>{PanelAction::Retry.label()}</span>
+                                </button>
+                            </div>
+                        }
+                    })
+            }}
+        </div>
     }
 }
 

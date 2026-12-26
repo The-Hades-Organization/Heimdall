@@ -210,8 +210,10 @@ pub fn group(
                 "Os saves aparecem quando o Shizuku iniciar.",
                 "Ainda não lido",
             )
-        } else if failed || snapshot.is_some() {
-            notice("Não lido", "Tente de novo no botão abaixo.", "Não lido")
+        } else if failed {
+            notice("Não lido", "Toque em Tentar de novo.", "Não lido")
+        } else if snapshot.is_some() {
+            notice("Não lido", "Toque em Atualizar.", "Não lido")
         } else {
             Group {
                 skeleton: true,

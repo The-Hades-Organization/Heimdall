@@ -97,7 +97,7 @@ pub fn stage(app: App) {
                 app.open(layer);
             }
             match scene().as_str() {
-                "step-undone" | "setup-done" => app.reload(false),
+                "step-undone" | "setup-done" | "setup-failure" => app.reload(false),
                 "reloading" => app.reload(true),
                 "permission-refused" => app.perform(Action::RequestShizukuPermission),
                 "notice" => app.perform(Action::InstallShizuku),
@@ -111,7 +111,7 @@ pub fn stage(app: App) {
 fn first_step() -> usize {
     match scene().as_str() {
         "first-use" | "setup-help" | "notice" => 0,
-        "setup-progress" | "setup-wifi" => 2,
+        "setup-progress" | "setup-wifi" | "setup-failure" => 2,
         "stopped" | "stopped-help" | "stopped-no-list" | "check-steps" => 3,
         "step-undone" | "setup-done" | "setup-denied" | "permission-refused" => 4,
         _ => SETUP_STEPS,
@@ -125,6 +125,9 @@ pub async fn status() -> Result<Status, String> {
         return Err("Feche o Heimdall e abra de novo.".into());
     }
     let previous = STEP.get();
+    if scene == "setup-failure" && previous.is_some() {
+        return Err("Feche o Heimdall e abra de novo.".into());
+    }
     let step = previous.unwrap_or_else(first_step);
     STEP.set(Some(match (scene.as_str(), previous) {
         ("step-undone", None) => 2,
