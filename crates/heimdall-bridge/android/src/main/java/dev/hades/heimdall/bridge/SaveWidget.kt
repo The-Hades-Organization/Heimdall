@@ -64,7 +64,7 @@ class SaveWidget : HeimdallWidget() {
         // Nothing is due for a save that is the same, and its comparison has a time.
         scene.copy != null && line.save.side != GlanceSide.SAME -> line.word
         line.save.side == GlanceSide.QUESTION -> "Escolher no app"
-        scene.isUnpaired -> "Só neste celular"
+        scene.isUnpaired -> "Sem outro celular"
         line.save.side == GlanceSide.UNKNOWN -> "Sem comparação"
         else -> scene.compared?.let { "Visto $it" }
     }
