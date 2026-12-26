@@ -45,20 +45,35 @@ internal enum class GlanceSide {
 }
 
 /** `GlanceSave` in `heimdall-types`. */
-internal class GlanceSave(json: JSONObject) {
-    val id: String = json.getString("id")
-    val name: String = json.getString("name")
-    val side = GlanceSide.from(json.optString("side"))
-    val here = json.textOrNull("here")
-    val there = json.textOrNull("there")
+internal class GlanceSave(
+    val id: String,
+    val name: String,
+    val side: GlanceSide,
+    val here: String?,
+    val there: String?,
+) {
+    constructor(json: JSONObject) : this(
+        json.getString("id"),
+        json.getString("name"),
+        GlanceSide.from(json.optString("side")),
+        json.textOrNull("here"),
+        json.textOrNull("there"),
+    )
 }
 
 /** `GlanceGame` in `heimdall-types`. */
-internal class GlanceGame(json: JSONObject) {
-    val id: String = json.getString("game")
-    val name: String = json.getString("name")
-    val packageName: String = json.getString("package")
-    val saves: List<GlanceSave> = json.optJSONArray("saves").readAll(::GlanceSave)
+internal class GlanceGame(
+    val id: String,
+    val name: String,
+    val packageName: String,
+    val saves: List<GlanceSave>,
+) {
+    constructor(json: JSONObject) : this(
+        json.getString("game"),
+        json.getString("name"),
+        json.getString("package"),
+        json.optJSONArray("saves").readAll { GlanceSave(it) },
+    )
 }
 
 /** `Glance` in `heimdall-types`: what the panel of the app says at rest. */
@@ -77,9 +92,15 @@ internal class Glance(private val json: JSONObject) {
     val comparedAt: Long? = json.optLong("comparedAt").takeIf { it > 0 }
     val counterpart = json.textOrNull("counterpart")
 
+    /** Version 1.0 stored nothing about the other phone, which is not the same as having none. */
+    val isUnpaired = json.has("counterpart") && counterpart == null
+
+    /** To tell whether the list is another one. */
+    val listText: String = json.optJSONArray("games")?.toString().orEmpty()
+
     /** Empty in what version 1.0 stored. What asks for an action comes first. */
     val games: List<GlanceGame> =
-        json.optJSONArray("games").readAll(::GlanceGame).filter { it.saves.isNotEmpty() }
+        json.optJSONArray("games").readAll { GlanceGame(it) }.filter { it.saves.isNotEmpty() }
 
     override fun toString(): String = json.toString()
 }
@@ -102,6 +123,13 @@ internal class CopyGlance(json: JSONObject) {
     val verb: String =
         title.substringBefore(' ').takeIf { it == SENDING || it == RECEIVING } ?: "Copiando"
     val isReceiving = verb == RECEIVING
+
+    /** The phone that the save comes from. */
+    val side: GlanceSide = when (verb) {
+        SENDING -> GlanceSide.HERE
+        RECEIVING -> GlanceSide.THERE
+        else -> GlanceSide.UNKNOWN
+    }
 
     /** Android measures progress in `Int`, too short for bytes. */
     private fun onBar(bytes: Long): Int = (bytes.toDouble() / total * BAR_LENGTH).toInt()

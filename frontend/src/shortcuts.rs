@@ -33,9 +33,8 @@ impl App {
         });
         Effect::new(move || self.link.record.with(|r| storage::save_record(r.as_ref())));
         let list = Memo::new(move |_| self.list());
-        // Before the sentence, and also when it does not change: a copy that starts right
-        // away needs it.
-        Effect::new(move || bridge::keep_list(list.get()));
+        // Also when the sentence does not change: a copy led by the other phone needs it.
+        Effect::new(move || spawn_local(bridge::keep_list(list.get())));
         let glance = Memo::new(move |_| Some(self.glance()?.with_list(list.get())));
         Effect::new(move || {
             if let Some(glance) = glance.get() {
@@ -108,6 +107,11 @@ impl App {
             && self
                 .outlook
                 .with(|outlook| outlook.as_ref().is_some_and(|o| o.can_copy_unattended()))
+    }
+
+    /// For a copy about to start, which may come before the effect that follows the list.
+    pub fn keep_list_now(self) -> impl Future<Output = ()> {
+        bridge::keep_list(untrack(|| self.list()))
     }
 
     /// The saves of both phones, or nothing without another phone.

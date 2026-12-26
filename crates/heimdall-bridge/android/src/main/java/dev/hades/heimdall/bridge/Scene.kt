@@ -60,8 +60,9 @@ internal enum class Look(
 /** What every widget says at one moment. */
 internal class Scene(val context: Context) {
     val copy: CopyGlance? = Surfaces.copy
-    val glance: Glance? = Memory(context).glance
-    val games: List<GlanceGame> = glance?.games.orEmpty()
+    val glance: Glance? = Surfaces.copyGlance ?: Memory(context).glance
+    val games: List<GlanceGame> =
+        glance?.games.orEmpty().map { if (copy == null) it else it.during(copy) }
     val saves: List<GlanceSave> = games.flatMap { it.saves }
     val fontScale: Float = context.resources.configuration.fontScale
 
@@ -74,6 +75,15 @@ internal class Scene(val context: Context) {
 
     private val claimsSame = copy == null && glance?.short == ALL_SAME
     val isAllSame = claimsSame && saves.all { it.side == GlanceSide.SAME }
+
+    private val unknownCount = saves.count { it.side == GlanceSide.UNKNOWN }
+
+    /** "2 sem comparação". Null when every save was compared. */
+    val uncompared: String? = if (unknownCount > 0) "$unknownCount sem comparação" else null
+
+    /** The same, on its own. */
+    val spokenUncompared: String? =
+        if (unknownCount > 0) "${savesText(unknownCount)} sem comparação" else null
 
     /** The sides are only what was seen last, and no copy follows from them now. */
     val isStale = copy == null && tone == GlanceTone.QUIET && !isAllSame
@@ -89,11 +99,18 @@ internal class Scene(val context: Context) {
         it.removePrefix("às ").removePrefix("em ").substringBefore(',')
     }
 
+    /** Above the side of the other phone. Large letters may cut the name, never the time. */
+    fun counterpartLabel(): String {
+        val time = seenShort.takeIf { isLarge && copy == null && compared != null }
+        return listOfNotNull(time, counterpart).joinToString()
+            .replaceFirstChar { it.uppercaseChar() }
+    }
+
     val title: String = when {
         copy != null -> copy.title
         glance == null -> "Heimdall"
         isAllSame -> "Igual $seenMoment"
-        claimsSame -> "Há saves sem comparação"
+        claimsSame -> spokenUncompared ?: "Há saves sem comparação"
         else -> glance.title
     }
 
@@ -224,20 +241,21 @@ internal class SaveLine(private val scene: Scene, val game: GlanceGame, val save
 
     val spoken: String = buildString {
         append("${save.name}, ${game.name}. ")
-        if (isMoving) append("$word. ")
-        append(
-            when (save.side) {
-                GlanceSide.HERE -> "Mais adiantado neste celular"
-                GlanceSide.THERE -> "Mais adiantado no ${scene.counterpart}"
-                GlanceSide.QUESTION -> "Falta escolher a versão no app"
-                GlanceSide.SAME -> "Igual nos dois"
-                GlanceSide.UNKNOWN -> "Sem comparação"
-            },
-        )
-        if (save.side != GlanceSide.UNKNOWN) scene.compared?.let { append(", visto $it") }
+        append(if (isMoving) word else comparison())
         append(".")
         save.here?.let { append(" Aqui, $it.") }
         save.there?.let { append(" No ${scene.counterpart}, $it.") }
+    }
+
+    private fun comparison(): String {
+        val side = when (save.side) {
+            GlanceSide.HERE -> "Mais adiantado neste celular"
+            GlanceSide.THERE -> "Mais adiantado no ${scene.counterpart}"
+            GlanceSide.QUESTION -> "Falta escolher a versão no app"
+            GlanceSide.SAME -> "Igual nos dois"
+            GlanceSide.UNKNOWN -> return "Sem comparação"
+        }
+        return listOfNotNull(side, scene.compared?.let { "visto $it" }).joinToString()
     }
 
     private fun joined(progress: String?): String =
@@ -248,3 +266,16 @@ internal class SaveLine(private val scene: Scene, val game: GlanceGame, val save
 }
 
 private fun Scene.isWaiting(save: GlanceSave): Boolean = copy != null && Surfaces.isWaiting(save.id)
+
+private fun GlanceGame.during(copy: CopyGlance): GlanceGame =
+    GlanceGame(id, name, packageName, saves.map { it.during(copy) })
+
+/** What was compared before says nothing of a save that this copy got to. */
+private fun GlanceSave.during(copy: CopyGlance): GlanceSave {
+    val now = when {
+        id == copy.saveId -> copy.side
+        side == GlanceSide.SAME && Surfaces.hasReached(id) -> GlanceSide.UNKNOWN
+        else -> side
+    }
+    return if (now == side) this else GlanceSave(id, name, now, null, null)
+}

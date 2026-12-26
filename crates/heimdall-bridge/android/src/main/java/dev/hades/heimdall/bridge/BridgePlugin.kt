@@ -317,7 +317,15 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
 
     @Command
     fun showCopy(invoke: Invoke) = attempt(invoke) {
-        Surfaces.showCopy(context, CopyGlance(invoke.getArgs().getJSONObject("copy")))
+        val args = invoke.getArgs()
+        val reached = args.getJSONArray("reached")
+        Surfaces.showCopy(
+            context,
+            CopyGlance(args.getJSONObject("copy")),
+            Glance(args.getJSONObject("shown")),
+            args.optJSONObject("kept")?.let(::Glance),
+            List(reached.length()) { reached.getString(it) }.toSet(),
+        )
         invoke.resolve()
     }
 

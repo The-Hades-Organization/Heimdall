@@ -1,7 +1,6 @@
 //! Calls about what Heimdall shows outside the app.
 
 use heimdall_types::{Glance, GlanceList, SHORTCUT_EVENT, Shortcuts, WidgetKind};
-use leptos::task::spawn_local;
 use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
@@ -29,17 +28,16 @@ pub async fn show_glance(glance: Glance) -> bool {
     logged("show_glance", shown).is_some()
 }
 
-/// For the result of a copy that ends while the interface sleeps.
-pub fn keep_list(list: GlanceList) {
+/// For what the widgets show during a copy, and after one that ends while the interface
+/// sleeps.
+pub async fn keep_list(list: GlanceList) {
     #[derive(Serialize)]
     struct Args {
         list: GlanceList,
     }
     if in_app() {
-        spawn_local(async move {
-            let kept = call::<()>("keep_list", Args { list }, Some(QUICK_MS)).await;
-            logged("keep_list", kept);
-        });
+        let kept = call::<()>("keep_list", Args { list }, Some(QUICK_MS)).await;
+        logged("keep_list", kept);
     }
 }
 

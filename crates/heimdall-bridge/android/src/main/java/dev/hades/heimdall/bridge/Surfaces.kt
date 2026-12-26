@@ -13,42 +13,65 @@ internal object Surfaces {
     /** Not stored: a copy never outlives the process. */
     var copy: CopyGlance? = null
         private set
+    /** The list of the copy under way: the stored one no longer has what it got to. */
+    var copyGlance: Glance? = null
+        private set
     var isAppVisible = false
         private set
 
     /** Saves that this copy got to, the current one included. */
-    private val reached = HashSet<String>()
+    private var reached: Set<String> = setOf()
+
+    /** The list stored during this copy. Null when it has to be stored again. */
+    private var keptList: String? = null
     private var widgetsDrawnAt = 0L
 
     /** Whether the copy under way still has to get to this save. */
     fun isWaiting(saveId: String): Boolean = copy?.position != null && saveId !in reached
 
+    fun hasReached(saveId: String): Boolean = copy != null && saveId in reached
+
     fun show(context: Context, glance: Glance) {
         Memory(context).glance = glance
+        keptList = null
         if (copy != null) return
         redraw(context)
         if (!isAppVisible) Notifications.showQuestion(context, glance)
     }
 
-    fun showCopy(context: Context, now: CopyGlance) {
+    /** [kept] is what to find if the copy never ends: the saves it got to are unknown. */
+    fun showCopy(
+        context: Context,
+        now: CopyGlance,
+        shown: Glance,
+        kept: Glance?,
+        reachedNow: Set<String>,
+    ) {
         val before = copy
-        if (before == null) reached.clear()
-        now.saveId?.let(reached::add)
+        val isSameList = copyGlance?.listText == shown.listText
         copy = now
+        copyGlance = shown
+        reached = reachedNow
+        if (kept != null && kept.listText != keptList) {
+            Memory(context).glance = kept
+            keptList = kept.listText
+        }
         SyncTile.redraw()
         // Each drawing carries every size of every widget, too much for each step of the bar.
         val isSameSave = before?.title == now.title && before?.position == now.position
         val sinceDrawn = SystemClock.elapsedRealtime() - widgetsDrawnAt
-        if (!isSameSave || sinceDrawn >= WIDGETS_EVERY_MS) redrawWidgets(context)
+        if (!isSameSave || !isSameList || sinceDrawn >= WIDGETS_EVERY_MS) redrawWidgets(context)
         CopyService.show(context)
     }
 
     /** With the app on the screen, the panel already tells the result. */
     fun endCopy(context: Context, result: Glance?) {
         copy = null
+        copyGlance = null
+        keptList = null
         CopyService.end()
         Notifications.endCopy(context)
-        // The one from before the copy no longer holds.
+        // Without a result, what is stored already doubts the saves that the copy got to.
         if (result != null) {
             Memory(context).glance = result
             if (!isAppVisible) Notifications.showResult(context, result)

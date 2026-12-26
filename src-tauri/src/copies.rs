@@ -37,6 +37,8 @@ struct Board {
     result: Option<Glance>,
     /// What was copied since it was last told outside, by both roles.
     outcomes: Vec<Outcome>,
+    /// Saves that the copy got to, by both roles, the current one included.
+    reached: Vec<String>,
 }
 
 impl Board {
@@ -53,6 +55,13 @@ impl Board {
         if self.glance().is_none() {
             self.ends += 1;
             self.result = result;
+            self.reached.clear();
+        }
+    }
+
+    fn reach(&mut self, save_id: &str) {
+        if !self.reached.iter().any(|id| id == save_id) {
+            self.reached.push(save_id.into());
         }
     }
 }
@@ -114,6 +123,7 @@ impl Copies {
                         return false;
                     };
                     led.run.glance = led.queue.advance(step);
+                    board.reach(save_id);
                     return true;
                 }
                 if let Some(led) = &mut board.led {
@@ -128,6 +138,7 @@ impl Copies {
                         arrived: None,
                     });
                 }
+                board.reach(save_id);
                 let glance = sentences::serving(step);
                 match &mut board.served {
                     Some(run) => run.glance = glance,
@@ -197,7 +208,8 @@ impl Drop for Lead<'_> {
 }
 
 pub trait Outside {
-    async fn show(&self, copy: CopyGlance);
+    /// `reached` are the saves that may have changed already, even if never shown here.
+    async fn show(&self, copy: CopyGlance, reached: Vec<String>);
     /// `outcomes` in the order of the copies, so the last one about a save counts.
     async fn end(&self, result: Option<Glance>, outcomes: Vec<Outcome>);
 }
@@ -210,11 +222,11 @@ pub async fn follow(copies: &Copies, outside: impl Outside) {
     let mut shown = None;
     loop {
         let news = boards.wait_for(|board| board.ends != ends || board.glance() != shown.as_ref());
-        let (ended, copy) = match news.await {
+        let (ended, copy, reached) = match news.await {
             Ok(board) => {
                 let ended = (board.ends != ends).then(|| board.result.clone());
                 ends = board.ends;
-                (ended, board.glance().cloned())
+                (ended, board.glance().cloned(), board.reached.clone())
             }
             Err(_) => return,
         };
@@ -223,7 +235,7 @@ pub async fn follow(copies: &Copies, outside: impl Outside) {
         }
         shown.clone_from(&copy);
         if let Some(copy) = copy {
-            outside.show(copy).await;
+            outside.show(copy, reached).await;
             // Running out of time is the point: only the end is in a hurry.
             timeout(PACE, boards.wait_for(|board| board.ends != ends))
                 .await
@@ -268,13 +280,16 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Fake(RefCell<Vec<String>>);
+    struct Fake {
+        calls: RefCell<Vec<String>>,
+        reached: RefCell<Vec<Vec<String>>>,
+    }
 
     impl Outside for &Fake {
-        async fn show(&self, copy: CopyGlance) {
-            self.0
-                .borrow_mut()
-                .push(format!("{} {}", copy.title, copy.done));
+        async fn show(&self, copy: CopyGlance, reached: Vec<String>) {
+            let line = format!("{} {}", copy.title, copy.done);
+            self.calls.borrow_mut().push(line);
+            self.reached.borrow_mut().push(reached);
         }
 
         async fn end(&self, result: Option<Glance>, outcomes: Vec<Outcome>) {
@@ -283,12 +298,16 @@ mod tests {
             for outcome in outcomes {
                 line += &format!(" {} {:?}", outcome.save_id, outcome.arrived);
             }
-            self.0.borrow_mut().push(line);
+            self.calls.borrow_mut().push(line);
         }
     }
 
     /// Time is simulated. Ends once there is nothing left to show.
     async fn run(story: impl AsyncFnOnce(&Copies, &Presence)) -> Vec<String> {
+        follow_story(story).await.calls.into_inner()
+    }
+
+    async fn follow_story(story: impl AsyncFnOnce(&Copies, &Presence)) -> Fake {
         let (copies, presence, fake) = (Copies::default(), Presence::default(), Fake::default());
         let story = async {
             sleep(PACE).await;
@@ -299,7 +318,7 @@ mod tests {
             () = follow(&copies, &fake) => panic!("stopped following"),
             () = story => {}
         }
-        fake.0.into_inner()
+        fake
     }
 
     #[tokio::test(start_paused = true)]
@@ -324,6 +343,24 @@ mod tests {
                 "end: Cópia encerrada a None b None"
             ]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_save_that_the_copy_got_to_is_told_even_the_ones_too_quick_to_show() {
+        let fake = follow_story(async |copies, presence| {
+            let observe = |state| copies.observe(&state, || presence.cover());
+            let lead = copies.lead(two_saves(), presence.cover());
+            sleep(PACE * 2).await;
+            observe(step(true, "a", 100));
+            observe(step(true, "b", 1));
+            sleep(PACE * 2).await;
+            drop(lead);
+            sleep(PACE * 2).await;
+            observe(copying("c", 1));
+        })
+        .await;
+        let reached = fake.reached.into_inner();
+        assert_eq!(reached, [vec![], vec!["a", "b"], vec!["c"]]);
     }
 
     #[tokio::test(start_paused = true)]
