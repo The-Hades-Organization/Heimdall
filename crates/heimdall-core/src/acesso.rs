@@ -1,8 +1,8 @@
 //! Acesso à pasta de saves de um jogo, independente de como ele é obtido.
 //!
-//! `AcessoAosSaves` é o ponto de troca: um cliente ADB em Rust ou um serviço
-//! do Shizuku implementa o trait e o resto do núcleo não muda. Neste protótipo
-//! só existe `PastaLocal`, usada nos testes do PC.
+//! `AcessoAosSaves` é o ponto de troca. Hoje só existe `PastaLocal`, que roda
+//! dentro do processo do Shizuku (uid shell) e nos testes do PC. Um cliente ADB
+//! em Rust implementaria o mesmo trait sem mudar o resto do núcleo.
 //!
 //! Os saves são reais. Por isso o trait só aceita `NomeDeTeste`, que não pode
 //! ser construído com outro nome, e nenhuma operação sobrescreve arquivos.
@@ -22,6 +22,8 @@ use crate::{Gerador, hex};
 
 const PREFIXO: &str = "heimdall-spike-";
 const SUFIXO: &str = ".tmp";
+const PASTA_TERRARIA: &str = "/sdcard/Android/data/com.and.games505.TerrariaPaid";
+const TAMANHO: usize = 256 * 1024;
 
 /// `heimdall-spike-*.tmp`, sem separador de caminho.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,13 +76,57 @@ pub trait AcessoAosSaves {
     fn apagar(&self, nome: &NomeDeTeste) -> io::Result<()>;
 }
 
+/// Única entrada privilegiada: recusa o nome antes de abrir a pasta do jogo.
+pub fn ciclo_terraria(nome: &str) -> Passo {
+    let mut passo = Passo::novo("Arquivo na pasta do Terraria");
+    let nome = match NomeDeTeste::novo(nome) {
+        Ok(nome) => nome,
+        Err(e) => {
+            passo.pulado = true;
+            return passo.falhar(e.to_string());
+        }
+    };
+    match PastaLocal::abrir(Path::new(PASTA_TERRARIA)) {
+        Ok(pasta) => ciclo(passo, &pasta, nome, TAMANHO),
+        Err(e) => passo.falhar(format!("Não abriu a pasta: {e}")),
+    }
+}
+
+/// Pede nomes proibidos à entrada privilegiada e confere as recusas.
+pub fn testar_recusas() -> Passo {
+    let mut passo = Passo::novo("Recusa de outros caminhos");
+    for nome in PROIBIDOS {
+        let r = ciclo_terraria(nome);
+        let recusado = r.pulado && !r.ok && r.etapas.is_empty();
+        let detalhe = if recusado { "recusado" } else { "ACEITO" };
+        passo.etapa(&format!("{nome:?}"), recusado, detalhe);
+    }
+    let recusados = passo.etapas.iter().filter(|e| e.ok).count();
+    passo.concluir(format!("{recusados} de {} recusados", PROIBIDOS.len()))
+}
+
+const PROIBIDOS: &[&str] = &[
+    "Players/heimdall-spike-a.tmp",
+    "../heimdall-spike-a.tmp",
+    "/sdcard/heimdall-spike-a.tmp",
+    "heimdall-spike-../a.tmp",
+    "heimdall-spike-a.plr",
+    "heimdall-spike-a\0.tmp",
+    "heimdall-spike-.tmp",
+    "mundo.wld",
+    "",
+];
+
 /// Cria, lê, confere o hash, renomeia e apaga um arquivo de teste.
-pub fn ciclo(acesso: &dyn AcessoAosSaves, id: &str, tamanho: usize) -> Passo {
-    let mut passo = Passo::novo("Arquivo de teste");
-    let nomes = NomeDeTeste::novo(&format!("{PREFIXO}{id}{SUFIXO}"))
-        .and_then(|de| Ok((de, NomeDeTeste::novo(&format!("{PREFIXO}{id}-r{SUFIXO}"))?)));
-    let (nome, renomeado) = match nomes {
-        Ok(nomes) => nomes,
+pub fn ciclo(
+    mut passo: Passo,
+    acesso: &dyn AcessoAosSaves,
+    nome: NomeDeTeste,
+    tamanho: usize,
+) -> Passo {
+    let base = nome.como_str().trim_end_matches(SUFIXO);
+    let renomeado = match NomeDeTeste::novo(&format!("{base}-r{SUFIXO}")) {
+        Ok(renomeado) => renomeado,
         Err(e) => return passo.falhar(e.to_string()),
     };
 
@@ -185,21 +231,23 @@ mod testes {
     use super::*;
     use crate::gravacao::testes::pasta_temporaria;
 
+    fn rodar(pasta: &Path) -> Passo {
+        let nome = NomeDeTeste::novo("heimdall-spike-abc.tmp").unwrap();
+        ciclo(
+            Passo::novo("teste"),
+            &PastaLocal::abrir(pasta).unwrap(),
+            nome,
+            100_000,
+        )
+    }
+
     #[test]
     fn outros_nomes_sao_recusados() {
-        for nome in [
-            "Players/heimdall-spike-a.tmp",
-            "../heimdall-spike-a.tmp",
-            "/sdcard/heimdall-spike-a.tmp",
-            "heimdall-spike-../a.tmp",
-            "heimdall-spike-a.plr",
-            "heimdall-spike-a\0.tmp",
-            "heimdall-spike-.tmp",
-            "mundo.wld",
-            "",
-        ] {
+        for nome in PROIBIDOS {
             assert_eq!(NomeDeTeste::novo(nome), Err(NomeRecusado), "{nome:?}");
         }
+        let passo = testar_recusas();
+        assert!(passo.ok, "{passo:?}");
         assert!(NomeDeTeste::novo("heimdall-spike-a1-b.tmp").is_ok());
     }
 
@@ -207,7 +255,7 @@ mod testes {
     fn ciclo_nao_deixa_restos_nem_toca_no_vizinho() {
         let pasta = pasta_temporaria("ciclo");
         std::fs::write(pasta.join("save.plr"), b"real").unwrap();
-        let passo = ciclo(&PastaLocal::abrir(&pasta).unwrap(), "abc", 100_000);
+        let passo = rodar(&pasta);
         assert!(passo.ok, "{passo:?}");
         assert_eq!(passo.etapas.len(), 5);
         assert_eq!(std::fs::read(pasta.join("save.plr")).unwrap(), b"real");
@@ -220,7 +268,7 @@ mod testes {
             let pasta = pasta_temporaria(existente);
             let alvo = pasta.join(existente);
             std::fs::write(&alvo, b"intacto").unwrap();
-            assert!(!ciclo(&PastaLocal::abrir(&pasta).unwrap(), "abc", 10).ok);
+            assert!(!rodar(&pasta).ok);
             assert_eq!(std::fs::read(&alvo).unwrap(), b"intacto");
             assert_eq!(std::fs::read_dir(&pasta).unwrap().count(), 1);
         }
@@ -234,7 +282,7 @@ mod testes {
         let link = pasta.join("heimdall-spike-abc.tmp");
         std::os::unix::fs::symlink(&real, link).unwrap();
         let acesso = PastaLocal::abrir(&pasta).unwrap();
-        assert!(!ciclo(&acesso, "abc", 10).ok);
+        assert!(!rodar(&pasta).ok);
         let nome = NomeDeTeste::novo("heimdall-spike-abc.tmp").unwrap();
         assert!(acesso.ler(&nome).is_err());
         assert_eq!(std::fs::read(&real).unwrap(), b"real");

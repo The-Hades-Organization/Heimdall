@@ -1,11 +1,12 @@
-//! Porta JNI do núcleo, carregada pelo foreground service. Não depende do
-//! Tauri, da Activity nem do WebView.
+//! Porta JNI do núcleo, carregada pelo foreground service e, no processo com
+//! uid shell, pelo serviço do Shizuku. Não depende do Tauri, da Activity nem do
+//! WebView.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use heimdall_core::{Progresso, rede, registro, trabalho};
+use heimdall_core::{Progresso, acesso, rede, registro, trabalho};
 use heimdall_tipos::{Passo, Registro};
 use jni::JNIEnv;
 use jni::objects::{JClass, JObject, JString, JValue};
@@ -48,23 +49,49 @@ pub extern "system" fn Java_dev_hades_heimdall_ponte_Nucleo_executar<'l>(
     pedido: JString<'l>,
     progresso: JObject<'l>,
 ) -> jstring {
-    // Nenhum pânico pode atravessar a fronteira JNI.
-    let passo = catch_unwind(AssertUnwindSafe(|| {
-        responder(&mut env, &pedido, &progresso)
-            .unwrap_or_else(|erro| Passo::novo("Núcleo").falhar(erro))
-    }))
-    .unwrap_or_else(|_| Passo::novo("Núcleo").falhar("Falha interna no Rust"));
+    devolver(&mut env, |env| responder(env, &pedido, &progresso))
+}
+
+/// `NucleoPrivilegiado.ciclo(nome: String): String`
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_hades_heimdall_ponte_NucleoPrivilegiado_ciclo<'l>(
+    mut env: JNIEnv<'l>,
+    _classe: JClass<'l>,
+    nome: JString<'l>,
+) -> jstring {
+    devolver(&mut env, |env| {
+        Ok(acesso::ciclo_terraria(&texto(env, &nome)?))
+    })
+}
+
+/// `NucleoPrivilegiado.recusas(): String`
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_hades_heimdall_ponte_NucleoPrivilegiado_recusas<'l>(
+    mut env: JNIEnv<'l>,
+    _classe: JClass<'l>,
+) -> jstring {
+    devolver(&mut env, |_| Ok(acesso::testar_recusas()))
+}
+
+/// Nenhum pânico pode atravessar a fronteira JNI.
+fn devolver(env: &mut JNIEnv, f: impl FnOnce(&mut JNIEnv) -> Result<Passo, String>) -> jstring {
+    let passo = catch_unwind(AssertUnwindSafe(|| f(env)))
+        .unwrap_or_else(|_| Err("Falha interna no Rust".into()))
+        .unwrap_or_else(|erro| Passo::novo("Núcleo").falhar(erro));
     let json = serde_json::to_string(&passo).unwrap_or_default();
     env.new_string(json)
         .map_or(std::ptr::null_mut(), JString::into_raw)
 }
 
+fn texto(env: &mut JNIEnv, s: &JString) -> Result<String, String> {
+    env.get_string(s)
+        .map(Into::into)
+        .map_err(|e| format!("Texto inválido do Kotlin: {e}"))
+}
+
 fn responder(env: &mut JNIEnv, pedido: &JString, progresso: &JObject) -> Result<Passo, String> {
-    let texto: String = env
-        .get_string(pedido)
-        .map_err(|e| format!("Texto inválido do Kotlin: {e}"))?
-        .into();
-    let pedido = serde_json::from_str(&texto).map_err(|e| format!("Pedido inválido: {e}"))?;
+    let pedido =
+        serde_json::from_str(&texto(env, pedido)?).map_err(|e| format!("Pedido inválido: {e}"))?;
     Ok(atender(pedido, &mut |fase, feito, total| {
         // Um erro no aviso não pode derrubar o trabalho.
         let _ = avisar(env, progresso, fase, feito, total);

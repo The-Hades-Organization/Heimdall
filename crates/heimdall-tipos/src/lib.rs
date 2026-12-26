@@ -76,6 +76,17 @@ pub struct Par {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+pub struct EstadoShizuku {
+    pub instalado: bool,
+    pub ativo: bool,
+    pub permitido: bool,
+    /// 2000 é o shell; 0 é root.
+    pub uid: Option<i32>,
+    pub versao: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Estado {
     pub aparelho: String,
     pub sdk: i32,
@@ -84,6 +95,7 @@ pub struct Estado {
     pub notificacoes: bool,
     pub rede_local: bool,
     pub executando: bool,
+    pub shizuku: EstadoShizuku,
     pub registros: Vec<Registro>,
     pub par: Option<Par>,
 }
@@ -93,6 +105,8 @@ pub struct Estado {
 #[serde(rename_all = "camelCase")]
 pub enum Acao {
     PedirPermissoes,
+    PedirShizuku,
+    IniciarSaves,
     IniciarTrabalho,
     IniciarRede,
     AdicionarTile,
@@ -104,6 +118,8 @@ impl Acao {
     pub fn comando(self) -> &'static str {
         match self {
             Self::PedirPermissoes => "pedirPermissoes",
+            Self::PedirShizuku => "pedirShizuku",
+            Self::IniciarSaves => "iniciarSaves",
             Self::IniciarTrabalho => "iniciarTrabalho",
             Self::IniciarRede => "iniciarRede",
             Self::AdicionarTile => "adicionarTile",

@@ -42,7 +42,8 @@ class PontePlugin(private val activity: Activity) : Plugin(activity) {
                     NotificationManagerCompat.from(activity).areNotificationsEnabled(),
                 )
                 .put("redeLocal", Build.VERSION.SDK_INT < 37 || temPermissao(REDE_LOCAL))
-                .put("executando", ServicoDeSincronia.executando),
+                .put("executando", ServicoDeSincronia.executando)
+                .put("shizuku", AcessoShizuku.estado(activity)),
         )
     }
 
@@ -73,6 +74,22 @@ class PontePlugin(private val activity: Activity) : Plugin(activity) {
         if (faltam.isNotEmpty()) {
             ActivityCompat.requestPermissions(activity, faltam.toTypedArray(), 4780)
         }
+        invoke.resolve()
+    }
+
+    @Command
+    fun pedirShizuku(invoke: Invoke) {
+        try {
+            AcessoShizuku.pedirPermissao()
+            invoke.resolve()
+        } catch (e: Exception) {
+            invoke.reject(e.message)
+        }
+    }
+
+    @Command
+    fun iniciarSaves(invoke: Invoke) {
+        ServicoDeSincronia.iniciar(activity, "app", "saves")
         invoke.resolve()
     }
 

@@ -53,11 +53,24 @@ pub fn Testes() -> impl IntoView {
         view! {
             <button
                 class="botao"
-                disabled=move || acao == Acao::IniciarTrabalho && estado.read().executando
+                disabled=move || {
+                    matches!(acao, Acao::IniciarTrabalho | Acao::IniciarSaves)
+                        && estado.read().executando
+                }
                 on:click=move |_| agir(acao, None)
             >
                 {nome}
             </button>
+        }
+    };
+    let shizuku_pronto = move || estado.read().shizuku.permitido;
+    let shizuku_texto = move || {
+        let s = &estado.read().shizuku;
+        match (s.instalado, s.ativo, s.permitido) {
+            (false, ..) => "não instalado",
+            (_, false, _) => "parado",
+            (.., false) => "falta permitir",
+            _ => "pronto",
         }
     };
     let permitido = move || estado.read().notificacoes && estado.read().rede_local;
@@ -133,7 +146,15 @@ pub fn Testes() -> impl IntoView {
 
         <section class="cartao">
             <h2>"Acesso aos saves"</h2>
-            <p class="suave">"Fica para a próxima versão deste teste."</p>
+            <Situacao nome="Shizuku" ok=Signal::derive(shizuku_pronto) texto=Signal::derive(shizuku_texto) />
+            <div class="acoes">
+                <Show
+                    when=shizuku_pronto
+                    fallback=move || botao("Permitir", Acao::PedirShizuku)
+                >
+                    {botao("Testar arquivo", Acao::IniciarSaves)}
+                </Show>
+            </div>
         </section>
 
         <section class="cartao">
@@ -151,14 +172,23 @@ pub fn Testes() -> impl IntoView {
 }
 
 #[component]
-fn Situacao(nome: &'static str, ok: Signal<bool>) -> impl IntoView {
+fn Situacao(
+    nome: &'static str,
+    ok: Signal<bool>,
+    #[prop(optional, into)] texto: Option<Signal<&'static str>>,
+) -> impl IntoView {
+    let texto = move || match (texto, ok.get()) {
+        (Some(texto), _) => texto.get(),
+        (None, true) => "permitida",
+        (None, false) => "falta permitir",
+    };
     view! {
         <p class="situacao">
             <span class="sinal" class:falta=move || !ok.get() aria-hidden="true">
                 {move || if ok.get() { "✓" } else { "✕" }}
             </span>
             {nome}
-            <span class="suave">{move || if ok.get() { "permitida" } else { "falta permitir" }}</span>
+            <span class="suave">{texto}</span>
         </p>
     }
 }

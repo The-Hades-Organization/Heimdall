@@ -34,7 +34,7 @@ class ServicoDeSincronia : Service() {
         executando = true
 
         val execucao = Execucao(intent?.getStringExtra(ORIGEM) ?: "app")
-        val acoes = intent?.getStringArrayExtra(ACOES) ?: arrayOf("trabalho", "rede")
+        val acoes = intent?.getStringArrayExtra(ACOES) ?: arrayOf("trabalho", "saves", "rede")
         avisarSuperficies()
         thread(name = "heimdall-nucleo") {
             val resumo = try {
@@ -60,13 +60,17 @@ class ServicoDeSincronia : Service() {
         }
         val passos = JSONArray()
         for (acao in acoes) {
-            passos.put(
-                try {
-                    Nucleo.pedir(this, acao, progresso)
-                } catch (e: Throwable) {
-                    Nucleo.falha(acao, e)
-                },
-            )
+            try {
+                if (acao == "saves") {
+                    notificar(EM_ANDAMENTO, notificacao("Testando os saves", 0, 0))
+                    AcessoShizuku.testar(this).forEach { passos.put(it) }
+                } else {
+                    passos.put(Nucleo.pedir(this, acao, progresso))
+                }
+            } catch (e: Throwable) {
+                Log.e("Heimdall", acao, e)
+                passos.put(Nucleo.falha(if (acao == "saves") "Acesso aos saves" else acao, e))
+            }
         }
         val salvo = Nucleo.registrar(this, execucao, passos)
         check(salvo.optBoolean("ok")) { salvo.optString("resumo") }
