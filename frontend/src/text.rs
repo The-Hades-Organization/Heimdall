@@ -1,0 +1,434 @@
+//! Dates, numbers and save descriptions, in Portuguese.
+
+use heimdall_types::{Details, Difficulty, Save, SaveKind, Season, Warning, WorldMode};
+
+/// An instant already converted to the device time zone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Moment {
+    pub year: i32,
+    /// From 1 to 12.
+    pub month: u32,
+    pub day: u32,
+    pub hour: u32,
+    pub minute: u32,
+}
+
+const MONTHS: [&str; 12] = [
+    "janeiro",
+    "fevereiro",
+    "março",
+    "abril",
+    "maio",
+    "junho",
+    "julho",
+    "agosto",
+    "setembro",
+    "outubro",
+    "novembro",
+    "dezembro",
+];
+const WEEKDAYS: [&str; 7] = [
+    "Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado",
+];
+
+impl Moment {
+    /// Days since 1970-01-01 in the Gregorian calendar.
+    fn day_number(self) -> i64 {
+        let month = i64::from(self.month);
+        // The year starts in March so the leap day falls at the end.
+        let year = i64::from(self.year) - i64::from(month <= 2);
+        let era = year.div_euclid(400);
+        let year_of_era = year.rem_euclid(400);
+        let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(self.day) - 1;
+        era * 146_097 + year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year
+            - 719_468
+    }
+
+    fn weekday(self) -> &'static str {
+        // 1970-01-01 was a Thursday.
+        WEEKDAYS[(self.day_number() + 4).rem_euclid(7) as usize]
+    }
+
+    fn day_label(self, now: Self) -> String {
+        match now.day_number() - self.day_number() {
+            0 => "Hoje".into(),
+            1 => "Ontem".into(),
+            2..=6 => self.weekday().into(),
+            _ => {
+                let month = MONTHS[(self.month.clamp(1, 12) - 1) as usize];
+                if self.year == now.year {
+                    format!("{} de {month}", self.day)
+                } else {
+                    format!("{} de {month} de {}", self.day, self.year)
+                }
+            }
+        }
+    }
+
+    /// "Hoje, 21:40"
+    pub fn full(self, now: Self) -> String {
+        format!(
+            "{}, {:02}:{:02}",
+            self.day_label(now),
+            self.hour,
+            self.minute
+        )
+    }
+
+    /// "Hoje 21:40", for the supporting line in the list.
+    pub fn short(self, now: Self) -> String {
+        self.full(now).replace(',', "")
+    }
+}
+
+/// "Lido hoje, 21:40"
+pub fn read_label(taken_at: Moment, now: Moment) -> String {
+    format!("Lido {}", taken_at.full(now).to_lowercase())
+}
+
+pub fn integer(n: i64) -> String {
+    let digits = n.unsigned_abs().to_string();
+    let mut output = String::from(if n < 0 { "-" } else { "" });
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            output.push('.');
+        }
+        output.push(c);
+    }
+    output
+}
+
+/// In units of a thousand, as Android shows sizes.
+pub fn size(bytes: u64) -> String {
+    const KB: u64 = 1_000;
+    const TENTH_OF_MB: u64 = 100_000;
+    if bytes < KB {
+        return format!("{bytes} B");
+    }
+    if bytes < TENTH_OF_MB {
+        return format!("{} KB", bytes / KB);
+    }
+    let tenths = (bytes + TENTH_OF_MB / 2) / TENTH_OF_MB;
+    format!(
+        "{},{} MB",
+        integer(i64::try_from(tenths / 10).unwrap_or(i64::MAX)),
+        tenths % 10
+    )
+}
+
+pub fn duration(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    match (minutes / 60, minutes % 60) {
+        (0, 0) => "menos de 1 min".into(),
+        (0, m) => format!("{m} min"),
+        (h, m) => format!(
+            "{} h {m:02} min",
+            integer(i64::try_from(h).unwrap_or(i64::MAX))
+        ),
+    }
+}
+
+pub fn saves(n: usize) -> String {
+    if n == 1 {
+        "1 save".into()
+    } else {
+        format!("{n} saves")
+    }
+}
+
+fn season_day(day: u32, season: Season) -> String {
+    let season = match season {
+        Season::Spring => "da primavera",
+        Season::Summer => "do verão",
+        Season::Fall => "do outono",
+        Season::Winter => "do inverno",
+    };
+    format!("{day} {season}")
+}
+
+pub fn kind_label(kind: SaveKind) -> &'static str {
+    match kind {
+        SaveKind::Farm => "fazenda",
+        SaveKind::Character => "personagem",
+        SaveKind::World => "mundo",
+    }
+}
+
+/// What goes under the name in the list when there is no warning.
+pub fn support(save: &Save, saved: Moment, now: Moment) -> String {
+    match save.details {
+        Some(Details::Farm { day, season, .. }) => {
+            format!("Dia {}", season_day(day, season))
+        }
+        Some(Details::Character { .. } | Details::World { .. }) | None => {
+            if save.saved_at == 0 {
+                "Sem data".into()
+            } else {
+                saved.short(now)
+            }
+        }
+    }
+}
+
+/// The warning in a few words, and the explanation with the next step.
+pub fn warning(warning: Warning) -> (&'static str, &'static str) {
+    match warning {
+        Warning::UnknownFormat => (
+            "Versão não reconhecida",
+            "O jogo gravou este save em um formato que o Heimdall ainda não conhece. Uma atualização do Heimdall pode resolver.",
+        ),
+        Warning::Incomplete => (
+            "Arquivo incompleto",
+            "Falta uma parte deste save. Abra o jogo, salve de novo e toque em Atualizar.",
+        ),
+        Warning::Unreadable => (
+            "Não abriu",
+            "O Android não deixou ler este arquivo. Feche o jogo e toque em Atualizar.",
+        ),
+    }
+}
+
+/// Rows of the details sheet. The world seed is left out on purpose.
+pub fn facts(save: &Save, saved: Moment, now: Moment) -> Vec<(&'static str, String)> {
+    // Without a modification date, 1970 would be a lie.
+    let saved = (save.saved_at > 0).then(|| ("Salvo", saved.full(now)));
+    match &save.details {
+        Some(Details::Farm {
+            season,
+            day,
+            year,
+            gold,
+            played_ms,
+            ..
+        }) => [
+            ("Dia", season_day(*day, *season)),
+            ("Ano", year.to_string()),
+            ("Ouro", integer(*gold)),
+            ("Tempo jogado", duration(*played_ms)),
+        ]
+        .into_iter()
+        .chain(saved)
+        .collect(),
+        Some(Details::Character { played_ms, .. }) => saved
+            .into_iter()
+            .chain([("Tempo jogado", duration(*played_ms))])
+            .collect(),
+        Some(Details::World { times_saved, .. }) => saved
+            .into_iter()
+            .chain([("Vezes salvo", integer((*times_saved).into()))])
+            .collect(),
+        None => saved.into_iter().collect(),
+    }
+}
+
+/// An unreadable save reports zero bytes, which means unknown.
+fn with_size(label: String, bytes: u64) -> String {
+    if bytes == 0 {
+        label
+    } else {
+        format!("{label}, {}", size(bytes))
+    }
+}
+
+/// The sentence at the bottom of the details sheet.
+pub fn description(save: &Save) -> String {
+    match &save.details {
+        Some(Details::Farm { farmer, .. }) => with_size(format!("Fazendeiro {farmer}"), save.size),
+        Some(Details::Character { difficulty, .. }) => {
+            let difficulty = match difficulty {
+                Some(Difficulty::Classic) => "clássico",
+                Some(Difficulty::Mediumcore) => "mediano",
+                Some(Difficulty::Hardcore) => "difícil",
+                Some(Difficulty::Journey) => "jornada",
+                None => "dificuldade não reconhecida",
+            };
+            format!("Personagem do Terraria, {difficulty}")
+        }
+        Some(Details::World {
+            width,
+            height,
+            mode,
+            ..
+        }) => {
+            let mode = match mode {
+                Some(WorldMode::Classic) => "clássico",
+                Some(WorldMode::Expert) => "especialista",
+                Some(WorldMode::Master) => "mestre",
+                Some(WorldMode::Journey) => "jornada",
+                None => "modo não reconhecido",
+            };
+            format!("Mundo do Terraria, {mode}, {width} × {height} blocos")
+        }
+        None => match save.kind {
+            SaveKind::Farm => with_size("Fazenda do Stardew Valley".into(), save.size),
+            SaveKind::Character => "Personagem do Terraria".into(),
+            SaveKind::World => "Mundo do Terraria".into(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_types::Game;
+
+    use super::*;
+
+    fn moment(year: i32, month: u32, day: u32) -> Moment {
+        Moment {
+            year,
+            month,
+            day,
+            hour: 9,
+            minute: 5,
+        }
+    }
+
+    /// A Saturday.
+    const NOW: Moment = Moment {
+        year: 2026,
+        month: 12,
+        day: 26,
+        hour: 21,
+        minute: 47,
+    };
+
+    fn save(kind: SaveKind, details: Option<Details>) -> Save {
+        Save {
+            id: "a".into(),
+            game: Game::Terraria,
+            kind,
+            name: "Vale Torto".into(),
+            saved_at: 1,
+            size: 3_400_000,
+            details,
+            warning: None,
+        }
+    }
+
+    #[test]
+    fn recent_days_become_words() {
+        for (day, text) in [
+            (26, "Hoje, 09:05"),
+            (25, "Ontem, 09:05"),
+            (22, "Terça, 09:05"),
+            (20, "Domingo, 09:05"),
+            (19, "19 de dezembro, 09:05"),
+        ] {
+            assert_eq!(moment(2026, 12, day).full(NOW), text);
+        }
+    }
+
+    #[test]
+    fn turn_of_the_year_counts_calendar_days() {
+        assert_eq!(
+            moment(2026, 12, 31).full(moment(2027, 1, 1)),
+            "Ontem, 09:05"
+        );
+        assert_eq!(moment(2024, 2, 29).full(moment(2024, 3, 1)), "Ontem, 09:05");
+    }
+
+    #[test]
+    fn other_years_and_future_dates_are_spelled_out() {
+        assert_eq!(moment(2025, 3, 1).full(NOW), "1 de março de 2025, 09:05");
+        assert_eq!(moment(2026, 12, 27).full(NOW), "27 de dezembro, 09:05");
+    }
+
+    #[test]
+    fn short_form_has_no_comma() {
+        assert_eq!(moment(2026, 12, 26).short(NOW), "Hoje 09:05");
+        assert_eq!(read_label(moment(2026, 12, 26), NOW), "Lido hoje, 09:05");
+    }
+
+    #[test]
+    fn integer_groups_thousands() {
+        for (n, text) in [
+            (0, "0"),
+            (999, "999"),
+            (48_210, "48.210"),
+            (1_000_000, "1.000.000"),
+            (-1_500, "-1.500"),
+        ] {
+            assert_eq!(integer(n), text);
+        }
+    }
+
+    #[test]
+    fn size_picks_the_unit() {
+        for (bytes, text) in [
+            (0, "0 B"),
+            (999, "999 B"),
+            (99_999, "99 KB"),
+            (100_000, "0,1 MB"),
+            (3_449_999, "3,4 MB"),
+            (12_960_000, "13,0 MB"),
+        ] {
+            assert_eq!(size(bytes), text);
+        }
+    }
+
+    #[test]
+    fn duration_uses_hours_and_minutes() {
+        for (minutes, text) in [
+            (0, "menos de 1 min"),
+            (59, "59 min"),
+            (60, "1 h 00 min"),
+            (1_805, "30 h 05 min"),
+        ] {
+            assert_eq!(duration(minutes * 60_000), text);
+        }
+    }
+
+    #[test]
+    fn farm_shows_the_season_day() {
+        let s = save(
+            SaveKind::Farm,
+            Some(Details::Farm {
+                farmer: "Téo".into(),
+                season: Season::Spring,
+                day: 4,
+                year: 1,
+                gold: 500,
+                played_ms: 0,
+            }),
+        );
+        assert_eq!(support(&s, NOW, NOW), "Dia 4 da primavera");
+        assert_eq!(description(&s), "Fazendeiro Téo, 3,4 MB");
+        assert_eq!(facts(&s, NOW, NOW).len(), 5);
+    }
+
+    #[test]
+    fn world_seed_is_never_shown() {
+        let s = save(
+            SaveKind::World,
+            Some(Details::World {
+                seed: "secret".into(),
+                width: 6400,
+                height: 1800,
+                mode: None,
+                times_saved: 214,
+            }),
+        );
+        let everything = format!("{:?} {}", facts(&s, NOW, NOW), description(&s));
+        assert!(!everything.contains("secret"));
+        assert_eq!(
+            description(&s),
+            "Mundo do Terraria, modo não reconhecido, 6400 × 1800 blocos"
+        );
+    }
+
+    #[test]
+    fn missing_details_and_date_add_no_facts() {
+        let s = Save {
+            saved_at: 0,
+            ..save(SaveKind::Character, None)
+        };
+        assert!(facts(&s, NOW, NOW).is_empty());
+        assert_eq!(support(&s, NOW, NOW), "Sem data");
+        assert_eq!(description(&s), "Personagem do Terraria");
+        let farm = Save {
+            size: 0,
+            ..save(SaveKind::Farm, None)
+        };
+        assert_eq!(description(&farm), "Fazenda do Stardew Valley");
+    }
+}

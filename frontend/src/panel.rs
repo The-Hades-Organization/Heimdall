@@ -1,0 +1,567 @@
+//! Decides what the screen says: the panel sentence, each game's content and the setup steps.
+
+use heimdall_types::{Action, FolderState, Game, GameSaves, SETUP_STEPS, Save, Snapshot, Status};
+
+use crate::icons::Icon;
+use crate::text;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    /// Nothing to decide.
+    Neutral,
+    /// The user has something to solve.
+    Attention,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelAction {
+    Refresh,
+    Retry,
+    OpenShizuku,
+    HowToFix,
+}
+
+impl PanelAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Refresh => "Atualizar",
+            Self::Retry => "Tentar de novo",
+            Self::OpenShizuku => "Abrir o Shizuku",
+            Self::HowToFix => "Como resolver",
+        }
+    }
+
+    pub fn icon(self) -> Icon {
+        match self {
+            Self::Refresh => Icon::Refresh,
+            Self::Retry => Icon::Retry,
+            Self::OpenShizuku => Icon::Open,
+            Self::HowToFix => Icon::Help,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Panel {
+    pub tone: Tone,
+    pub title: String,
+    pub support: Option<String>,
+    pub primary: Option<PanelAction>,
+    pub secondary: Option<PanelAction>,
+    /// Shows the spinning shape next to the title.
+    pub reading: bool,
+}
+
+impl Panel {
+    fn new(tone: Tone, title: impl Into<String>) -> Self {
+        Self {
+            tone,
+            title: title.into(),
+            support: None,
+            primary: None,
+            secondary: None,
+            reading: false,
+        }
+    }
+
+    fn with_support(self, support: impl Into<String>) -> Self {
+        Self {
+            support: Some(support.into()),
+            ..self
+        }
+    }
+
+    fn with_actions(self, primary: PanelAction, secondary: Option<PanelAction>) -> Self {
+        Self {
+            primary: Some(primary),
+            secondary,
+            ..self
+        }
+    }
+}
+
+/// Where the last attempt stopped, with the message for the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    Status(String),
+    Read(String),
+}
+
+pub fn panel(
+    status: Option<&Status>,
+    snapshot: Option<&Snapshot>,
+    failure: Option<&Failure>,
+) -> Panel {
+    if let Some(Failure::Status(reason)) = failure {
+        return Panel::new(Tone::Attention, "O Android não respondeu")
+            .with_support(reason)
+            .with_actions(PanelAction::Retry, None);
+    }
+    if status.is_some_and(|e| !shizuku_running(e)) {
+        return Panel::new(Tone::Attention, "O Shizuku parou")
+            .with_support(if snapshot.is_some() {
+                "Esta lista é antiga, da última leitura."
+            } else {
+                "Normal depois de reiniciar o celular."
+            })
+            .with_actions(PanelAction::OpenShizuku, Some(PanelAction::HowToFix));
+    }
+    if let Some(Failure::Read(reason)) = failure {
+        let support = if snapshot.is_some() {
+            format!("{reason} Esta lista é antiga, da última leitura.")
+        } else {
+            reason.clone()
+        };
+        return Panel::new(Tone::Attention, "Não deu para ler os saves")
+            .with_support(support)
+            .with_actions(PanelAction::Retry, Some(PanelAction::OpenShizuku));
+    }
+    let Some(snapshot) = snapshot else {
+        return Panel {
+            reading: true,
+            ..Panel::new(Tone::Neutral, "Lendo os saves")
+        };
+    };
+    save_count(status, snapshot)
+}
+
+fn save_count(status: Option<&Status>, snapshot: &Snapshot) -> Panel {
+    let total: usize = snapshot.games.iter().map(|j| j.saves.len()).sum();
+    let failed_folders: Vec<_> = snapshot
+        .games
+        .iter()
+        .filter(|j| j.folder == FolderState::Failed)
+        .map(|j| j.game.name())
+        .collect();
+    if !failed_folders.is_empty() {
+        let title = if total == 0 {
+            "Os saves não abriram".into()
+        } else {
+            on_this_phone(total)
+        };
+        let support = match failed_folders.as_slice() {
+            [game] => format!("A pasta do {game} não abriu."),
+            _ => "As pastas dos jogos não abriram.".into(),
+        };
+        return Panel::new(Tone::Attention, title)
+            .with_support(support)
+            .with_actions(PanelAction::Retry, None);
+    }
+    if total == 0 && status.is_some_and(|e| e.games.is_empty()) {
+        return Panel::new(Tone::Neutral, "Nenhum jogo instalado")
+            .with_support("Instale o Stardew Valley ou o Terraria.")
+            .with_actions(PanelAction::Refresh, None);
+    }
+    Panel::new(Tone::Neutral, on_this_phone(total)).with_actions(PanelAction::Refresh, None)
+}
+
+fn on_this_phone(total: usize) -> String {
+    match total {
+        0 => "Nenhum save neste celular".into(),
+        n => format!("{} neste celular", text::saves(n)),
+    }
+}
+
+fn shizuku_running(status: &Status) -> bool {
+    status.shizuku.installed && status.shizuku.running
+}
+
+/// Shizuku has worked here before and only needs to be started again.
+pub fn only_needs_restart(status: &Status, was_ready: bool) -> bool {
+    was_ready && status.shizuku.installed && !status.shizuku.running
+}
+
+/// What shows inside a game's group.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Group {
+    pub saves: Vec<Save>,
+    /// Title and next step, in place of the saves or after them.
+    pub notice: Option<(&'static str, &'static str)>,
+    pub skeleton: bool,
+    /// Read in the header while the group is collapsed.
+    pub summary: String,
+    pub has_problem: bool,
+}
+
+pub fn group(
+    game: Game,
+    status: Option<&Status>,
+    snapshot: Option<&Snapshot>,
+    failed: bool,
+) -> Group {
+    let installed = status.is_none_or(|e| e.games.iter().any(|j| j.game == game));
+    let stopped = status.is_some_and(|e| !shizuku_running(e));
+    let game_saves = snapshot.and_then(|l| l.games.iter().find(|j| j.game == game));
+
+    if let Some(game_saves) = game_saves.filter(|l| !l.saves.is_empty()) {
+        return with_saves(game_saves);
+    }
+    if !installed {
+        return notice(
+            "Não instalado neste celular",
+            "Instale e abra o jogo uma vez.",
+            "Não instalado",
+        );
+    }
+    let Some(game_saves) = game_saves else {
+        return if stopped {
+            notice(
+                "Ainda não lido",
+                "Os saves aparecem quando o Shizuku iniciar.",
+                "Ainda não lido",
+            )
+        } else if failed || snapshot.is_some() {
+            notice("Não lido", "Tente de novo no botão abaixo.", "Não lido")
+        } else {
+            Group {
+                skeleton: true,
+                summary: "Lendo".into(),
+                ..Group::default()
+            }
+        };
+    };
+    match (game_saves.folder, game) {
+        (FolderState::Failed, _) => Group {
+            has_problem: true,
+            ..notice(FOLDER_FAILED.0, FOLDER_FAILED.1, FOLDER_FAILED.0)
+        },
+        (FolderState::Missing, _) => notice(
+            "Nenhum save ainda",
+            "Abra o jogo uma vez para ele criar a pasta.",
+            "Nenhum save",
+        ),
+        (FolderState::Read, Game::Stardew) => notice(
+            "Nenhuma fazenda ainda",
+            "O jogo só salva quando você dorme.",
+            "Nenhuma fazenda",
+        ),
+        (FolderState::Read, Game::Terraria) => notice(
+            "Nenhum personagem ou mundo ainda",
+            "O jogo salva quando você sai do mundo.",
+            "Nenhum save",
+        ),
+    }
+}
+
+const FOLDER_FAILED: (&str, &str) = ("A pasta não abriu", "Feche o jogo e tente de novo.");
+
+fn notice(title: &'static str, text: &'static str, summary: &str) -> Group {
+    Group {
+        notice: Some((title, text)),
+        summary: summary.into(),
+        ..Group::default()
+    }
+}
+
+fn with_saves(game_saves: &GameSaves) -> Group {
+    let failed = game_saves.folder == FolderState::Failed;
+    let warnings = game_saves
+        .saves
+        .iter()
+        .filter(|s| s.warning.is_some())
+        .count();
+    let total = text::saves(game_saves.saves.len());
+    let summary = match (failed, warnings) {
+        (true, _) => FOLDER_FAILED.0.into(),
+        (false, 0) => total,
+        (false, n) => format!("{total}, {n} com aviso"),
+    };
+    Group {
+        saves: game_saves.saves.clone(),
+        notice: failed.then_some(FOLDER_FAILED),
+        skeleton: false,
+        summary,
+        has_problem: failed || warnings > 0,
+    }
+}
+
+/// The steps as the user sees them, including what Android does not let us check.
+pub fn steps(status: &Status, confirmed_wifi: bool, was_ready: bool) -> [bool; SETUP_STEPS] {
+    let mut steps = status.setup_steps();
+    if status.developer_options && status.wireless_debugging.is_none() && confirmed_wifi {
+        steps[2] = true;
+    }
+    // A stopped Shizuku does not report the permission, but it still holds.
+    if only_needs_restart(status, was_ready) {
+        steps[4] = true;
+    }
+    steps
+}
+
+/// The first step that was done and no longer is.
+pub fn undone(before: [bool; SETUP_STEPS], after: [bool; SETUP_STEPS]) -> Option<usize> {
+    before
+        .into_iter()
+        .zip(after)
+        .position(|(before, after)| before && !after)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Step {
+    pub title: &'static str,
+    pub support: Option<&'static str>,
+    pub button: &'static str,
+    pub action: Action,
+    /// The user has to say it is done, because Android does not tell.
+    pub needs_confirmation: bool,
+}
+
+pub fn step(n: usize, status: &Status, undone: bool, was_ready: bool) -> Step {
+    let step = |title, support, button, action| Step {
+        title,
+        support: Some(support),
+        button,
+        action,
+        needs_confirmation: false,
+    };
+    match n {
+        0 => step(
+            "Instalar o Shizuku",
+            if undone {
+                "Foi removido. Instale de novo."
+            } else {
+                "App gratuito, sem root."
+            },
+            "Abrir a Play Store",
+            Action::InstallShizuku,
+        ),
+        1 => step(
+            "Ativar as Opções do desenvolvedor",
+            if undone {
+                "Foram desligadas. Ative de novo."
+            } else {
+                "Toque 7 vezes em Número de compilação."
+            },
+            "Abrir Sobre o telefone",
+            Action::OpenAboutPhone,
+        ),
+        2 => Step {
+            needs_confirmation: status.wireless_debugging.is_none(),
+            ..step(
+                "Ligar a Depuração por Wi-Fi",
+                if undone {
+                    "Foi desligada. Ligue de novo."
+                } else {
+                    "Conecte o celular a uma rede Wi-Fi."
+                },
+                "Abrir as Opções",
+                Action::OpenDeveloperOptions,
+            )
+        },
+        3 if only_needs_restart(status, was_ready) || undone => step(
+            "Iniciar o Shizuku",
+            "Abra e toque em Iniciar.",
+            "Abrir o Shizuku",
+            Action::OpenShizuku,
+        ),
+        3 => step(
+            "Parear e iniciar o Shizuku",
+            "Faça o Pareamento e toque em Iniciar.",
+            "Abrir o Shizuku",
+            Action::OpenShizuku,
+        ),
+        _ if status.shizuku.denied => step(
+            "Permitir o Heimdall",
+            "A permissão foi negada. Libere o Heimdall na lista de apps autorizados do Shizuku.",
+            "Abrir o Shizuku",
+            Action::OpenShizuku,
+        ),
+        _ => Step {
+            support: undone.then_some("A permissão foi retirada. Peça de novo."),
+            ..step(
+                "Permitir o Heimdall",
+                "",
+                "Pedir permissão",
+                Action::RequestShizukuPermission,
+            )
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_types::{InstalledGame, SaveKind, ShizukuStatus, Warning};
+
+    use super::*;
+
+    fn status(running: bool, games: &[Game]) -> Status {
+        Status {
+            shizuku: ShizukuStatus {
+                installed: true,
+                running,
+                granted: running,
+                denied: false,
+            },
+            developer_options: true,
+            wireless_debugging: None,
+            games: games
+                .iter()
+                .map(|&game| InstalledGame { game, icon: None })
+                .collect(),
+        }
+    }
+
+    fn save(warning: Option<Warning>) -> Save {
+        Save {
+            id: "x".into(),
+            game: Game::Stardew,
+            kind: SaveKind::Farm,
+            name: "Cambucá".into(),
+            saved_at: 1,
+            size: 1,
+            details: None,
+            warning,
+        }
+    }
+
+    fn snapshot(folder: FolderState, saves: Vec<Save>) -> Snapshot {
+        Snapshot {
+            taken_at: 1,
+            games: vec![GameSaves {
+                game: Game::Stardew,
+                folder,
+                saves,
+            }],
+        }
+    }
+
+    #[test]
+    fn title_counts_the_saves() {
+        let e = status(true, &Game::ALL);
+        for (n, title) in [
+            (0, "Nenhum save neste celular"),
+            (1, "1 save neste celular"),
+            (4, "4 saves neste celular"),
+        ] {
+            let l = snapshot(FolderState::Read, vec![save(None); n]);
+            let p = panel(Some(&e), Some(&l), None);
+            assert_eq!(p.title, title);
+            assert_eq!(p.primary, Some(PanelAction::Refresh));
+        }
+    }
+
+    #[test]
+    fn panel_says_it_is_reading_before_the_first_snapshot() {
+        let p = panel(Some(&status(true, &Game::ALL)), None, None);
+        assert!(p.reading);
+        assert_eq!(p.primary, None);
+    }
+
+    #[test]
+    fn stopped_shizuku_says_the_list_is_old() {
+        let l = snapshot(FolderState::Read, vec![save(None)]);
+        let e = status(false, &Game::ALL);
+        let p = panel(Some(&e), Some(&l), None);
+        assert_eq!(p.title, "O Shizuku parou");
+        assert!(p.support.unwrap().contains("antiga"));
+        assert!(
+            !panel(Some(&e), None, None)
+                .support
+                .unwrap()
+                .contains("antiga")
+        );
+    }
+
+    #[test]
+    fn read_failure_keeps_the_reason_and_offers_a_retry() {
+        let failure = Failure::Read("Tempo esgotado.".into());
+        let p = panel(Some(&status(true, &[])), None, Some(&failure));
+        assert_eq!(p.support.as_deref(), Some("Tempo esgotado."));
+        assert_eq!(p.primary, Some(PanelAction::Retry));
+    }
+
+    #[test]
+    fn no_installed_game_says_what_to_do() {
+        let l = snapshot(FolderState::Missing, vec![]);
+        let p = panel(Some(&status(true, &[])), Some(&l), None);
+        assert_eq!(p.title, "Nenhum jogo instalado");
+    }
+
+    #[test]
+    fn failed_folder_shows_in_panel_and_group() {
+        let e = status(true, &Game::ALL);
+        let l = snapshot(FolderState::Failed, vec![]);
+        let p = panel(Some(&e), Some(&l), None);
+        assert_eq!(p.title, "Os saves não abriram");
+        assert_eq!(p.primary, Some(PanelAction::Retry));
+        assert!(group(Game::Stardew, Some(&e), Some(&l), false).has_problem);
+    }
+
+    #[test]
+    fn collapsed_group_counts_warnings() {
+        let e = status(true, &Game::ALL);
+        let l = snapshot(
+            FolderState::Read,
+            vec![save(None), save(Some(Warning::Incomplete))],
+        );
+        let g = group(Game::Stardew, Some(&e), Some(&l), false);
+        assert_eq!(g.summary, "2 saves, 1 com aviso");
+        assert!(g.has_problem);
+    }
+
+    #[test]
+    fn empty_group_explains_why() {
+        let e = status(true, &[Game::Stardew]);
+        let title = |game, l: Option<&Snapshot>, failed| {
+            group(game, Some(&e), l, failed).notice.map(|r| r.0)
+        };
+        let empty = snapshot(FolderState::Read, vec![]);
+        let missing_folder = snapshot(FolderState::Missing, vec![]);
+        assert_eq!(
+            title(Game::Terraria, Some(&empty), false),
+            Some("Não instalado neste celular")
+        );
+        assert_eq!(
+            title(Game::Stardew, Some(&empty), false),
+            Some("Nenhuma fazenda ainda")
+        );
+        assert_eq!(
+            title(Game::Stardew, Some(&missing_folder), false),
+            Some("Nenhum save ainda")
+        );
+        assert_eq!(title(Game::Stardew, None, true), Some("Não lido"));
+        assert!(group(Game::Stardew, Some(&e), None, false).skeleton);
+    }
+
+    #[test]
+    fn unreadable_wifi_state_moves_on_once_confirmed() {
+        let e = status(false, &[]);
+        assert!(step(2, &e, false, false).needs_confirmation);
+        assert_eq!(steps(&e, false, false), [true, true, false, false, false]);
+        assert_eq!(steps(&e, true, false), [true, true, true, false, false]);
+        let switched_off = Status {
+            wireless_debugging: Some(false),
+            ..e
+        };
+        assert!(!steps(&switched_off, true, false)[2]);
+    }
+
+    #[test]
+    fn permission_survives_a_stopped_shizuku() {
+        let e = status(false, &[]);
+        assert!(steps(&e, true, true)[4]);
+        assert_eq!(step(3, &e, false, true).title, "Iniciar o Shizuku");
+    }
+
+    #[test]
+    fn denied_permission_leads_to_shizuku() {
+        let mut e = status(true, &[]);
+        assert_eq!(
+            step(4, &e, false, false).action,
+            Action::RequestShizukuPermission
+        );
+        e.shizuku.denied = true;
+        assert_eq!(step(4, &e, false, false).action, Action::OpenShizuku);
+    }
+
+    #[test]
+    fn undone_step_is_the_first_that_fell() {
+        let everything = [true; SETUP_STEPS];
+        assert_eq!(undone(everything, everything), None);
+        assert_eq!(
+            undone(everything, [true, true, false, false, true]),
+            Some(2)
+        );
+        assert_eq!(undone([false; SETUP_STEPS], everything), None);
+    }
+}

@@ -1,0 +1,1063 @@
+/* Colors come from Android; the value after the comma is the fallback for each role. */
+:root {
+  --primary: var(--light-primary, #196b52);
+  --on-primary: var(--light-on-primary, #ffffff);
+  --primary-container: var(--light-primary-container, #a5f2d3);
+  --on-primary-container: var(--light-on-primary-container, #00513c);
+  --secondary: var(--light-secondary, #4c6359);
+  --secondary-container: var(--light-secondary-container, #cee9db);
+  --on-secondary-container: var(--light-on-secondary-container, #354c42);
+  --tertiary: var(--light-tertiary, #3f6375);
+  --on-tertiary: var(--light-on-tertiary, #ffffff);
+  --tertiary-container: var(--light-tertiary-container, #c2e8fd);
+  --on-tertiary-container: var(--light-on-tertiary-container, #264b5c);
+  --error: var(--light-error, #ba1a1a);
+  --on-surface: var(--light-on-surface, #171d1a);
+  --on-surface-variant: var(--light-on-surface-variant, #404944);
+  --surface-bright: var(--light-surface-bright, #f5fbf6);
+  --surface-container-low: var(--light-surface-container-low, #eff5f0);
+  --surface-container: var(--light-surface-container, #e9efea);
+  --surface-container-high: var(--light-surface-container-high, #e4eae5);
+  --surface-container-highest: var(--light-surface-container-highest, #dee4df);
+  --inverse-surface: var(--light-inverse-surface, #2c322f);
+  --inverse-on-surface: var(--light-inverse-on-surface, #ecf2ed);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), 8px);
+  /* Device font scale, measured by the app. */
+  --font-scale: 1;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-out-long: cubic-bezier(0.16, 1, 0.3, 1);
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --primary: var(--dark-primary, #8ad6b7);
+    --on-primary: var(--dark-on-primary, #003829);
+    --primary-container: var(--dark-primary-container, #00513c);
+    --on-primary-container: var(--dark-on-primary-container, #a5f2d3);
+    --secondary: var(--dark-secondary, #b3ccbf);
+    --secondary-container: var(--dark-secondary-container, #354c42);
+    --on-secondary-container: var(--dark-on-secondary-container, #cee9db);
+    --tertiary: var(--dark-tertiary, #a7cce0);
+    --on-tertiary: var(--dark-on-tertiary, #0a3445);
+    --tertiary-container: var(--dark-tertiary-container, #264b5c);
+    --on-tertiary-container: var(--dark-on-tertiary-container, #c2e8fd);
+    --error: var(--dark-error, #ffb4ab);
+    --on-surface: var(--dark-on-surface, #dee4df);
+    --on-surface-variant: var(--dark-on-surface-variant, #bfc9c2);
+    --surface-bright: var(--dark-surface-bright, #343b37);
+    --surface-container-low: var(--dark-surface-container-low, #171d1a);
+    --surface-container: var(--dark-surface-container, #1b211e);
+    --surface-container-high: var(--dark-surface-container-high, #252b28);
+    --surface-container-highest: var(--dark-surface-container-highest, #303633);
+    --inverse-surface: var(--dark-inverse-surface, #dee4df);
+    --inverse-on-surface: var(--dark-inverse-on-surface, #2c322f);
+  }
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  overflow: hidden;
+  background: var(--surface-container);
+  color: var(--on-surface);
+  font-family: Roboto, system-ui, sans-serif;
+}
+
+button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+ul,
+ol,
+dl,
+dd {
+  padding: 0;
+  font-weight: inherit;
+  list-style: none;
+}
+
+.icon {
+  display: block;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  fill: currentColor;
+}
+
+::selection {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+:focus-visible {
+  outline: 3px solid var(--secondary);
+  outline-offset: 2px;
+}
+
+/* Headings and sheets are focused only by code, for TalkBack. */
+[tabindex="-1"]:focus {
+  outline-color: transparent;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#ruler {
+  position: absolute;
+  visibility: hidden;
+  width: 0;
+  font-size: 6.25rem;
+  line-height: 1;
+}
+
+#ruler::before {
+  content: "0";
+}
+
+/* Material text roles. The device already multiplies rem by --font-scale; this swaps that
+   growth for the nonlinear scale of Android 14, where headings grow less. */
+.headline-medium {
+  font-size: calc(1.75rem * (1 + (var(--font-scale) - 1) * 0.33) / var(--font-scale));
+  font-weight: 560;
+  line-height: 1.22;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.headline-small {
+  font-size: calc(1.5rem * (1 + (var(--font-scale) - 1) * 0.5) / var(--font-scale));
+  font-weight: 520;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+.title-large {
+  font-size: calc(1.375rem * (1 + (var(--font-scale) - 1) * 0.6) / var(--font-scale));
+  font-weight: 480;
+  line-height: 1.27;
+}
+
+.title-medium {
+  font-size: calc(1rem * (1 + (var(--font-scale) - 1) * 0.75) / var(--font-scale));
+  font-weight: 560;
+  line-height: 1.45;
+}
+
+.label-large {
+  font-size: calc(0.875rem * (1 + (var(--font-scale) - 1) * 0.86) / var(--font-scale));
+  font-weight: 600;
+  line-height: 1.43;
+}
+
+.body-large {
+  font-size: calc(1rem * (1 + (var(--font-scale) - 1) * 0.75) / var(--font-scale));
+  line-height: 1.5;
+}
+
+.body-medium {
+  font-size: calc(0.875rem * (1 + (var(--font-scale) - 1) * 0.86) / var(--font-scale));
+  line-height: 1.43;
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.app {
+  height: 100dvh;
+}
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+}
+
+.top-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: calc(64px + var(--safe-top));
+  padding: var(--safe-top) 4px 0;
+}
+
+.top-bar .heading {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 16px;
+}
+
+.top-bar .heading p {
+  color: var(--on-surface-variant);
+}
+
+.top-bar.large {
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+}
+
+.top-bar.large .heading {
+  flex: 1 0 100%;
+  padding-top: 4px;
+}
+
+.top-bar.large.root .heading {
+  padding-top: 20px;
+}
+
+.icon-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  color: var(--on-surface-variant);
+}
+
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px 24px;
+  scrollbar-width: none;
+}
+
+.setup .scroll {
+  padding-bottom: calc(var(--safe-bottom) + 16px);
+}
+
+/* Material state layer. */
+.pressable {
+  position: relative;
+  overflow: hidden;
+}
+
+.pressable::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s;
+}
+
+@media (hover: hover) {
+  .pressable:hover::before {
+    opacity: 0.08;
+  }
+}
+
+.pressable:active::before {
+  opacity: 0.12;
+}
+
+.pressable[aria-disabled="true"]::before {
+  opacity: 0;
+}
+
+.fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 0.3s var(--ease-out),
+    visibility 0.3s;
+}
+
+.fold > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.fold[inert] {
+  grid-template-rows: 0fr;
+  visibility: hidden;
+}
+
+/* One game's group */
+.game {
+  overflow: hidden;
+  border-radius: 20px;
+}
+
+.game + .game {
+  margin-top: 12px;
+}
+
+.scroll > .game:first-child {
+  margin-top: 4px;
+}
+
+.game-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 8px 16px;
+  background: var(--surface-bright);
+  color: var(--on-surface);
+}
+
+.game-header .text {
+  flex: 1;
+  min-width: 0;
+}
+
+.game-header .text > span {
+  display: block;
+}
+
+.game-header:focus-visible {
+  border-radius: 20px;
+  outline-offset: -3px;
+}
+
+.game-header > .icon {
+  margin-right: 8px;
+  color: var(--on-surface-variant);
+  transition: rotate 0.3s var(--ease-out);
+}
+
+.game:not(.collapsed) .game-header > .icon {
+  rotate: 180deg;
+}
+
+.game-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+
+.game-icon.placeholder {
+  border-radius: 50%;
+  background: var(--surface-container-highest);
+  color: var(--on-surface-variant);
+}
+
+.game-header .text > .summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--on-surface-variant);
+}
+
+.game-header .text > .summary.problem {
+  color: var(--error);
+}
+
+.summary .icon,
+.badge .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  width: 100%;
+  min-height: 68px;
+  margin-top: 2px;
+  padding: 8px 8px 8px 24px;
+  border-radius: 4px;
+  background: var(--surface-bright);
+  color: var(--on-surface);
+}
+
+.item:focus-visible {
+  outline-offset: -3px;
+}
+
+.item > .icon {
+  color: var(--on-surface-variant);
+}
+
+.item .text {
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+
+.item .name {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.support {
+  display: flex;
+  color: var(--on-surface-variant);
+}
+
+.badge {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.badge.problem {
+  color: var(--error);
+}
+
+.details-mark {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  color: var(--on-surface-variant);
+}
+
+.details-mark::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: var(--surface-container-high);
+}
+
+.details-mark .icon {
+  position: relative;
+  width: 22px;
+  height: 22px;
+}
+
+.item.note {
+  display: block;
+  padding: 12px 16px 16px 68px;
+}
+
+.item.note .body-medium {
+  max-width: 52ch;
+  margin-top: 4px;
+  color: var(--on-surface-variant);
+}
+
+.skeleton i,
+.skeleton b {
+  display: block;
+  background: var(--surface-container-high);
+  animation: breathe 1.4s ease-in-out infinite alternate;
+}
+
+.skeleton i {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+}
+
+.skeleton b {
+  width: min(9em, 70%);
+  height: 14px;
+  border-radius: 7px;
+}
+
+.skeleton b + b {
+  width: min(6em, 45%);
+  height: 12px;
+  margin-top: 8px;
+}
+
+@keyframes breathe {
+  to {
+    opacity: 0.45;
+  }
+}
+
+.spinner {
+  width: 20px;
+  height: 20px;
+  border: 2.5px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+/* Status panel */
+.panel {
+  --panel-color: var(--surface-container-highest);
+  --on-panel: var(--on-surface);
+  flex: none;
+  max-height: 72%;
+  overflow: auto;
+  padding: 24px 24px 0;
+  border-radius: 32px 32px 0 0;
+  background: var(--panel-color);
+  color: var(--on-panel);
+  scrollbar-width: none;
+  transition:
+    background-color 0.3s,
+    color 0.3s;
+}
+
+.panel > div:not(:has(.actions)) {
+  padding-bottom: calc(var(--safe-bottom) + 16px);
+}
+
+.panel.attention {
+  --panel-color: var(--tertiary-container);
+  --on-panel: var(--on-tertiary-container);
+}
+
+.panel .body-large {
+  max-width: 44ch;
+  margin-top: 6px;
+  overflow-wrap: anywhere;
+}
+
+.with-shape {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.shape {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  color: var(--on-primary);
+}
+
+.shape .outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  fill: var(--primary);
+  animation: spin 5s linear infinite;
+}
+
+.shape .icon {
+  position: relative;
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 20px;
+}
+
+.panel .actions {
+  position: sticky;
+  bottom: 0;
+  padding-bottom: calc(var(--safe-bottom) + 16px);
+  background: var(--panel-color);
+  transition: background-color 0.3s;
+}
+
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 56px;
+  padding: 12px 24px;
+  border-radius: 28px;
+  text-align: center;
+  transition: border-radius 0.2s var(--ease-out);
+}
+
+.button:active {
+  border-radius: 16px;
+}
+
+.button .icon,
+.text-button .icon {
+  width: 20px;
+  height: 20px;
+}
+
+.filled {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.attention .filled {
+  background: var(--tertiary);
+  color: var(--on-tertiary);
+}
+
+.tonal {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.panel .button[aria-disabled="true"],
+.step .button[aria-disabled="true"] {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+  cursor: default;
+}
+
+.text-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: 24px;
+  color: var(--primary);
+  text-align: center;
+}
+
+.panel .text-button,
+.step .text-button {
+  width: 100%;
+  color: inherit;
+}
+
+/* Setup progress: one segment per step */
+.progress {
+  display: flex;
+  gap: 4px;
+  height: 8px;
+  margin: 14px 0 6px;
+  transition: gap 0.4s var(--ease-out-long) 0.3s;
+}
+
+.progress.complete {
+  gap: 0;
+}
+
+.progress i {
+  flex: 1;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--secondary-container);
+  transition: border-radius 0.4s 0.3s;
+}
+
+.progress.complete i:not(:last-child) {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.progress.complete i:not(:first-child) {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.progress i::after {
+  content: "";
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transform: translateX(-101%);
+  transition: transform 0.55s var(--ease-out-long);
+}
+
+.progress i.done::after {
+  transform: none;
+}
+
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 20px;
+  overflow: hidden;
+  border-radius: 20px;
+}
+
+.step {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 14px 16px;
+  border-radius: 4px;
+  background: var(--surface-bright);
+  color: var(--on-surface-variant);
+  transition:
+    background-color 0.3s,
+    border-radius 0.3s,
+    padding 0.3s;
+}
+
+.step.current {
+  padding: 20px 16px;
+  border-radius: 20px;
+  background: var(--primary-container);
+  color: var(--on-primary-container);
+}
+
+.step .marker {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(28px * (1 + (var(--font-scale) - 1) * 0.6));
+  height: calc(28px * (1 + (var(--font-scale) - 1) * 0.6));
+  border-radius: 50%;
+  background: var(--surface-container-highest);
+  color: var(--on-surface);
+  transition:
+    background-color 0.25s,
+    color 0.25s;
+}
+
+.step .marker > * {
+  grid-area: 1 / 1;
+}
+
+.step .marker .icon {
+  width: 18px;
+  height: 18px;
+  clip-path: inset(0 100% 0 0);
+  transition: clip-path 0.35s var(--ease-out-long) 0.12s;
+}
+
+.step.done .marker .icon {
+  clip-path: inset(0);
+}
+
+.step .number {
+  transition: opacity 0.12s;
+}
+
+.step.done .number {
+  opacity: 0;
+}
+
+.step.current .marker {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+
+.step.done .marker {
+  background: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+.step .content {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.step .content .body-medium {
+  margin-top: 4px;
+}
+
+.step .button {
+  margin-top: 16px;
+}
+
+.step .text-button {
+  margin: 4px 0 -8px;
+}
+
+.help {
+  margin-top: 12px;
+  text-align: center;
+}
+
+/* Sheet and snackbar */
+.scrim {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  width: 100%;
+  background: rgb(0 0 0 / 0.4);
+  animation: fade-in 0.2s;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.sheet {
+  position: fixed;
+  z-index: 21;
+  inset: auto 0 0;
+  display: flex;
+  flex-direction: column;
+  max-width: 640px;
+  max-height: 88%;
+  margin: 0 auto;
+  border-radius: 28px 28px 0 0;
+  background: var(--surface-container-low);
+  animation: slide-up 0.35s cubic-bezier(0.05, 0.7, 0.1, 1);
+}
+
+@keyframes slide-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+/* The handle takes 32px of layout, but the touch target is 48. */
+.handle {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 100%;
+  height: 48px;
+  margin-bottom: -16px;
+  border-radius: 28px 28px 0 0;
+}
+
+.handle:focus-visible {
+  outline-offset: -4px;
+}
+
+.handle::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  left: calc(50% - 16px);
+  width: 32px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--on-surface-variant);
+}
+
+.sheet .content {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 24px 8px;
+  scrollbar-width: none;
+}
+
+.sheet .content:last-child {
+  padding-bottom: calc(var(--safe-bottom) + 28px);
+}
+
+.sheet .headline-small {
+  overflow-wrap: anywhere;
+}
+
+.sheet .content > .body-medium {
+  max-width: 60ch;
+  margin-top: 4px;
+  color: var(--on-surface-variant);
+}
+
+.sheet .footer {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 24px calc(var(--safe-bottom) + 16px);
+}
+
+.lead {
+  max-width: 52ch;
+  margin-top: 6px;
+}
+
+.alert {
+  display: flex;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.alert > .icon {
+  color: var(--error);
+}
+
+.alert .body-medium {
+  max-width: 52ch;
+  margin-top: 2px;
+  color: var(--on-surface-variant);
+}
+
+.facts {
+  margin-top: 16px;
+  padding: 6px 16px;
+  border-radius: 20px;
+  background: var(--surface-container-high);
+}
+
+.facts div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 16px;
+  padding: 9px 0;
+}
+
+.facts dt {
+  color: var(--on-surface-variant);
+}
+
+.sheet .content > .description {
+  margin-top: 12px;
+  overflow-wrap: anywhere;
+}
+
+.how-to {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+  padding-left: 26px;
+  list-style: decimal;
+}
+
+.how-to .body-medium {
+  margin-top: 2px;
+  color: var(--on-surface-variant);
+}
+
+.sheet .content > .how-to + .body-medium {
+  margin-top: 16px;
+}
+
+.snackbar-slot {
+  position: fixed;
+  z-index: 30;
+  inset: auto 16px calc(var(--safe-bottom) + 16px);
+  max-width: 560px;
+  margin: auto;
+  pointer-events: none;
+}
+
+.snackbar-slot.above-panel {
+  bottom: calc(var(--panel-height, 160px) + 8px);
+}
+
+.snackbar {
+  min-height: 48px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--inverse-surface);
+  box-shadow: 0 3px 8px rgb(0 0 0 / 0.2);
+  color: var(--inverse-on-surface);
+  animation: emerge 0.25s var(--ease-out);
+}
+
+@keyframes emerge {
+  from {
+    opacity: 0.2;
+    transform: translateY(8px);
+  }
+}
+
+/* Enlarged font */
+.large-text .panel {
+  max-height: 60%;
+}
+
+.large-text .with-shape {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.large-text .item:not(.note) {
+  gap: 12px;
+  padding-left: 16px;
+}
+
+.large-text .item > .icon {
+  align-self: flex-start;
+  margin-top: 10px;
+}
+
+/* Wide window: list on the left, panel on the right */
+@media (min-width: 600px) {
+  .home {
+    display: grid;
+    grid-template-rows: auto 1fr;
+    grid-template-columns: 1fr minmax(280px, 360px);
+  }
+
+  .home .top-bar {
+    grid-column: 1 / -1;
+  }
+
+  .home .panel {
+    align-self: end;
+    max-height: calc(100% - 40px);
+    margin: 0 16px calc(var(--safe-bottom) + 16px) 0;
+    border-radius: 32px;
+  }
+
+  .home .panel .actions,
+  .home .panel > div:not(:has(.actions)) {
+    padding-bottom: 24px;
+  }
+
+  .snackbar-slot.above-panel {
+    bottom: calc(var(--safe-bottom) + 16px);
+  }
+
+  .setup .scroll,
+  .setup .top-bar {
+    width: 100%;
+    max-width: 640px;
+    margin-inline: auto;
+  }
+}
+
+/* Nothing moves; color and opacity still confirm the change. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition-delay: 0s !important;
+    transition-duration: 0.15s !important;
+    transition-property: opacity, background-color, color !important;
+  }
+
+  .progress i::after {
+    transform: none;
+    opacity: 0;
+  }
+
+  .progress i.done::after {
+    opacity: 1;
+  }
+}
