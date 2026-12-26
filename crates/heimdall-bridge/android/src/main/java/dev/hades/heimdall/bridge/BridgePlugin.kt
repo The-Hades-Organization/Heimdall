@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.util.Log
+import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import app.tauri.annotation.Command
 import app.tauri.annotation.TauriPlugin
@@ -26,11 +28,37 @@ private const val UNEXPLAINED_FAILURE =
 
 /** Tauri calls the commands on the main thread. */
 @TauriPlugin
-class BridgePlugin(private val activity: Activity) : Plugin(activity) {
+class BridgePlugin(activity: Activity) : Plugin(activity) {
     private val context: Context = activity.applicationContext
 
+    /** A new font size recreates the activity and its WebView, but not the plugin. */
+    private var currentActivity: Activity = activity
+    private var webView: WebView? = null
+    private var backCallback: OnBackPressedCallback? = null
+
+    override fun onWebViewHistoryChanged(webView: WebView) {
+        this.webView = webView
+        backCallback?.isEnabled = webView.canGoBack()
+    }
+
     override fun onResume(activity: AppCompatActivity) {
+        if (activity !== currentActivity) {
+            currentActivity = activity
+            handleBack(activity)
+        }
         ShizukuAccess.onReturnToApp()
+    }
+
+    /** Tauri handles back only in the first activity; in the next ones it would close the app. */
+    private fun handleBack(activity: AppCompatActivity) {
+        val callback = object : OnBackPressedCallback(false) {
+            override fun handleOnBackPressed() {
+                webView?.goBack()
+            }
+        }
+        activity.onBackPressedDispatcher.addCallback(activity, callback)
+        backCallback = callback
+        webView = null
     }
 
     @Command
@@ -58,7 +86,7 @@ class BridgePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun colors(invoke: Invoke) = attempt(invoke) {
         // The Activity follows a wallpaper change before the Application does.
-        invoke.resolve(SystemColors.read(activity))
+        invoke.resolve(SystemColors.read(currentActivity))
     }
 
     @Command
@@ -138,7 +166,7 @@ class BridgePlugin(private val activity: Activity) : Plugin(activity) {
     private fun openFirst(failure: String, vararg screens: Intent) {
         for (screen in screens) {
             try {
-                activity.startActivity(screen)
+                currentActivity.startActivity(screen)
                 return
             } catch (e: ActivityNotFoundException) {
                 Log.w(LOG_TAG, "No app for ${screen.action}", e)
