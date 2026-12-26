@@ -4,7 +4,7 @@
 
 App Android para sincronizar saves de Terraria e Stardew Valley entre dois dispositivos Android, sem root.
 
-**Situação:** em desenvolvimento, ainda sem versão lançada. O app encontra e mostra os saves de um celular, e lista e restaura os backups deles. Nada cria o primeiro backup ainda: isso chega com a sincronização, na v0.3. A restauração não foi testada em um dispositivo.
+**Situação:** em desenvolvimento, ainda sem versão lançada. O app encontra e mostra os saves de um celular, e lista e restaura os backups deles. Nada cria o primeiro backup ainda: isso chega com a sincronização, na v0.3. A restauração foi conferida em um dispositivo, com uma fazenda do Stardew Valley.
 
 **Requer:** Android 11 ou mais novo, por causa da Depuração por Wi-Fi.
 

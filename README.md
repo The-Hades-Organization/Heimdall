@@ -4,7 +4,7 @@
 
 Android app to sync Terraria and Stardew Valley saves between two Android devices, without root.
 
-**Status:** in development, with no release yet. The app finds and shows the saves on one phone, and lists and restores their backups. Nothing makes the first backup yet: that comes with sync, in v0.3. Restoring has not been tested on a device.
+**Status:** in development, with no release yet. The app finds and shows the saves on one phone, and lists and restores their backups. Nothing makes the first backup yet: that comes with sync, in v0.3. Restoring was checked on one device, with a Stardew Valley farm.
 
 **Requires:** Android 11 or newer, for Wireless debugging.
 
