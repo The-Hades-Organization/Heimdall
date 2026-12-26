@@ -299,7 +299,6 @@ impl Status {
 #[serde(rename_all = "camelCase")]
 pub enum Action {
     OpenAboutPhone,
-    OpenDeveloperOptions,
     OpenWirelessDebugging,
 }
 
@@ -308,7 +307,6 @@ impl Action {
     pub fn command(self) -> &'static str {
         match self {
             Self::OpenAboutPhone => "openAboutPhone",
-            Self::OpenDeveloperOptions => "openDeveloperOptions",
             Self::OpenWirelessDebugging => "openWirelessDebugging",
         }
     }

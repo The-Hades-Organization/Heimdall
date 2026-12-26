@@ -263,10 +263,10 @@ pub async fn perform(action: Action) -> Result<(), String> {
         Action::OpenAboutPhone => STEP.set(Some(1)),
         // It leaves the app with the code still to be typed.
         _ if scene().starts_with("code") => {}
-        Action::OpenDeveloperOptions | Action::OpenWirelessDebugging if is_silent() => {
+        Action::OpenWirelessDebugging if is_silent() => {
             REACHED.set(true);
         }
-        Action::OpenDeveloperOptions | Action::OpenWirelessDebugging => STEP.set(Some(2)),
+        Action::OpenWirelessDebugging => STEP.set(Some(2)),
     }
     Ok(())
 }

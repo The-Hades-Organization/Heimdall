@@ -417,17 +417,6 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     }
 
     @Command
-    fun openDeveloperOptions(invoke: Invoke) = attempt(invoke) {
-        openFirst(
-            "Não foi possível abrir as Configurações. " +
-                "Abra-as e procure por Opções do desenvolvedor.",
-            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
-            Intent(Settings.ACTION_SETTINGS),
-        )
-        invoke.resolve()
-    }
-
-    @Command
     fun openWirelessDebugging(invoke: Invoke) = attempt(invoke) {
         openFirst(
             "Não foi possível abrir as Configurações. Abra-as e procure por Depuração por Wi-Fi.",
