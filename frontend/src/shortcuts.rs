@@ -105,14 +105,6 @@ impl App {
             return None;
         }
         let seen_at = self.now.get();
-        let needs_setup = self.status.with(|status| {
-            status.as_ref().is_some_and(|status| {
-                !status.is_ready() && !panel::only_needs_restart(status, self.was_ready.get())
-            })
-        });
-        if needs_setup {
-            return Some(glance::of_setup(seen_at));
-        }
         let is_known = self.status.with(Option::is_some) || self.failure.with(Option::is_some);
         // Without the saves of this phone, the other one does not matter.
         if !is_known || (self.is_readable() && self.link.is_undecided()) {

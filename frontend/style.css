@@ -542,6 +542,7 @@ dd {
 }
 
 .spinner {
+  flex: none;
   width: 20px;
   height: 20px;
   border: 2.5px solid color-mix(in srgb, currentColor 30%, transparent);
@@ -900,12 +901,102 @@ dd {
   margin-top: 4px;
 }
 
+/* Room for the focus ring, which the fold would cut. */
+.step .fold > div {
+  margin: 0 -5px -5px;
+  padding: 0 5px 5px;
+}
+
 .step .button {
   margin-top: 16px;
 }
 
 .step .text-button {
   margin: 4px 0 -8px;
+}
+
+.under-way {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.failure-note {
+  display: flex;
+  gap: 8px;
+}
+
+.failure-note .icon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--error);
+}
+
+.failure-note span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The notification that takes the code, over the window that shows it */
+.code-guide ol {
+  display: grid;
+  gap: 8px;
+  padding-left: 1.6em;
+  list-style: decimal;
+}
+
+.code-picture {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  height: auto;
+  margin: 16px auto;
+}
+
+.code-picture .phone {
+  fill: none;
+  stroke: var(--on-primary-container);
+  stroke-width: 2.5;
+}
+
+.code-picture .window {
+  fill: var(--surface-container-highest);
+}
+
+.code-picture .notification {
+  fill: var(--surface-bright);
+}
+
+.code-picture .line {
+  fill: var(--on-surface-variant);
+  opacity: 0.4;
+}
+
+.code-picture .mark {
+  fill: var(--primary);
+}
+
+.code-picture .field {
+  fill: none;
+  stroke: var(--primary);
+  stroke-width: 1.5;
+}
+
+.code-picture text {
+  fill: var(--on-surface);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-picture .code {
+  font-size: 24px;
+  text-anchor: middle;
+}
+
+.code-picture .typed {
+  font-size: 10px;
 }
 
 .help {

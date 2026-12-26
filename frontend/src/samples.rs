@@ -8,9 +8,9 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use heimdall_types::{
-    Action, Backup, Details, Difficulty, FolderState, Game, GameSaves, InstalledGame,
-    RestoreFailure, Restored, SETUP_STEPS, Save, SaveKind, Season, ShizukuStatus, Snapshot, Status,
-    Warning, WorldMode,
+    Access, Action, Backup, Details, Difficulty, FolderState, Game, GameSaves, InstalledGame,
+    RestoreFailure, Restored, SETUP_STEPS, Save, SaveKind, Season, Snapshot, Status, Warning,
+    WorldMode,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -26,12 +26,14 @@ const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 const FOREVER: i32 = 600_000;
-const READ_FAILURE: &str = "O Shizuku não respondeu a tempo.";
+const READ_FAILURE: &str = "O celular não respondeu a tempo.";
 const FIELD: &str = include_str!("../samples/field.svg");
 const LAYERS: &str = include_str!("../samples/layers.svg");
 
 thread_local! {
     static STEP: Cell<Option<usize>> = const { Cell::new(None) };
+    /// The phone that did not answer does now.
+    static REACHED: Cell<bool> = const { Cell::new(false) };
     static READS: Cell<u32> = const { Cell::new(0) };
     static RESTORES: Cell<u32> = const { Cell::new(0) };
 }
@@ -74,14 +76,13 @@ pub fn prepare() {
             .expect("valid size");
     }
     match scene().as_str() {
-        "stopped" | "stopped-help" | "reloading" | "failure" | "no-status" | "check-steps" => {
-            storage::save_ready();
+        "silent-wifi" | "silent-debugging" | "silent-forgotten" | "silent-help"
+        | "silent-paired" | "reloading" | "failure" | "no-status" | "check-steps" => {
             storage::save_snapshot(&Snapshot {
                 taken_at: clock::now() - 26 * HOUR,
                 ..snapshot()
             });
         }
-        "stopped-no-list" | "backups-stopped" => storage::save_ready(),
         name if matches!(name, "collapsed-warning" | "collapsed-interrupted")
             || name.ends_with("collapsed") =>
         {
@@ -102,8 +103,8 @@ pub fn stage(app: App) {
         "details-unreadable" => sheet(Sheet::Save("cambuca".into())),
         "setup-help" => sheet(Sheet::HowTo),
         name if let Some(id) = sync::sheet_of(name) => sheet(Sheet::Save(id.into())),
-        "stopped-help" => sheet(Sheet::HowToFix),
-        "check-steps" => Some(Layer::Setup),
+        "silent-help" => sheet(Sheet::HowToFix),
+        "check-steps" | "check-steps-wifi" | "check-steps-forgotten" => Some(Layer::Setup),
         "backups-target" => Some(Layer::Backups(Some("vale".into()))),
         name if name.starts_with("shortcuts") => sheet(Sheet::Shortcuts),
         // The tap has to bring the list back.
@@ -123,8 +124,10 @@ pub fn stage(app: App) {
             match scene().as_str() {
                 "step-undone" | "setup-done" | "setup-failure" => app.reload(false),
                 "reloading" => app.reload(true),
-                "permission-refused" => app.perform(Action::RequestShizukuPermission),
-                "notice" => app.perform(Action::InstallShizuku),
+                "code-waiting" | "code-failure" | "code-gave-up" => {
+                    app.pair_with_code();
+                }
+                "notice" => app.perform(Action::OpenAboutPhone),
                 "backups-reloading" | "backups-stale" => app.reload(true),
                 name if name.starts_with("restore") => {
                     press_restore(!matches!(name, "restore" | "restore-warning"));
@@ -166,14 +169,24 @@ fn press_restore(confirm: bool) {
     });
 }
 
+/// How many steps are done when the scene opens.
 fn first_step() -> usize {
     match scene().as_str() {
         "first-use" | "setup-help" | "notice" => 0,
-        "setup-progress" | "setup-wifi" | "setup-failure" => 2,
-        "stopped" | "stopped-help" | "stopped-no-list" | "check-steps" | "backups-stopped" => 3,
-        "step-undone" | "setup-done" | "setup-denied" | "permission-refused" => 4,
+        "setup-progress" | "setup-wifi" | "setup-unreadable" | "setup-failure" => 1,
+        "step-undone" | "setup-done" => 2,
+        name if name.starts_with("code") => 2,
         _ => SETUP_STEPS,
     }
+}
+
+/// Paired, but it does not answer.
+fn is_silent() -> bool {
+    let scene = scene();
+    !REACHED.get()
+        && (scene.starts_with("silent")
+            || scene.starts_with("check-steps")
+            || scene == "backups-silent")
 }
 
 pub async fn status() -> Result<Status, String> {
@@ -188,7 +201,7 @@ pub async fn status() -> Result<Status, String> {
     }
     let step = previous.unwrap_or_else(first_step);
     STEP.set(Some(match (scene.as_str(), previous) {
-        ("step-undone", None) => 2,
+        ("step-undone", None) => 1,
         ("setup-done", None) => SETUP_STEPS,
         _ => step,
     }));
@@ -197,15 +210,24 @@ pub async fn status() -> Result<Status, String> {
         "no-games" => &[],
         _ => &Game::ALL,
     };
+    let silent = is_silent();
+    let on_wifi = !matches!(
+        scene.as_str(),
+        "silent-wifi" | "check-steps-wifi" | "setup-wifi"
+    );
+    let forgotten = matches!(
+        scene.as_str(),
+        "silent-forgotten" | "silent-paired" | "check-steps-forgotten" | "backups-silent"
+    );
+    let debugging = step > 1 && on_wifi && (!silent || forgotten);
     Ok(Status {
-        shizuku: ShizukuStatus {
-            installed: step > 0,
-            running: step > 3,
-            granted: step > 4,
-            denied: scene == "setup-denied",
+        access: Access {
+            paired: step > 2,
+            connected: step > 2 && !silent,
         },
-        developer_options: step > 1,
-        wireless_debugging: (scene != "setup-wifi").then_some(step > 2),
+        developer_options: step > 0,
+        wireless_debugging: (scene != "setup-unreadable").then_some(debugging),
+        on_wifi,
         games: installed
             .iter()
             .map(|&game| InstalledGame {
@@ -228,20 +250,39 @@ fn icon(game: Game) -> String {
 pub async fn perform(action: Action) -> Result<(), String> {
     sleep(100).await;
     if scene() == "notice" {
-        return Err("Não deu para abrir a Play Store.".into());
+        return Err("Não deu para abrir Sobre o telefone.".into());
     }
-    if scene() == "permission-refused" {
-        return Ok(());
+    match action {
+        Action::OpenAboutPhone => STEP.set(Some(1)),
+        // It leaves the app with the code still to be typed.
+        _ if scene().starts_with("code") => {}
+        Action::OpenDeveloperOptions | Action::OpenWirelessDebugging if is_silent() => {
+            REACHED.set(true);
+        }
+        Action::OpenDeveloperOptions | Action::OpenWirelessDebugging => STEP.set(Some(2)),
     }
-    STEP.set(Some(match action {
-        Action::InstallShizuku => 1,
-        Action::OpenAboutPhone => 2,
-        Action::OpenDeveloperOptions => 3,
-        Action::OpenShizuku if storage::was_ready() => SETUP_STEPS,
-        Action::OpenShizuku => 4,
-        Action::RequestShizukuPermission => SETUP_STEPS,
-    }));
     Ok(())
+}
+
+pub async fn pair() -> Result<bool, String> {
+    match scene().as_str() {
+        "code-waiting" => sleep(FOREVER).await,
+        "code-failure" => {
+            sleep(100).await;
+            return Err(
+                "Sem a permissão de notificações não há onde digitar o código. Permita as notificações do Heimdall e tente de novo."
+                    .into(),
+            );
+        }
+        "code-gave-up" => {
+            sleep(100).await;
+            return Ok(false);
+        }
+        _ => sleep(1_000).await,
+    }
+    REACHED.set(true);
+    STEP.set(Some(SETUP_STEPS));
+    Ok(true)
 }
 
 pub async fn read_saves() -> Result<Snapshot, String> {

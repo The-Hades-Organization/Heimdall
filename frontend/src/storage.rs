@@ -1,4 +1,4 @@
-//! What survives closing the app: last snapshot, collapsed groups and whether setup ever finished.
+//! What survives closing the app: last snapshot and collapsed groups.
 
 use std::collections::BTreeSet;
 
@@ -10,7 +10,6 @@ use wasm_bindgen::JsValue;
 
 const SNAPSHOT: &str = "heimdall-snapshot";
 const COLLAPSED: &str = "heimdall-collapsed";
-const READY: &str = "heimdall-ready";
 
 /// Without storage the app still works, it just forgets, so the failure goes to the console.
 fn notify(what: &str, reason: &JsValue) {
@@ -67,12 +66,4 @@ pub fn collapsed() -> BTreeSet<Game> {
 
 pub fn save_collapsed(games: &BTreeSet<Game>) {
     write(COLLAPSED, games);
-}
-
-pub fn was_ready() -> bool {
-    read(READY).unwrap_or_default()
-}
-
-pub fn save_ready() {
-    write(READY, &true);
 }

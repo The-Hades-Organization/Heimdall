@@ -29,25 +29,13 @@ pub fn of_panel(panel: &Panel, seen_at: u64) -> Option<Glance> {
     })
 }
 
-/// During setup there is no panel, and the only thing to do is to open the app.
-pub fn of_setup(seen_at: u64) -> Glance {
-    Glance {
-        tone: GlanceTone::Attention,
-        title: "Preparar este celular".into(),
-        support: Some("Faltam etapas para o Heimdall alcançar os saves.".into()),
-        short: "Falta o preparo".into(),
-        seen_at,
-        ..Glance::default()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
 
     use heimdall_types::{
-        Comparison, Conflict, Copied, Direction, FolderState, Game, GameSaves, Peer, Plan, Report,
-        Save, SaveKind, ShizukuStatus, Snapshot, Status, Verdict,
+        Access, Comparison, Conflict, Copied, Direction, FolderState, Game, GameSaves, Peer, Plan,
+        Report, Save, SaveKind, Snapshot, Status, Verdict,
     };
 
     use super::*;
@@ -91,6 +79,20 @@ mod tests {
                 .map(|(i, verdict)| compared(&i.to_string(), *verdict))
                 .collect(),
             unread_there: vec![],
+        }
+    }
+
+    /// Paired, but it did not answer.
+    fn silent(on_wifi: bool, wireless_debugging: Option<bool>) -> Status {
+        Status {
+            access: Access {
+                paired: true,
+                connected: false,
+            },
+            developer_options: true,
+            wireless_debugging,
+            on_wifi,
+            ..Status::default()
         }
     }
 
@@ -166,15 +168,20 @@ mod tests {
     fn notes_about_the_list_stay_in_the_app() {
         let snapshot = Snapshot::default();
         let panel = panel::panel(Some(&Status::default()), Some(&snapshot), None);
-        assert!(panel.whole_support().is_some());
-        assert_eq!(of_panel(&panel, 1).unwrap().support, None);
+        assert!(panel.list_note.is_some());
+        assert_eq!(of_panel(&panel, 1).unwrap().support, panel.support);
     }
 
     #[test]
     fn only_what_a_shortcut_does_gets_a_button() {
-        let stopped = panel::panel(Some(&Status::default()), None, None);
-        assert_eq!(stopped.primary, Some(PanelAction::OpenShizuku));
-        assert_eq!(of_panel(&stopped, 1).unwrap().action, None);
+        let off = panel::panel(Some(&silent(true, Some(false))), None, None);
+        assert_eq!(off.primary, Some(PanelAction::OpenDebugging));
+        assert_eq!(of_panel(&off, 1).unwrap().action, None);
+        let away = panel::panel(Some(&silent(false, Some(false))), None, None);
+        assert_eq!(
+            of_panel(&away, 1).unwrap().action.as_deref(),
+            Some("Tentar de novo")
+        );
         let alone = Panel::new(Tone::Neutral, "a", "a").with_actions(PanelAction::Pair, None);
         assert_eq!(of_panel(&alone, 1).unwrap().action, None);
         let same = of_panel(&planned(&[Verdict::Same]), 1).unwrap();
@@ -184,11 +191,9 @@ mod tests {
     #[test]
     fn the_short_text_fits_in_a_tile() {
         let status = Status {
-            shizuku: ShizukuStatus {
-                installed: true,
-                running: true,
-                granted: true,
-                denied: false,
+            access: Access {
+                paired: true,
+                connected: true,
             },
             ..Status::default()
         };
@@ -248,6 +253,9 @@ mod tests {
             own(&snapshot(FolderState::Read, 1), Some(&read_failure)),
             own(&snapshot(FolderState::Read, 1), Some(&no_status)),
             panel::panel(Some(&Status::default()), None, None),
+            panel::panel(Some(&silent(false, Some(false))), None, None),
+            panel::panel(Some(&silent(true, Some(false))), None, None),
+            panel::panel(Some(&silent(true, Some(true))), None, None),
             panel::panel(Some(&status), Some(&Snapshot::default()), None),
             planned(&[]),
             planned(&[Verdict::Same]),
@@ -267,10 +275,7 @@ mod tests {
             not_compared(false),
             outlook_panel(Phase::Served),
         ];
-        let shorts = panels
-            .iter()
-            .map(|panel| of_panel(panel, 1).unwrap().short)
-            .chain([of_setup(1).short]);
+        let shorts = panels.iter().map(|panel| of_panel(panel, 1).unwrap().short);
         for short in shorts {
             assert!(!short.is_empty());
             assert!(short.chars().count() <= TILE_WIDTH, "{short}");

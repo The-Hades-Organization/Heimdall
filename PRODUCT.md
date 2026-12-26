@@ -21,7 +21,10 @@ Levar os saves de Terraria e Stardew Valley de um celular ao outro, com backup a
 Transferência direta por Wi-Fi entre os dois aparelhos, sem servidor, sem conta e sem root.
 
 ## Capabilities and Constraints
-- Acesso a Android/data pelo Shizuku, que normalmente precisa ser iniciado de novo após reiniciar o celular.
+- Acesso a Android/data sem outro app: o Heimdall se conecta à Depuração por Wi-Fi do próprio celular. O preparo tem três etapas e se faz uma vez em cada aparelho.
+- A Depuração por Wi-Fi exige uma rede Wi-Fi e desliga quando o celular reinicia. Depois de pareado, o Heimdall tenta ligar de novo sozinho; como isso muda um ajuste do celular, o app avisa antes.
+- O código do pareamento é digitado em uma notificação do Heimdall, porque a janela do Android que o mostra fecha se a pessoa sair dela.
+- Backups em Documentos/Heimdall: continuam no celular se o app for desinstalado.
 - Pareamento por QR code. Jogo fechado durante a cópia. Conflito é decidido pela pessoa; o app não mescla.
 - Terraria: personagem com nome, dificuldade e tempo jogado; mundo com nome, tamanho em blocos, modo, datas e número de salvamentos. Stardew Valley: fazendeiro, fazenda, dia, estação, ano, dinheiro e tempo jogado.
 - Ler e gravar os saves via ADB funcionou em aparelho real com Android 17. Falta confirmar se o jogo salva por cima do arquivo regravado.

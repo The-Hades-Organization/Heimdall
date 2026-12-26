@@ -9,7 +9,7 @@ use crate::app::{App, focus_heading};
 use crate::clock;
 use crate::home::BACKUPS_BUTTON;
 use crate::icons::{Icon, draw};
-use crate::panel::{self, Failure, PanelAction, SHIZUKU_STOPPED};
+use crate::panel::{self, Failure, PanelAction};
 use crate::problem::{Problem, ProblemCard, warning_badge};
 use crate::restore::Request;
 use crate::text::{self, Current};
@@ -97,11 +97,13 @@ fn problem(
     if let Some(problem) = failure.and_then(Problem::status) {
         return Some(problem);
     }
-    if status.is_some_and(|status| !panel::shizuku_running(status)) {
+    if let Some(gap) = status.and_then(panel::access_gap)
+        && let Some(action) = gap.action()
+    {
         return Some(Problem {
-            title: SHIZUKU_STOPPED,
-            reason: "Sem ele, o Heimdall não lê nem restaura os backups.".into(),
-            action: PanelAction::OpenShizuku,
+            title: gap.title(),
+            reason: gap.reason().into(),
+            action,
         });
     }
     backups_failure.map(|reason| Problem {
@@ -193,7 +195,7 @@ pub fn BackupsScreen(
                     <div class="empty">
                         <h2 class="title-medium">"Nenhum backup ainda"</h2>
                         <p class="body-medium">
-                            "Quando o Heimdall substituir um save, a versão antiga aparece aqui."
+                            "Quando o Heimdall substituir um save, a versão antiga aparece aqui. Ela fica em Documentos/Heimdall, mesmo se você desinstalar o app."
                         </p>
                     </div>
                 </Show>
@@ -207,7 +209,7 @@ pub fn BackupsScreen(
                         }
                     />
                     <p class="closing-note body-medium">
-                        "O Heimdall guarda uma cópia antes de substituir um save. Ficam os 10 backups mais recentes de cada save."
+                        "O Heimdall guarda uma cópia antes de substituir um save. Os 10 mais recentes de cada save ficam em Documentos/Heimdall, mesmo se você desinstalar o app."
                     </p>
                 </Show>
             </div>
@@ -304,7 +306,7 @@ fn BackupRow(backup: Backup, group: Memo<Group>) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{Game, GameSaves, SaveKind, ShizukuStatus};
+    use heimdall_types::{Access, Game, GameSaves, SaveKind};
 
     use super::*;
 
@@ -398,19 +400,21 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_shizuku_explains_more_than_the_failed_read() {
-        let status = |running| Status {
-            shizuku: ShizukuStatus {
-                installed: true,
-                running,
-                ..ShizukuStatus::default()
+    fn a_silent_phone_explains_more_than_the_failed_read() {
+        let status = |connected| Status {
+            access: Access {
+                paired: true,
+                connected,
             },
+            developer_options: true,
+            wireless_debugging: Some(true),
+            on_wifi: true,
             ..Status::default()
         };
         let action = |status, reason| problem(Some(&status), None, reason).map(|p| p.action);
         assert_eq!(
             action(status(false), Some("x")),
-            Some(PanelAction::OpenShizuku)
+            Some(PanelAction::PairThisPhone)
         );
         assert_eq!(action(status(true), Some("x")), Some(PanelAction::Retry));
         assert_eq!(action(status(true), None), None);

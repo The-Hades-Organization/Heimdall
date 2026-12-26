@@ -1,4 +1,4 @@
-//! Heimdall interface: Shizuku setup, the saves on this phone, their backups and the sync with the other phone.
+//! Heimdall interface: the setup of this phone, its saves, their backups and the sync with the other phone.
 
 mod app;
 mod backups;

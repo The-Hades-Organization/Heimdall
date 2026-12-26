@@ -18,11 +18,11 @@ extern "C" {
     fn listen(event: &str, handler: &js_sys::Function) -> Result<js_sys::Promise, JsValue>;
 }
 
-/// Longer than the Kotlin limits combined (binder, service and read: 83 s), so
+/// Longer than the limits of the app itself (120 s for the program, plus connecting), so
 /// its own message arrives first.
-const TIMEOUT_MS: i32 = 90_000;
-/// The same for a restore, which Kotlin limits to 143 s.
-const RESTORE_TIMEOUT_MS: i32 = 160_000;
+const TIMEOUT_MS: i32 = 150_000;
+/// The same for a restore, which the app limits to 180 s, plus connecting.
+const RESTORE_TIMEOUT_MS: i32 = 240_000;
 const OUTSIDE_APP: &str = "Abra o Heimdall no celular.";
 const UNEXPECTED_REPLY: &str = "O Heimdall não entendeu a resposta. Atualize o app.";
 const TOOK_TOO_LONG: &str = "A resposta demorou demais.";
@@ -185,7 +185,18 @@ pub async fn restore(id: String) -> Result<Restored, RestoreFailure> {
         .map_err(restore_failure)
 }
 
-/// No timeout: a permission request waits for the user's answer.
+/// Pairs with the Android of this phone. `false` when the person gave up.
+///
+/// No timeout: the code comes from the person, and the app sets the limit.
+pub async fn pair() -> Result<bool, String> {
+    #[cfg(feature = "samples")]
+    if !in_app() {
+        return crate::samples::pair().await;
+    }
+    Ok(call("pair", NoArgs {}, None).await?)
+}
+
+/// No timeout: Android may ask the person something before it answers.
 pub async fn perform(action: Action) -> Result<(), String> {
     #[derive(Serialize)]
     struct Args {

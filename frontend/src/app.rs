@@ -17,7 +17,7 @@ use crate::outlook::{Outlook, Phase};
 use crate::pairing::{MenuPopup, Pairing, UnpairDialog};
 use crate::panel::{self, Failure, Panel, PanelAction};
 use crate::restore::{Request, RestoreDialog, Stage};
-use crate::setup::Setup;
+use crate::setup::{CodePairing, Setup};
 use crate::sheet::Sheets;
 use crate::shortcuts::Tap;
 use crate::{bridge, clock, storage};
@@ -34,7 +34,6 @@ const RETURN_WAIT: Duration = Duration::from_secs(3);
 const NOTICE_TIME: Duration = Duration::from_secs(6);
 /// Long enough to find the button with a screen reader.
 const UNDO_TIME: Duration = Duration::from_secs(20);
-const PERMISSION_REFUSED: &str = "Sem essa permissão, o Heimdall não alcança os saves.";
 /// From here on the layout adapts to enlarged text.
 const LARGE_TEXT_SCALE: f64 = 1.3;
 
@@ -100,9 +99,9 @@ pub struct App {
     pub busy: RwSignal<bool>,
     pub now: RwSignal<u64>,
     pub collapsed: RwSignal<BTreeSet<Game>>,
-    pub was_ready: RwSignal<bool>,
     pub confirmed_wifi: RwSignal<bool>,
     pub undone: RwSignal<Option<usize>>,
+    pub code_pairing: RwSignal<CodePairing>,
     /// A request opened another app or dialog and the user has not come back yet.
     pub waiting: RwSignal<bool>,
     pub notice: RwSignal<Option<Notice>>,
@@ -119,8 +118,6 @@ pub struct App {
     has_left: StoredValue<bool>,
     /// The read under way, or the last one, leads to a comparison.
     leads_to_comparison: StoredValue<bool>,
-    /// The permission dialog was answered; the next status tells how.
-    permission_answered: StoredValue<bool>,
     /// History answers later, so a double tap could go back twice.
     going_back: StoredValue<bool>,
 }
@@ -149,9 +146,9 @@ impl App {
             busy: RwSignal::new(false),
             now: RwSignal::new(clock::now()),
             collapsed: RwSignal::new(storage::collapsed()),
-            was_ready: RwSignal::new(storage::was_ready()),
             confirmed_wifi: RwSignal::new(false),
             undone: RwSignal::new(None),
+            code_pairing: RwSignal::new(CodePairing::Idle),
             waiting: RwSignal::new(false),
             notice: RwSignal::new(None),
             notice_timer: StoredValue::new(None),
@@ -163,7 +160,6 @@ impl App {
             returned_at: StoredValue::new(f64::MIN),
             has_left: StoredValue::new(true),
             leads_to_comparison: StoredValue::new(false),
-            permission_answered: StoredValue::new(false),
             going_back: StoredValue::new(false),
         }
     }
@@ -239,7 +235,7 @@ impl App {
     pub fn steps(self) -> [bool; SETUP_STEPS] {
         self.status.with(|status| {
             status.as_ref().map_or([false; SETUP_STEPS], |status| {
-                panel::steps(status, self.confirmed_wifi.get(), self.was_ready.get())
+                panel::steps(status, self.confirmed_wifi.get())
             })
         })
     }
@@ -364,6 +360,13 @@ impl App {
     /// Returns whether the saves can be read.
     fn receive_status(self, status: Result<Status, String>) -> bool {
         self.waiting.set(false);
+        // Whatever came back, the check that follows the pairing ended.
+        if self
+            .code_pairing
+            .with_untracked(|c| *c == CodePairing::Checking)
+        {
+            self.code_pairing.set(CodePairing::Idle);
+        }
         let status = match status {
             Ok(status) => status,
             Err(reason) => {
@@ -377,16 +380,10 @@ impl App {
         {
             self.failure.set(None);
         }
-        let answered = self.permission_answered.get_value();
-        self.permission_answered.set_value(false);
-        // A permanent refusal already changes the step itself.
-        if answered && !status.shizuku.granted && !status.shizuku.denied {
-            self.notify(PERMISSION_REFUSED);
-        }
         let ready = status.is_ready();
         let was_known = self.status.with_untracked(Option::is_some);
         let before = untrack(|| self.steps());
-        if !ready && !panel::only_needs_restart(&status, self.was_ready.get_untracked()) {
+        if panel::needs_setup(&status) {
             self.setting_up.set(true);
             // Setup becomes the root, so nothing about the backups may stay underneath.
             self.leave_from(|layer| {
@@ -408,17 +405,13 @@ impl App {
             self.undone.set(None);
         }
         if ready {
-            if !self.was_ready.get_untracked() {
-                storage::save_ready();
-                self.was_ready.set(true);
-            }
-            self.leave_shizuku_help();
+            self.leave_access_help();
         }
         ready
     }
 
-    /// With Shizuku back, the help and steps opened over the list no longer make sense.
-    fn leave_shizuku_help(self) {
+    /// With the access back, the help and steps opened over the list no longer make sense.
+    fn leave_access_help(self) {
         self.leave_from(|layer| match layer {
             Layer::Setup => true,
             Layer::Sheet(Sheet::HowToFix) => true,
@@ -506,25 +499,46 @@ impl App {
                 self.notify(reason);
                 return;
             }
-            match action {
-                // Resolves with any answer, so only the status says whether it was granted.
-                Action::RequestShizukuPermission => {
-                    self.permission_answered.set_value(true);
-                    self.reload(false);
-                }
-                Action::InstallShizuku
-                | Action::OpenAboutPhone
-                | Action::OpenDeveloperOptions
-                | Action::OpenShizuku => set_timeout(
-                    move || {
-                        if self.waiting.get_untracked() && !document().hidden() {
-                            self.reload(false);
-                        }
-                    },
-                    RETURN_WAIT,
-                ),
+            set_timeout(
+                move || {
+                    if self.waiting.get_untracked() && !document().hidden() {
+                        self.reload(false);
+                    }
+                },
+                RETURN_WAIT,
+            );
+        });
+    }
+
+    /// Has to start before the person leaves for the settings: it is what looks for the
+    /// window with the code and shows the notification that takes it.
+    pub fn pair_with_code(self) {
+        if self.code_pairing.with_untracked(CodePairing::is_running) {
+            return;
+        }
+        self.dismiss_notice();
+        self.code_pairing.set(CodePairing::Waiting);
+        spawn_local(async move {
+            let next = match bridge::pair().await {
+                Ok(true) => CodePairing::Checking,
+                Ok(false) => CodePairing::Idle,
+                Err(reason) => CodePairing::Failed(reason),
+            };
+            let gave_up = next == CodePairing::Idle;
+            self.code_pairing.set(next);
+            if !gave_up {
+                self.reload(false);
             }
         });
+    }
+
+    /// From the list, straight to the step that gives the access back.
+    fn pair_again(self) {
+        if !untrack(|| self.in_setup()) {
+            self.open(Layer::Setup);
+            focus_heading();
+        }
+        self.pair_with_code();
     }
 
     pub fn run(self, action: PanelAction) {
@@ -537,7 +551,8 @@ impl App {
                     self.reload(true);
                 }
             }
-            PanelAction::OpenShizuku => self.perform(Action::OpenShizuku),
+            PanelAction::OpenDebugging => self.perform(Action::OpenWirelessDebugging),
+            PanelAction::PairThisPhone => self.pair_again(),
             PanelAction::HowToFix => self.open(Layer::Sheet(Sheet::HowToFix)),
             PanelAction::HowToConnect => self.open(Layer::Sheet(Sheet::HowToConnect)),
             PanelAction::Pair => self.open_pairing(false),
@@ -783,7 +798,7 @@ fn is_recent(ended: u64, now: u64) -> bool {
 }
 
 fn is_readable(status: Option<&Status>, failure: Option<&Failure>) -> bool {
-    failure.is_none() && status.is_none_or(panel::shizuku_running)
+    failure.is_none() && status.is_none_or(Status::is_ready)
 }
 
 type OwnReading = (

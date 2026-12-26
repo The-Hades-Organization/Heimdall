@@ -736,7 +736,7 @@ impl Outlook {
                 "Leitura parcial",
             )
             .with_support(format!(
-                "Pode haver outros saves do {} nele. Reinicie o Shizuku no {peer} e verifique \
+                "Pode haver outros saves do {} nele. Abra o Heimdall no {peer} e verifique \
                      de novo.",
                 game.name()
             ))

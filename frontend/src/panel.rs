@@ -6,7 +6,8 @@ use crate::icons::Icon;
 use crate::text;
 
 pub const NO_STATUS: &str = "O Android não respondeu";
-pub const SHIZUKU_STOPPED: &str = "O Shizuku parou";
+/// The same place has the same name on every button.
+pub const OPEN_DEBUGGING: &str = "Abrir a Depuração";
 const OLD_LIST: &str = "Esta lista é antiga, da última leitura.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,8 +42,11 @@ pub struct Progress {
 pub enum PanelAction {
     Refresh,
     Retry,
-    OpenShizuku,
+    OpenDebugging,
     HowToFix,
+    /// Pairs Heimdall with the Android of this phone.
+    PairThisPhone,
+    /// Pairs with the other phone.
     Pair,
     /// Looks for the other phone again.
     Search,
@@ -63,7 +67,8 @@ impl PanelAction {
         match self {
             Self::Refresh => "Atualizar",
             Self::Retry => "Tentar de novo",
-            Self::OpenShizuku => "Abrir o Shizuku",
+            Self::OpenDebugging => OPEN_DEBUGGING,
+            Self::PairThisPhone => "Parear este celular",
             Self::HowToFix | Self::HowToConnect => "Como resolver",
             Self::Pair => "Parear com o outro celular",
             Self::Search => "Procurar de novo",
@@ -89,7 +94,11 @@ impl PanelAction {
             | Self::SyncOthers(_)
             | Self::CompareVersions
             | Self::Decide => true,
-            Self::OpenShizuku | Self::HowToFix | Self::Pair | Self::HowToConnect => false,
+            Self::OpenDebugging
+            | Self::HowToFix
+            | Self::PairThisPhone
+            | Self::Pair
+            | Self::HowToConnect => false,
         }
     }
 
@@ -97,7 +106,8 @@ impl PanelAction {
         match self {
             Self::Refresh | Self::Search | Self::Verify => Icon::Refresh,
             Self::Retry | Self::Sync | Self::SyncOthers(_) => Icon::Retry,
-            Self::OpenShizuku => Icon::Open,
+            Self::OpenDebugging => Icon::Open,
+            Self::PairThisPhone => Icon::Key,
             Self::HowToFix | Self::HowToConnect => Icon::Help,
             Self::Pair => Icon::QrCode,
             Self::CompareVersions => Icon::Details,
@@ -222,13 +232,12 @@ pub fn panel(
             .with_support(reason)
             .with_actions(PanelAction::Retry, None);
     }
-    if status.is_some_and(|e| !shizuku_running(e)) {
-        let stopped = Panel::new(Tone::Attention, SHIZUKU_STOPPED, "Shizuku parado")
-            .with_actions(PanelAction::OpenShizuku, Some(PanelAction::HowToFix));
+    if let Some(gap) = status.and_then(access_gap) {
+        let panel = gap.panel();
         return if snapshot.is_some() {
-            stopped.with_list_note(OLD_LIST)
+            panel.with_list_note(OLD_LIST)
         } else {
-            stopped.with_support("Normal depois de reiniciar o celular.")
+            panel
         };
     }
     if let Some(Failure::Read(reason)) = failure {
@@ -238,7 +247,7 @@ pub fn panel(
             "Saves não lidos",
         )
         .with_support(reason)
-        .with_actions(PanelAction::Retry, Some(PanelAction::OpenShizuku));
+        .with_actions(PanelAction::Retry, None);
         return if snapshot.is_some() {
             failed.with_list_note(OLD_LIST)
         } else {
@@ -305,13 +314,79 @@ pub fn is_sound(snapshot: &Snapshot) -> bool {
     all_folders_read(snapshot) && snapshot.games.iter().all(|game| !game.interrupted)
 }
 
-pub fn shizuku_running(status: &Status) -> bool {
-    status.shizuku.installed && status.shizuku.running
+/// Why this phone does not reach its own saves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccessGap {
+    /// The setup never ended, or one of its steps was undone by hand.
+    Unprepared,
+    NoWifi,
+    DebuggingOff,
+    /// Everything looks right: most likely Android forgot the pairing.
+    NoAnswer,
 }
 
-/// Shizuku has worked here before and only needs to be started again.
-pub fn only_needs_restart(status: &Status, was_ready: bool) -> bool {
-    was_ready && status.shizuku.installed && !status.shizuku.running
+/// `None` once connected.
+pub fn access_gap(status: &Status) -> Option<AccessGap> {
+    if status.is_ready() {
+        None
+    } else if !status.access.paired || !status.developer_options {
+        Some(AccessGap::Unprepared)
+    } else if !status.on_wifi {
+        Some(AccessGap::NoWifi)
+    } else if status.wireless_debugging == Some(false) {
+        Some(AccessGap::DebuggingOff)
+    } else {
+        Some(AccessGap::NoAnswer)
+    }
+}
+
+/// The setup screen is the only way forward.
+pub fn needs_setup(status: &Status) -> bool {
+    access_gap(status) == Some(AccessGap::Unprepared)
+}
+
+impl AccessGap {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Unprepared => "Preparar este celular",
+            Self::NoWifi => "Este celular está sem Wi-Fi",
+            Self::DebuggingOff => "A Depuração por Wi-Fi está desligada",
+            Self::NoAnswer => "O acesso aos saves parou",
+        }
+    }
+
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Unprepared => "Faltam etapas para o Heimdall alcançar os saves.",
+            Self::NoWifi => "O Heimdall só alcança os saves com o celular no Wi-Fi.",
+            Self::DebuggingOff => "Ligue a chave e volte ao Heimdall.",
+            Self::NoAnswer => "O Android pode ter esquecido o pareamento.",
+        }
+    }
+
+    /// `None` when the setup screen, which has its own buttons, is what shows.
+    pub fn action(self) -> Option<PanelAction> {
+        match self {
+            Self::Unprepared => None,
+            Self::NoWifi => Some(PanelAction::Retry),
+            Self::DebuggingOff => Some(PanelAction::OpenDebugging),
+            Self::NoAnswer => Some(PanelAction::PairThisPhone),
+        }
+    }
+
+    fn panel(self) -> Panel {
+        let (short, secondary) = match self {
+            Self::Unprepared => ("Falta o preparo", None),
+            Self::NoWifi => ("Sem Wi-Fi", None),
+            Self::DebuggingOff => ("Acesso desligado", Some(PanelAction::HowToFix)),
+            Self::NoAnswer => ("Acesso parado", Some(PanelAction::Retry)),
+        };
+        Panel {
+            primary: self.action(),
+            secondary,
+            ..Panel::new(Tone::Attention, self.title(), short).with_support(self.reason())
+        }
+    }
 }
 
 /// What shows inside a game's group.
@@ -351,7 +426,7 @@ pub fn group(
     failed: bool,
 ) -> Group {
     let installed = status.is_none_or(|e| e.games.iter().any(|j| j.game == game));
-    let stopped = status.is_some_and(|e| !shizuku_running(e));
+    let out_of_reach = status.is_some_and(|e| !e.is_ready());
     let game_saves = snapshot.and_then(|l| l.games.iter().find(|j| j.game == game));
 
     if let Some(game_saves) = game_saves.filter(|l| l.interrupted || !l.saves.is_empty()) {
@@ -365,10 +440,10 @@ pub fn group(
         );
     }
     let Some(game_saves) = game_saves else {
-        return if stopped {
+        return if out_of_reach {
             notice(
                 "Ainda não lido",
-                "Os saves aparecem quando o Shizuku iniciar.",
+                "Os saves aparecem quando o acesso voltar.",
                 "Ainda não lido",
             )
         } else if failed {
@@ -448,16 +523,19 @@ fn with_saves(game_saves: &GameSaves) -> Group {
 }
 
 /// The steps as the user sees them, including what Android does not let us check.
-pub fn steps(status: &Status, confirmed_wifi: bool, was_ready: bool) -> [bool; SETUP_STEPS] {
-    let mut steps = status.setup_steps();
-    if status.developer_options && status.wireless_debugging.is_none() && confirmed_wifi {
-        steps[2] = true;
+///
+/// All of them are done only when the phone is connected.
+pub fn steps(status: &Status, confirmed_wifi: bool) -> [bool; SETUP_STEPS] {
+    let [developer, debugging, paired] = status.setup_steps();
+    if status.is_ready() {
+        return [true; SETUP_STEPS];
     }
-    // A stopped Shizuku does not report the permission, but it still holds.
-    if only_needs_restart(status, was_ready) {
-        steps[4] = true;
-    }
-    steps
+    let confirmed = developer && status.wireless_debugging.is_none() && confirmed_wifi;
+    [
+        developer,
+        status.on_wifi && (debugging || confirmed),
+        paired && access_gap(status) != Some(AccessGap::NoAnswer),
+    ]
 }
 
 /// The first step that was done and no longer is.
@@ -468,104 +546,82 @@ pub fn undone(before: [bool; SETUP_STEPS], after: [bool; SETUP_STEPS]) -> Option
         .position(|(before, after)| before && !after)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepAction {
+    Open(Action),
+    Pair,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Step {
     pub title: &'static str,
-    pub support: Option<&'static str>,
+    pub support: &'static str,
     pub button: &'static str,
-    pub action: Action,
+    pub action: StepAction,
     /// The user has to say it is done, because Android does not tell.
     pub needs_confirmation: bool,
 }
 
-pub fn step(n: usize, status: &Status, undone: bool, was_ready: bool) -> Step {
-    let step = |title, support, button, action| Step {
-        title,
-        support: Some(support),
-        button,
-        action,
-        needs_confirmation: false,
-    };
+pub fn step(n: usize, status: &Status, undone: bool) -> Step {
     match n {
-        0 => step(
-            "Instalar o Shizuku",
-            if undone {
-                "Foi removido. Instale de novo."
-            } else {
-                "App gratuito, sem root."
-            },
-            "Abrir a Play Store",
-            Action::InstallShizuku,
-        ),
-        1 => step(
-            "Ativar as Opções do desenvolvedor",
-            if undone {
+        0 => Step {
+            title: "Ativar as Opções do desenvolvedor",
+            support: if undone {
                 "Foram desligadas. Ative de novo."
             } else {
                 "Toque 7 vezes em Número de compilação."
             },
-            "Abrir Sobre o telefone",
-            Action::OpenAboutPhone,
-        ),
-        2 => Step {
-            needs_confirmation: status.wireless_debugging.is_none(),
-            ..step(
-                "Ligar a Depuração por Wi-Fi",
-                if undone {
-                    "Foi desligada. Ligue de novo."
+            button: "Abrir Sobre o telefone",
+            action: StepAction::Open(Action::OpenAboutPhone),
+            needs_confirmation: false,
+        },
+        1 => Step {
+            title: "Ligar a Depuração por Wi-Fi",
+            support: if !status.on_wifi {
+                "Conecte primeiro o celular a uma rede Wi-Fi."
+            } else if undone || status.access.paired {
+                "Foi desligada. Ligue de novo."
+            } else {
+                "Ligue a chave e volte ao Heimdall."
+            },
+            button: OPEN_DEBUGGING,
+            action: StepAction::Open(Action::OpenWirelessDebugging),
+            needs_confirmation: status.on_wifi && status.wireless_debugging.is_none(),
+        },
+        _ => {
+            let again = undone || status.access.paired;
+            Step {
+                title: "Parear com código",
+                support: if status.access.paired {
+                    "Já pareado, mas o Android não respondeu."
+                } else if undone {
+                    "O pareamento foi desfeito."
                 } else {
-                    "Conecte o celular a uma rede Wi-Fi."
+                    "Depois, o Heimdall liga a Depuração por Wi-Fi sozinho quando precisa."
                 },
-                "Abrir as Opções",
-                Action::OpenDeveloperOptions,
-            )
-        },
-        3 if only_needs_restart(status, was_ready) || undone => step(
-            "Iniciar o Shizuku",
-            "Abra e toque em Iniciar.",
-            "Abrir o Shizuku",
-            Action::OpenShizuku,
-        ),
-        3 => step(
-            "Parear e iniciar o Shizuku",
-            "Faça o Pareamento e toque em Iniciar.",
-            "Abrir o Shizuku",
-            Action::OpenShizuku,
-        ),
-        _ if status.shizuku.denied => step(
-            "Permitir o Heimdall",
-            "A permissão foi negada. Libere o Heimdall na lista de apps autorizados do Shizuku.",
-            "Abrir o Shizuku",
-            Action::OpenShizuku,
-        ),
-        _ => Step {
-            support: undone.then_some("A permissão foi retirada. Peça de novo."),
-            ..step(
-                "Permitir o Heimdall",
-                "",
-                "Pedir permissão",
-                Action::RequestShizukuPermission,
-            )
-        },
+                button: if again { "Parear de novo" } else { "Parear" },
+                action: StepAction::Pair,
+                needs_confirmation: false,
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{InstalledGame, SaveKind, ShizukuStatus, Warning};
+    use heimdall_types::{Access, InstalledGame, SaveKind, Warning};
 
     use super::*;
 
-    fn status(running: bool, games: &[Game]) -> Status {
+    fn status(connected: bool, games: &[Game]) -> Status {
         Status {
-            shizuku: ShizukuStatus {
-                installed: true,
-                running,
-                granted: running,
-                denied: false,
+            access: Access {
+                paired: true,
+                connected,
             },
             developer_options: true,
-            wireless_debugging: None,
+            wireless_debugging: Some(true),
+            on_wifi: true,
             games: games
                 .iter()
                 .map(|&game| InstalledGame { game, icon: None })
@@ -621,18 +677,52 @@ mod tests {
     }
 
     #[test]
-    fn stopped_shizuku_says_the_list_is_old() {
+    fn a_silent_phone_says_the_list_is_old() {
         let l = snapshot(FolderState::Read, vec![save(None)]);
         let e = status(false, &Game::ALL);
-        let p = panel(Some(&e), Some(&l), None);
-        assert_eq!(p.title, "O Shizuku parou");
-        assert!(p.whole_support().unwrap().contains("antiga"));
-        assert!(
-            !panel(Some(&e), None, None)
-                .whole_support()
-                .unwrap()
-                .contains("antiga")
-        );
+        let old = |snapshot| {
+            let panel = panel(Some(&e), snapshot, None);
+            assert_eq!(panel.title, "O acesso aos saves parou");
+            panel.whole_support().unwrap().contains("antiga")
+        };
+        assert!(old(Some(&l)));
+        assert!(!old(None));
+    }
+
+    #[test]
+    fn each_reason_for_the_silence_has_its_own_way_out() {
+        let silent = status(false, &[]);
+        let off = Status {
+            wireless_debugging: Some(false),
+            ..silent.clone()
+        };
+        let away = Status {
+            on_wifi: false,
+            ..off.clone()
+        };
+        let unprepared = Status {
+            access: Access::default(),
+            ..silent.clone()
+        };
+        let no_options = Status {
+            developer_options: false,
+            ..silent.clone()
+        };
+        for (status, gap, open_step) in [
+            (&silent, AccessGap::NoAnswer, 2),
+            (&off, AccessGap::DebuggingOff, 1),
+            (&away, AccessGap::NoWifi, 1),
+            (&unprepared, AccessGap::Unprepared, 2),
+            (&no_options, AccessGap::Unprepared, 0),
+        ] {
+            assert_eq!(access_gap(status), Some(gap));
+            assert_eq!(panel(Some(status), None, None).primary, gap.action());
+            let open = steps(status, false).iter().position(|done| !done);
+            assert_eq!(open, Some(open_step), "{gap:?}");
+        }
+        let ready = status(true, &[]);
+        assert_eq!(access_gap(&ready), None);
+        assert_eq!(steps(&ready, false), [true; SETUP_STEPS]);
     }
 
     #[test]
@@ -711,44 +801,45 @@ mod tests {
     }
 
     #[test]
-    fn unreadable_wifi_state_moves_on_once_confirmed() {
-        let e = status(false, &[]);
-        assert!(step(2, &e, false, false).needs_confirmation);
-        assert_eq!(steps(&e, false, false), [true, true, false, false, false]);
-        assert_eq!(steps(&e, true, false), [true, true, true, false, false]);
+    fn unreadable_debugging_state_moves_on_once_confirmed() {
+        let e = Status {
+            access: Access::default(),
+            wireless_debugging: None,
+            ..status(false, &[])
+        };
+        assert!(step(1, &e, false).needs_confirmation);
+        assert_eq!(steps(&e, false), [true, false, false]);
+        assert_eq!(steps(&e, true), [true, true, false]);
         let switched_off = Status {
             wireless_debugging: Some(false),
+            ..e.clone()
+        };
+        assert!(!steps(&switched_off, true)[1]);
+        let away = Status {
+            on_wifi: false,
             ..e
         };
-        assert!(!steps(&switched_off, true, false)[2]);
+        assert!(!steps(&away, true)[1]);
+        assert!(!step(1, &away, false).needs_confirmation);
     }
 
     #[test]
-    fn permission_survives_a_stopped_shizuku() {
-        let e = status(false, &[]);
-        assert!(steps(&e, true, true)[4]);
-        assert_eq!(step(3, &e, false, true).title, "Iniciar o Shizuku");
-    }
-
-    #[test]
-    fn denied_permission_leads_to_shizuku() {
-        let mut e = status(true, &[]);
-        assert_eq!(
-            step(4, &e, false, false).action,
-            Action::RequestShizukuPermission
-        );
-        e.shizuku.denied = true;
-        assert_eq!(step(4, &e, false, false).action, Action::OpenShizuku);
+    fn a_paired_phone_is_asked_to_pair_again() {
+        let silent = status(false, &[]);
+        assert_eq!(step(2, &silent, false).button, "Parear de novo");
+        let fresh = Status {
+            access: Access::default(),
+            ..silent
+        };
+        assert_eq!(step(2, &fresh, false).button, "Parear");
+        assert_eq!(step(2, &fresh, false).action, StepAction::Pair);
     }
 
     #[test]
     fn undone_step_is_the_first_that_fell() {
         let everything = [true; SETUP_STEPS];
         assert_eq!(undone(everything, everything), None);
-        assert_eq!(
-            undone(everything, [true, true, false, false, true]),
-            Some(2)
-        );
+        assert_eq!(undone(everything, [true, false, false]), Some(1));
         assert_eq!(undone([false; SETUP_STEPS], everything), None);
     }
 }

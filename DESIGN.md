@@ -56,6 +56,8 @@ Principal, preparo, pareamento, progresso e avisos são telas de passagem: uma m
 | Não chegou | a cópia falhou |
 | Vira backup | a versão que será substituída |
 | Mais novo | salvo por último |
+| Parear com código | o Heimdall com o Android deste celular |
+| Parear este celular | o mesmo, de novo, a partir do painel. "Parear" com QR é sempre com o outro celular |
 
 ## Colors
 
@@ -64,7 +66,7 @@ Os valores acima são um exemplo: papel de parede Mata, tema claro. No app, tudo
 A cor do painel responde a uma pergunta: há algo a fazer?
 
 - `primaryContainer`: há saves a levar, ou a cópia está em curso.
-- `tertiaryContainer`: a pessoa precisa resolver algo (conflito, Shizuku parado, jogo aberto).
+- `tertiaryContainer`: a pessoa precisa resolver algo (conflito, celular sem acesso aos saves, jogo aberto).
 - `errorContainer`: só quando uma cópia falhou.
 - `surfaceContainerHighest`: nada a decidir (tudo igual, procurando, fora de alcance).
 
@@ -102,8 +104,23 @@ Listas segmentadas: 20dp por fora, 4dp entre itens, 2dp de vão. Painel com 32dp
 | Progresso | `LinearWavyProgressIndicator` |
 | Comparação | uma `ModalBottomSheet` para qualquer save: a consequência em uma frase, só o que difere lado a lado, "Mais novo", "Vira backup" e, embaixo, o que é igual. No conflito, os lados viram um grupo de rádio |
 | Parear | `ButtonGroup` conectado, QR sempre preto no branco |
-| Preparo | barra com um trecho por etapa e lista de passos; só o atual abre e tem botão |
+| Preparo | barra com um trecho por etapa (Opções do desenvolvedor, Depuração por Wi-Fi, Parear com código) e lista de passos; só o atual abre e tem botão. Esperando o código, a etapa 3 mostra a ilustração da notificação sobre a janela do Android e três passos curtos |
+| Backups, rodapé | uma nota diz onde ficam (Documentos/Heimdall) e que sobrevivem à desinstalação |
 | Fora do app | `TileService`, widget em `RemoteViews`, `Notification.ProgressStyle` com um segmento por save. O atalho abre o app, que compara e só copia sozinho se não houver pergunta. Sem "Parar": a cópia não é interrompida no meio |
+
+### Celular pareado que não responde
+
+Quem já pareou nunca volta ao começo do preparo. A causa muda o título e o botão, com o mesmo texto no painel e nos backups:
+
+| Causa | Título | Ação principal |
+|---|---|---|
+| Fora do Wi-Fi | Este celular está sem Wi-Fi | Tentar de novo (voltar ao app também verifica) |
+| Depuração por Wi-Fi desligada e o app não conseguiu ligar | A Depuração por Wi-Fi está desligada | Abrir a Depuração |
+| Sem resposta, provável pareamento esquecido | O acesso aos saves parou | Parear este celular; ao lado, Tentar de novo |
+
+A última leitura continua na lista, com o aviso de que é antiga. No preparo, o título vira "Recuperar o acesso" e só a etapa em falta reabre. Com as Opções do desenvolvedor desligadas, o preparo abre na etapa 1.
+
+O app diz em uma frase que liga a Depuração por Wi-Fi sozinho, na etapa 3, antes de a pessoa parear, e de novo em "Como fazer".
 
 ### Ícones
 
@@ -124,7 +141,7 @@ Material Symbols Rounded, peso 500. Uma ação tem sempre o mesmo ícone.
 | Como fazer, como resolver | `help` |
 | Parear | `qr_code_2` |
 | Adicionar atalho | `add` |
-| Permissão | `key` |
+| Parear com código | `key` |
 
 Botão principal sempre tem texto. Ícone sozinho só na barra superior, com rótulo. Cancelar, Negar, snackbar e ações de notificação ficam só com texto; o Android não mostra ícone nas ações de notificação.
 
@@ -138,8 +155,9 @@ No app, o ícone vem do sistema: `PackageManager.getApplicationIcon` do jogo ins
 
 ### Movimento
 
-- Preparo: o trecho da etapa concluída se preenche em 550 ms, o visto entra logo depois e a próxima etapa abre. Na quinta, os trechos se unem em uma barra só. Se uma etapa for desfeita, só o trecho dela esvazia, e o TalkBack anuncia qual foi.
+- Preparo: o trecho da etapa concluída se preenche em 550 ms, o visto entra logo depois e a próxima etapa abre. Na última, os trechos se unem em uma barra só. Se uma etapa for desfeita, só o trecho dela esvazia, e o TalkBack anuncia qual foi.
 - Grupo de jogo e etapa abrem e fecham em 300 ms. Folha em 350 ms.
+- Esperar o código não tem animação além do indicador circular. O foco vai para as instruções quando a espera começa e para o próximo botão quando ela termina.
 - Com movimento reduzido nada se desloca: os trechos mudam por opacidade em 150 ms.
 
 ## Do's and Don'ts

@@ -378,7 +378,7 @@ fn StatusPanel() -> impl IntoView {
     let busy = move || app.busy.get();
     let primary = Memo::new(move |_| panel.with(|p| p.primary));
     let secondary = Memo::new(move |_| panel.with(|p| p.secondary));
-    // The button that opens Shizuku stays usable during a reload.
+    // A button that opens a screen of Android stays usable during a reload.
     let reading = move || {
         busy()
             && matches!(

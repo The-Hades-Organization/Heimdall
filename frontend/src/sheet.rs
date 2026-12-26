@@ -1,6 +1,6 @@
 //! Modal sheets: a save's details, with the comparison if there is one, and the help texts.
 
-use heimdall_types::{Action, Comparison, Save};
+use heimdall_types::{Comparison, SETUP_STEPS, Save};
 use leptos::html;
 use leptos::prelude::*;
 
@@ -118,11 +118,11 @@ fn Details(id: String) -> impl IntoView {
         Some(compared.story.lead)
     };
     let stale_note = Memo::new(move |_| {
-        let stopped = app
+        let out_of_reach = app
             .status
-            .with(|e| e.as_ref().is_some_and(|e| !e.shizuku.running));
-        if stopped {
-            Some("Dados da última leitura. Sem o Shizuku, o Heimdall não vê os saves.")
+            .with(|e| e.as_ref().is_some_and(|e| !e.is_ready()));
+        if out_of_reach {
+            Some("Dados da última leitura. O Heimdall está sem acesso aos saves.")
         } else if app.failure.with(Option::is_some) {
             Some("Dados da última leitura que funcionou.")
         } else {
@@ -276,26 +276,18 @@ fn fact_sheet(save: &Save, now: u64) -> impl IntoView + use<> {
     }
 }
 
-const STEPS: [(&str, &str); 5] = [
-    (
-        "Instalar o Shizuku",
-        "Baixe na Play Store. É ele que abre as pastas dos jogos para o Heimdall.",
-    ),
+const STEPS: [(&str, &str); SETUP_STEPS] = [
     (
         "Ativar as Opções do desenvolvedor",
         "Fica em Configurações, Sobre o telefone, Informações do software. Toque 7 vezes em Número de compilação.",
     ),
     (
         "Ligar a Depuração por Wi-Fi",
-        "Fica nas Opções do desenvolvedor. Pode desligar sozinha quando o celular muda de rede.",
+        "Fica nas Opções do desenvolvedor. O Android desliga quando o celular reinicia ou sai do Wi-Fi. Depois de pareado, o Heimdall liga de novo sozinho quando precisa.",
     ),
     (
-        "Parear e iniciar o Shizuku",
-        "No Shizuku, toque em Pareamento. Digite na notificação dele o código que o Android mostrar. Depois toque em Iniciar.",
-    ),
-    (
-        "Permitir o Heimdall",
-        "O Shizuku pergunta se o Heimdall pode usar o acesso. Toque em Permitir.",
+        "Parear com código",
+        "Toque em Parear no Heimdall. Depois, na Depuração por Wi-Fi, toque na opção de parear com código. A janela do código fecha se você sair dela, então abra as notificações por cima e digite o código na do Heimdall.",
     ),
 ];
 
@@ -306,7 +298,7 @@ fn HowTo() -> impl IntoView {
             <div class="content">
                 <h2 class="headline-small">"Como fazer"</h2>
                 <p class="body-medium">
-                    "O Android não deixa um app ver a pasta de outro. O Shizuku abre essa porta. Faça isto uma vez em cada celular."
+                    "O Android não deixa um app ver a pasta de outro. A Depuração por Wi-Fi abre essa porta, sem outro app. Faça isto uma vez em cada celular."
                 </p>
                 <ol class="how-to">
                     {STEPS
@@ -328,20 +320,18 @@ fn HowTo() -> impl IntoView {
 #[component]
 fn HowToFix() -> impl IntoView {
     let app = expect_context::<App>();
-    let action = panel::PanelAction::OpenShizuku;
+    let action = panel::PanelAction::OpenDebugging;
     view! {
-        <SheetFrame name="Iniciar o Shizuku">
+        <SheetFrame name="Ligar a Depuração por Wi-Fi">
             <div class="content">
-                <h2 class="headline-small">"Iniciar o Shizuku"</h2>
+                <h2 class="headline-small">"Ligar a Depuração por Wi-Fi"</h2>
                 <ol class="how-to">
-                    <li class="body-large">"Abra o Shizuku e toque em Iniciar."</li>
-                    <li class="body-large">
-                        "Se ele pedir, ligue de novo a Depuração por Wi-Fi, nas Opções do desenvolvedor."
-                    </li>
+                    <li class="body-large">"Abra a Depuração por Wi-Fi e ligue a chave."</li>
+                    <li class="body-large">"Se o Android perguntar, permita nesta rede."</li>
                     <li class="body-large">"Volte ao Heimdall."</li>
                 </ol>
                 <p class="body-medium">
-                    "O que você já configurou continua valendo. O Android para o Shizuku quando o celular reinicia."
+                    "O pareamento continua valendo. O Android desliga esse ajuste quando o celular reinicia ou sai do Wi-Fi. O Heimdall tenta ligar sozinho, mas nem sempre o Android deixa."
                 </p>
             </div>
             <div class="footer">
@@ -349,7 +339,7 @@ fn HowToFix() -> impl IntoView {
                     class="button title-medium pressable filled"
                     on:click=move |_| {
                         app.close();
-                        app.perform(Action::OpenShizuku);
+                        app.run(action);
                     }
                 >
                     {draw(action.icon())}

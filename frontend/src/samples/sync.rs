@@ -57,7 +57,7 @@ fn is_paired() -> bool {
             || scene.starts_with("shortcuts")
             || matches!(
                 scene.as_str(),
-                "menu" | "unpair" | "unpair-failure" | "pair-again" | "stopped-paired"
+                "menu" | "unpair" | "unpair-failure" | "pair-again" | "silent-paired"
             )
     })
 }
@@ -289,7 +289,8 @@ pub async fn compare() -> Result<Plan, String> {
             emit(LinkState::Connected { peer: the_peer() });
             sleep(100).await;
             return Err(
-                "O Shizuku parou no Moto da sala. Abra o Shizuku nele e toque em Iniciar.".into(),
+                "O Moto da sala não alcançou os saves dele. Abra o Heimdall nele e siga o aviso."
+                    .into(),
             );
         }
         _ => sleep(150).await,
