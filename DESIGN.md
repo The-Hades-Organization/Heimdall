@@ -103,7 +103,7 @@ Listas segmentadas: 20dp por fora, 4dp entre itens, 2dp de vão. Painel com 32dp
 | Comparação | uma `ModalBottomSheet` para qualquer save: a consequência em uma frase, só o que difere lado a lado, "Mais novo", "Vira backup" e, embaixo, o que é igual. No conflito, os lados viram um grupo de rádio |
 | Parear | `ButtonGroup` conectado, QR sempre preto no branco |
 | Preparo | barra com um trecho por etapa e lista de passos; só o atual abre e tem botão |
-| Fora do app | `TileService`, widget em Glance, `Notification.ProgressStyle` com um segmento por save |
+| Fora do app | `TileService`, widget em `RemoteViews`, `Notification.ProgressStyle` com um segmento por save. O atalho abre o app, que compara e só copia sozinho se não houver pergunta. Sem "Parar": a cópia não é interrompida no meio |
 
 ### Ícones
 

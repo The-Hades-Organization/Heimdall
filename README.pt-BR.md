@@ -13,11 +13,10 @@ App Android para sincronizar saves de Terraria e Stardew Valley entre dois dispo
 - **Acesso aos saves:** o Android recente esconde `Android/data` dos outros apps. O Heimdall lê a pasta pelo [Shizuku](https://github.com/RikkaApps/Shizuku), que dá permissões de ADB sem root. O processo privilegiado só mexe nas pastas dos dois jogos e na do próprio Heimdall. Ele não aceita caminhos, só o id de um save, de um backup listado ou de um save recebido.
 - **Detalhes do save:** os dados de fazenda, personagem e mundo vêm de dentro dos arquivos. Em versões do jogo que não conhece, o Heimdall mostra só o nome e a data, além do tamanho das fazendas do Stardew Valley.
 - **Restaurar um backup:** o jogo precisa estar fechado. A versão atual vira backup antes de ser substituída, e uma troca interrompida é concluída ou desfeita quando o app volta a ler os saves. O Heimdall guarda 10 backups por save, na pasta do próprio app: desinstalar o app apaga todos.
-- **Transferência:** direto entre os dois celulares pela rede local, cifrada e sem servidor. O pareamento é por QR code, que vale uma vez e por 5 minutos. O app precisa ficar aberto nos dois durante a cópia.
+- **Transferência:** direto entre os dois celulares pela rede local, cifrada e sem servidor. O pareamento é por QR code, que vale uma vez e por 5 minutos. O app precisa estar aberto nos dois para começar.
 - **Segurança:** o jogo precisa estar fechado nos dois celulares. O save que chega é conferido inteiro, e a versão substituída vira backup antes.
-- **Conflitos:** quando um save mudou nos dois celulares, o Heimdall pergunta qual manter. Ele não mescla saves. Apagar um save em um celular não o apaga no outro.
-
-Planejado para a v0.3: tile, widget e notificações.
+- **Conflitos:** quando um save mudou nos dois celulares, o Heimdall pergunta qual manter. Também pergunta quando a versão que mudou tem menos progresso, como um backup restaurado. Ele não mescla saves. Apagar um save em um celular não o apaga no outro.
+- **Fora do app:** um tile nas Configurações rápidas e um widget mostram a última situação conhecida e abrem o app. O botão deles compara os dois celulares e, se nada precisar de resposta, copia. Depois de começar, a cópia continua com o app em segundo plano, com o andamento em uma notificação.
 
 ## Onde ficam os saves
 
