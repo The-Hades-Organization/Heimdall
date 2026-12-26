@@ -10,9 +10,9 @@ App Android para sincronizar saves de Terraria e Stardew Valley entre dois dispo
 
 ## Como funciona
 
-- **Acesso aos saves:** o Android recente esconde `Android/data` dos outros apps. O Heimdall lê a pasta pelo [Shizuku](https://github.com/RikkaApps/Shizuku), que dá permissões de ADB sem root. O processo privilegiado só mexe nas pastas dos dois jogos e na do próprio Heimdall. Ele não aceita caminhos, só o id de um save, de um backup listado ou de um save recebido.
+- **Acesso aos saves:** o Android recente esconde `Android/data` dos outros apps. O Heimdall pareia com o celular em que está pela Depuração por Wi-Fi, como um computador faria, e roda um pequeno programa próprio com permissões de ADB. Não precisa de outro app. Depois de pareado, ele liga a Depuração por Wi-Fi sozinho quando precisa, o que exige Wi-Fi. O programa só mexe nas pastas dos dois jogos e nas do próprio Heimdall. Ele não aceita caminhos, só o id de um save, de um backup listado ou de um save recebido.
 - **Detalhes do save:** os dados de fazenda, personagem e mundo vêm de dentro dos arquivos. Em versões do jogo que não conhece, o Heimdall mostra só o nome e a data, além do tamanho das fazendas do Stardew Valley.
-- **Restaurar um backup:** o jogo precisa estar fechado. A versão atual vira backup antes de ser substituída, e uma troca interrompida é concluída ou desfeita quando o app volta a ler os saves. O Heimdall guarda 10 backups por save, na pasta do próprio app: desinstalar o app apaga todos.
+- **Restaurar um backup:** o jogo precisa estar fechado. A versão atual vira backup antes de ser substituída, e uma troca interrompida é concluída ou desfeita quando o app volta a ler os saves. O Heimdall guarda 10 backups por save em `Documentos/Heimdall`, e eles continuam lá se o app for desinstalado. Outros apps com acesso a todos os arquivos conseguem lê-los.
 - **Transferência:** direto entre os dois celulares pela rede local, cifrada e sem servidor. O pareamento é por QR code, que vale uma vez e por 5 minutos. O app precisa estar aberto nos dois para começar.
 - **Segurança:** o jogo precisa estar fechado nos dois celulares. O save que chega é conferido inteiro, e a versão substituída vira backup antes.
 - **Conflitos:** quando um save mudou nos dois celulares, o Heimdall pergunta qual manter. Também pergunta quando a versão que mudou tem menos progresso, como um backup restaurado. Ele não mescla saves. Apagar um save em um celular não o apaga no outro.
@@ -34,7 +34,8 @@ Versões de save aceitas: Terraria 1.4.0.1 a 1.4.6.2 e Stardew Valley 1.6. Só o
 | `crates/heimdall-core` | Encontra e lê os saves; guarda e restaura os backups; prepara e instala os saves copiados |
 | `crates/heimdall-sync` | Pareamento, comparação e cópia entre os celulares |
 | `crates/heimdall-types` | Tipos comuns ao núcleo, à camada Kotlin e à interface |
-| `crates/heimdall-privileged` | Biblioteca JNI carregada pelo serviço do Shizuku |
+| `crates/heimdall-adb` | Cliente ADB: pareia com o celular, conecta e executa o programa abaixo |
+| `crates/heimdall-privileged` | Programa que lê e substitui os saves, executado pelo ADB |
 | `crates/heimdall-bridge` | Plugin do Tauri e a camada Kotlin |
 | `src-tauri` | App Tauri |
 | `frontend` | Interface em Leptos |
