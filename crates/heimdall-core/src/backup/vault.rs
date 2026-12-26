@@ -54,6 +54,15 @@ pub fn list(store: &Path) -> Result<Backups> {
 }
 
 fn list_in(store: &Folder) -> Result<Backups> {
+    let backups = read_all(store)?
+        .into_iter()
+        .map(|(id, manifest)| manifest.into_backup(id))
+        .collect();
+    Ok(Backups { backups })
+}
+
+/// Newest first.
+fn read_all(store: &Folder) -> Result<Vec<(BackupId, Manifest)>> {
     let mut found = Vec::new();
     for name in store.names()? {
         let id = String::from_utf8(name?)
@@ -66,11 +75,7 @@ fn list_in(store: &Folder) -> Result<Backups> {
         }
     }
     found.sort_by_key(|(id, _)| Reverse(*id));
-    let backups = found
-        .into_iter()
-        .map(|(id, manifest)| manifest.into_backup(id))
-        .collect();
-    Ok(Backups { backups })
+    Ok(found)
 }
 
 fn read_backup(store: &Folder, id: BackupId) -> io::Result<(Manifest, Location)> {
@@ -109,6 +114,9 @@ impl Vault<'_> {
         let id = BackupId::parse(id).ok_or(Failure::UnknownBackup)?;
         let store = self.lock()?;
         let (manifest, location) = read_backup(&store, id).map_err(|_| Failure::UnknownBackup)?;
+        if !manifest.has_main() {
+            return Err(Failure::IncompleteBackup);
+        }
         let source = store.subfolder(id.to_string().as_bytes())?;
         let replacement = Replacement {
             source,
@@ -139,23 +147,32 @@ impl Vault<'_> {
         })?;
         let exists = location.exists_with(spot.parts()?.keys());
         expected.check(|| fingerprint::in_place(&spot))?;
-        let current = exists
-            .then(|| self.copy_save(&store, &spot, Look::default()))
-            .transpose()?;
+        let kept = if exists {
+            find_copy(&store, &spot)?
+        } else {
+            None
+        };
+        let is_new_copy = exists && kept.is_none();
+        let current = if is_new_copy {
+            Some(self.copy_save(&store, &spot, Look::default())?)
+        } else {
+            kept
+        };
         let replaced = current.as_ref().map(|(id, _)| *id);
 
-        let current = current.as_ref().map(|(_, manifest)| manifest);
+        let files = current.as_ref().map(|(_, manifest)| manifest);
         let copied = || {
-            let copied = current.map(|current| fingerprint::of(&location, &current.files));
+            let copied = files.map(|manifest| fingerprint::of(&location, &manifest.files));
             Ok(copied.transpose()?)
         };
         let result = expected
             .check(copied)
-            .and_then(|()| self.replace(&store, &source, &manifest, &mut spot, current));
+            .and_then(|()| self.replace(&store, &source, &manifest, &mut spot, files));
         if let Err(failure) = result {
             // The save is as it was: keeping this copy would push out an older,
             // different one at each failed attempt.
             if let Some(replaced) = replaced
+                && is_new_copy
                 && !matches!(failure, Failure::NotUndone { .. })
                 && !Journal::exists(&store, location.game()).unwrap_or(true)
             {
@@ -170,7 +187,9 @@ impl Vault<'_> {
             &[id, replaced].into_iter().flatten().collect::<Vec<_>>(),
         );
         Ok(Restored {
-            replaced: replaced.map(|id| id.to_string()),
+            replaced: current
+                .filter(|(_, manifest)| manifest.has_main())
+                .map(|(id, _)| id.to_string()),
         })
     }
 
@@ -345,6 +364,37 @@ pub fn hold(store: &Folder) -> Result<()> {
         Err(Errno::WOULDBLOCK) => Err(Failure::Busy),
         Err(_) => Err(Failure::StoreUnavailable),
     }
+}
+
+/// The newest whole backup with exactly the version in place, so that going back and
+/// forth between two versions does not push out the others.
+fn find_copy(store: &Folder, spot: &Spot) -> Result<Option<(BackupId, Manifest)>> {
+    let before = spot.parts()?;
+    let sizes: Vec<_> = before.iter().map(|(part, m)| (part, m.size)).collect();
+    let mut candidates = read_all(store)?;
+    candidates.retain(|(_, manifest)| {
+        let files = manifest.files.iter().map(|f| (&f.part, f.digest.size));
+        manifest.save.id == spot.location.id() && files.collect::<Vec<_>>() == sizes
+    });
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let mut files = Vec::new();
+    for part in before.keys() {
+        files.push(StoredFile {
+            part: part.clone(),
+            digest: spot.digest(part)?.ok_or(Failure::SaveChanged)?,
+        });
+    }
+    if spot.parts()? != before {
+        return Err(Failure::SaveChanged);
+    }
+    Ok(candidates.into_iter().find(|(id, manifest)| {
+        manifest.files == files
+            && store
+                .subfolder(id.to_string().as_bytes())
+                .is_ok_and(|source| verify(&source, manifest).is_ok())
+    }))
 }
 
 fn verify(source: &Folder, manifest: &Manifest) -> Result<()> {

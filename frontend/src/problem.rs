@@ -1,10 +1,12 @@
 //! A card that says what went wrong and offers the way out.
 
+use heimdall_types::Warning;
 use leptos::prelude::*;
 
 use crate::app::App;
-use crate::icons::draw;
+use crate::icons::{Icon, draw};
 use crate::panel::{Failure, NO_STATUS, PanelAction};
+use crate::text;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
@@ -25,6 +27,11 @@ impl Problem {
             Failure::Read(_) => None,
         }
     }
+}
+
+/// The mark of a save, or of a copy of one, that cannot be fully trusted.
+pub fn warning_badge(warning: Warning) -> impl IntoView {
+    view! { <span class="badge label-large problem">{draw(Icon::Error)} {text::warning(warning).0}</span> }
 }
 
 #[component]

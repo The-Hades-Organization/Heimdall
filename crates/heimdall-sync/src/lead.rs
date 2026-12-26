@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use heimdall_types::{
-    Choice, Comparison, Copied, Direction, LinkState, Peer, Plan, Report, Verdict,
+    Choice, Comparison, Copied, Direction, Game, LinkState, Peer, Plan, Report, Verdict,
 };
 use tokio::time::timeout;
 
@@ -122,6 +122,10 @@ impl<P: Phone> Inner<P> {
             id,
             peer: meeting.peer.clone(),
             comparisons,
+            unread_there: Game::ALL
+                .into_iter()
+                .filter(|game| meeting.there.catalog().unread.contains(game))
+                .collect(),
         })
     }
 

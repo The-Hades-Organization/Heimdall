@@ -16,11 +16,12 @@ mod vault;
 use std::path::Path;
 use std::time::SystemTime;
 
-use heimdall_types::{Backups, Restored};
+use heimdall_types::{Backups, Game, RestoreFailure, Restored};
 
 pub use pending::is_settled;
 
 use disk::Disk;
+use failure::Failure;
 use processes::Processes;
 use vault::Vault;
 
@@ -43,20 +44,35 @@ pub fn create(root: &Path, store: &Path, save_id: &str) -> Result<String, String
 }
 
 /// Puts the backup `id` back in place, after backing up the current version.
-pub fn restore(root: &Path, store: &Path, id: &str) -> Result<Restored, String> {
-    system(root, store)
-        .restore(id)
-        .map_err(|e| e.message("restaurar"))
+pub fn restore(root: &Path, store: &Path, id: &str) -> Result<Restored, RestoreFailure> {
+    system(root, store).restore(id).map_err(|failure| {
+        let reason = failure.message("restaurar");
+        if failure.keeps_the_save() {
+            RestoreFailure::Unchanged(reason)
+        } else {
+            RestoreFailure::Unsure(reason)
+        }
+    })
+}
+
+/// What [`recover`] could not do.
+#[derive(Debug)]
+pub struct Unrecovered {
+    /// Games with a restore still pending. Empty when it may be just under way.
+    pub games: Vec<Game>,
+    /// For the log, not for the person.
+    pub reason: String,
 }
 
 /// Finishes or undoes the restores that died halfway, in both games. Touches
 /// nothing without one, or while its game may be open: a later call tries again.
-///
-/// The error is for the log, not for the person.
-pub fn recover(root: &Path, store: &Path) -> Result<(), String> {
+pub fn recover(root: &Path, store: &Path) -> Result<(), Unrecovered> {
     system(root, store).recover().map_err(|failures| {
-        let failures: Vec<_> = failures.iter().map(|f| format!("{f:?}")).collect();
-        failures.join("; ")
+        let reasons: Vec<_> = failures.iter().map(|f| format!("{f:?}")).collect();
+        Unrecovered {
+            games: failures.iter().filter_map(Failure::pending_game).collect(),
+            reason: reasons.join("; "),
+        }
     })
 }
 

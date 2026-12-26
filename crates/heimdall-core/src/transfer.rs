@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use heimdall_types::{Catalog, FolderState, Parcel, Restored, Version};
+use heimdall_types::{Catalog, FolderState, Parcel, RestoreFailure, Restored, Version};
 
 use crate::{backup, saves};
 
@@ -18,8 +18,10 @@ pub const INBOX: &str = "/sdcard/Android/data/dev.hades.heimdall/files/inbox";
 pub fn catalog(root: &Path) -> Catalog {
     let mut catalog = Catalog::default();
     for game in saves::read(root).games {
-        if game.folder == FolderState::Read {
-            catalog.complete.push(game.game);
+        match game.folder {
+            FolderState::Read => catalog.complete.push(game.game),
+            FolderState::Failed => catalog.unread.push(game.game),
+            FolderState::Missing => {}
         }
         catalog.versions.extend(game.saves.into_iter().map(|save| {
             let fingerprint = backup::fingerprint::of_listed(root, &save);
@@ -52,8 +54,15 @@ pub fn install(
     save_id: &str,
     parcel_id: &str,
     expected: Option<&str>,
-) -> Result<Restored, String> {
+) -> Result<Restored, RestoreFailure> {
     backup::system(root, store)
         .install(inbox, save_id, parcel_id, expected)
-        .map_err(|refusal| refusal.message_for_install())
+        .map_err(|refusal| {
+            let message = refusal.message_for_install();
+            if refusal.keeps_the_save() {
+                RestoreFailure::Unchanged(message)
+            } else {
+                RestoreFailure::Unsure(message)
+            }
+        })
 }

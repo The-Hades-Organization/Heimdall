@@ -2,7 +2,7 @@
 
 pub mod link;
 
-use heimdall_types::{Action, Backup, Backups, Colors, Restored, Snapshot, Status};
+use heimdall_types::{Action, Backup, Backups, Colors, RestoreFailure, Restored, Snapshot, Status};
 use leptos::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -23,10 +23,11 @@ const RESTORE_TIMEOUT_MS: i32 = 160_000;
 const OUTSIDE_APP: &str = "Abra o Heimdall no celular.";
 const UNEXPECTED_REPLY: &str = "O Heimdall não entendeu a resposta. Atualize o app.";
 const TOOK_TOO_LONG: &str = "A resposta demorou demais.";
+const RESTORE_UNKNOWN: &str = "O Heimdall ficou sem resposta e não sabe se a restauração terminou. Confira o save na lista antes de abrir o jogo.";
 
 enum CallError {
-    /// The app answered with a message ready for the person.
-    Said(String),
+    /// The error of the command, in the shape it has in the app.
+    Refused(JsValue),
     Outside,
     Unexpected,
     TimedOut,
@@ -35,7 +36,10 @@ enum CallError {
 impl From<CallError> for String {
     fn from(error: CallError) -> Self {
         match error {
-            CallError::Said(reason) => reason,
+            CallError::Refused(reason) => reason.as_string().unwrap_or_else(|| {
+                log("unexpected error", &reason);
+                UNEXPECTED_REPLY.into()
+            }),
             CallError::Outside => OUTSIDE_APP.into(),
             CallError::Unexpected => UNEXPECTED_REPLY.into(),
             CallError::TimedOut => TOOK_TOO_LONG.into(),
@@ -43,20 +47,17 @@ impl From<CallError> for String {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RestoreFailure {
-    /// The app said why.
-    Said(String),
-    /// Nothing understandable came back, so the save may or may not have changed.
-    Unknown,
-}
-
-impl From<CallError> for RestoreFailure {
-    fn from(error: CallError) -> Self {
-        match error {
-            CallError::TimedOut | CallError::Unexpected => Self::Unknown,
-            CallError::Said(_) | CallError::Outside => Self::Said(error.into()),
-        }
+/// Without a clear answer, the save may or may not have changed.
+fn restore_failure(error: CallError) -> RestoreFailure {
+    let unknown = || RestoreFailure::Unsure(RESTORE_UNKNOWN.into());
+    match error {
+        CallError::Refused(reason) => serde_wasm_bindgen::from_value(reason.clone())
+            .unwrap_or_else(|_| {
+                log("restore", &reason);
+                unknown()
+            }),
+        CallError::Outside => RestoreFailure::Unchanged(OUTSIDE_APP.into()),
+        CallError::Unexpected | CallError::TimedOut => unknown(),
     }
 }
 
@@ -85,15 +86,10 @@ async fn call<T: DeserializeOwned>(
         .map_err(unexpected)?;
     let rejected = |e: JsValue| {
         if e.is_undefined() {
-            return CallError::TimedOut;
+            CallError::TimedOut
+        } else {
+            CallError::Refused(e)
         }
-        e.as_string().map_or_else(
-            || {
-                log(command, &e);
-                CallError::Unexpected
-            },
-            CallError::Said,
-        )
     };
     let request = invoke(command, args).map_err(rejected)?;
     let reply = match timeout_ms {
@@ -157,7 +153,9 @@ pub async fn restore(id: String) -> Result<Restored, RestoreFailure> {
     if !in_app() {
         return crate::samples::restore(id).await;
     }
-    Ok(call("restore", Args { id }, Some(RESTORE_TIMEOUT_MS)).await?)
+    call("restore", Args { id }, Some(RESTORE_TIMEOUT_MS))
+        .await
+        .map_err(restore_failure)
 }
 
 /// No timeout: a permission request waits for the user's answer.

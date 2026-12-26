@@ -1,11 +1,10 @@
 //! The dialog that confirms a restore, waits for it and explains a failure.
 
-use heimdall_types::Game;
+use heimdall_types::{Game, RestoreFailure};
 use leptos::html;
 use leptos::prelude::*;
 
 use crate::app::{App, hold_focus};
-use crate::bridge::RestoreFailure;
 use crate::icons::{Icon, draw};
 
 /// Everything the dialog says, fixed when it opens so a reload cannot change it midway.
@@ -41,20 +40,18 @@ impl Stage {
                 format!("Restaurando {name}"),
                 format!("Não feche o Heimdall nem abra o {game}."),
             ),
-            Self::Failed(RestoreFailure::Said(reason)) => {
-                // The reason may be that nobody knows whether it finished, so the title cannot deny it.
-                (
-                    "Não deu para confirmar a restauração".into(),
-                    reason.clone(),
-                )
+            Self::Failed(RestoreFailure::Unchanged(reason)) => {
+                ("O save não mudou".into(), reason.clone())
             }
-            Self::Failed(RestoreFailure::Unknown) => (
-                "Sem resposta da restauração".into(),
-                format!(
-                    "Não dá para saber se {name} mudou. Confira o save na lista antes de abrir o jogo."
-                ),
-            ),
+            Self::Failed(RestoreFailure::Unsure(reason)) => {
+                ("O save pode ter mudado".into(), reason.clone())
+            }
         }
+    }
+
+    /// Repeating blindly could undo what the first attempt did.
+    fn can_run(&self) -> bool {
+        !matches!(self, Self::Failed(RestoreFailure::Unsure(_)))
     }
 }
 
@@ -71,9 +68,7 @@ pub fn RestoreDialog(request: Request) -> impl IntoView {
     let running =
         Memo::new(move |_| matches!(app.restore_stage.get(), Stage::Running | Stage::Done));
     let failed = Memo::new(move |_| matches!(app.restore_stage.get(), Stage::Failed(_)));
-    // Repeating blindly could undo what the first attempt did.
-    let can_run =
-        Memo::new(move |_| app.restore_stage.get() != Stage::Failed(RestoreFailure::Unknown));
+    let can_run = Memo::new(move |_| app.restore_stage.with(Stage::can_run));
     // The pressed button may be gone in the next stage.
     Effect::new(move |before: Option<bool>| {
         let failed = failed.get();
@@ -140,5 +135,36 @@ pub fn RestoreDialog(request: Request) -> impl IntoView {
                 </Show>
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_failure_that_changed_nothing_can_be_repeated() {
+        let request = Request {
+            backup_id: "1".into(),
+            save_name: "Vale Torto".into(),
+            game: Game::Terraria,
+            question: None,
+        };
+        for (failure, title, can_run) in [
+            (
+                RestoreFailure::Unchanged("reason".into()),
+                "O save não mudou",
+                true,
+            ),
+            (
+                RestoreFailure::Unsure("reason".into()),
+                "O save pode ter mudado",
+                false,
+            ),
+        ] {
+            let stage = Stage::Failed(failure);
+            assert_eq!(stage.text(&request), (title.into(), "reason".into()));
+            assert_eq!(stage.can_run(), can_run);
+        }
     }
 }

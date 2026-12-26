@@ -3,9 +3,12 @@
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::os::fd::AsFd;
 use std::time::SystemTime;
 
-use rustix::fs::{AtFlags, Mode, OFlags, fchmod, fsync, mkdirat, openat, renameat, unlinkat};
+use rustix::fs::{
+    AtFlags, Mode, OFlags, fchmod, fstat, fsync, mkdirat, openat, renameat, unlinkat,
+};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -20,7 +23,7 @@ pub enum Step {
     Create,
     Write,
     Sync,
-    /// About to read back what was written.
+    /// About to look at what was done.
     Check,
     Rename,
     Remove,
@@ -73,7 +76,11 @@ impl Disk<'_> {
         file.sync_all()?;
         drop(file);
         (self.before)(Step::Check)?;
-        if digest(to.file(name.as_bytes())?)? == written {
+        let copy = to.file(name.as_bytes())?;
+        if look.shared {
+            require_shared(&copy)?;
+        }
+        if digest(copy)? == written {
             Ok(written)
         } else {
             Err(io::Error::other("the copy does not match what was written"))
@@ -82,13 +89,22 @@ impl Disk<'_> {
 
     pub fn make_folder(&self, parent: &Folder, name: &str, shared: bool) -> io::Result<Folder> {
         (self.before)(Step::Create)?;
-        let mode = Mode::from_raw_mode(0o777);
-        mkdirat(parent, name, mode)?;
+        mkdirat(parent, name, Mode::from_raw_mode(0o777))?;
         let folder = parent.subfolder(name.as_bytes())?;
-        if shared {
-            fchmod(&folder, mode)?;
+        if shared && let Err(error) = self.share_folder(&folder) {
+            // Left behind, the next restore would take it as the game's own.
+            self.remove_empty_folder(parent, name.as_bytes()).ok();
+            return Err(error);
         }
         Ok(folder)
+    }
+
+    fn share_folder(&self, folder: &Folder) -> io::Result<()> {
+        // Android gives the files inside the right group through the set-group-ID bit.
+        let special = mode_of(folder)? & Mode::from_raw_mode(0o7000);
+        fchmod(folder, special | Mode::from_raw_mode(0o777))?;
+        (self.before)(Step::Check)?;
+        require_shared(folder)
     }
 
     /// Replaces `to` if it exists.
@@ -132,6 +148,22 @@ impl Disk<'_> {
     pub fn remove_empty_folder(&self, folder: &Folder, name: &[u8]) -> io::Result<()> {
         (self.before)(Step::Remove)?;
         Ok(unlinkat(folder, name, AtFlags::REMOVEDIR)?)
+    }
+}
+
+fn mode_of(file: impl AsFd) -> io::Result<Mode> {
+    Ok(Mode::from_raw_mode(fstat(file)?.st_mode))
+}
+
+/// Some storages accept a change of mode and ignore it, and then the game could not
+/// open the save.
+fn require_shared(file: impl AsFd) -> io::Result<()> {
+    if mode_of(file)?.contains(Mode::from_raw_mode(0o666)) {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "the storage did not open it to every user",
+        ))
     }
 }
 

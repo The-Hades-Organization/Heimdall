@@ -190,6 +190,16 @@ impl Refusal {
         }
     }
 
+    /// Whether the save is surely as it was before the installation was asked for.
+    pub fn keeps_the_save(&self) -> bool {
+        match self {
+            Self::Failed(failure) => failure.keeps_the_save(),
+            Self::IncompleteSave | Self::MissingParcel | Self::DamagedParcel | Self::OtherSave => {
+                true
+            }
+        }
+    }
+
     pub fn message_for_install(&self) -> String {
         match self {
             Self::MissingParcel => "O save recebido não está mais no celular. Nada foi alterado. \
@@ -200,7 +210,19 @@ impl Refusal {
                 .into(),
             Self::IncompleteSave
             | Self::DamagedParcel
-            | Self::Failed(Failure::DamagedBackup | Failure::UnknownBackup) => DAMAGED.into(),
+            | Self::Failed(
+                Failure::DamagedBackup | Failure::UnknownBackup | Failure::IncompleteBackup,
+            ) => DAMAGED.into(),
+            Self::Failed(Failure::NamesCollide) => {
+                "O save recebido e o atual têm arquivos com o mesmo nome, mudando só maiúsculas e \
+                 minúsculas. Nada foi alterado."
+                    .into()
+            }
+            Self::Failed(Failure::Pending(game, _)) => format!(
+                "Uma cópia anterior do {} não terminou, e o save pode estar incompleto. Não abra o \
+                 jogo. Sincronize de novo.",
+                game.name()
+            ),
             Self::Failed(Failure::SaveChanged) => {
                 "O save que seria substituído mudou depois da comparação. Nada foi alterado. Feche \
                  o jogo e sincronize de novo."
@@ -216,7 +238,7 @@ impl Refusal {
                 has_backup: true,
             }) => format!(
                 "A cópia falhou no meio, e o save pode estar incompleto. Não abra o {}. A versão \
-                 anterior é o backup mais recente desse save: restaure-a.",
+                 anterior está na lista de backups: restaure-a.",
                 game.name()
             ),
             Self::Failed(Failure::NotUndone {

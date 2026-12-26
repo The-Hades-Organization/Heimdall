@@ -12,15 +12,31 @@ pub struct Bridge<R: Runtime> {
     _runtime: std::marker::PhantomData<fn() -> R>,
 }
 
+/// Both messages are ready for the person to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallError {
+    /// Kotlin said why it failed.
+    Refused(String),
+    /// No answer that makes sense, so the command may even have worked.
+    NoAnswer(String),
+}
+
+impl From<CallError> for String {
+    fn from(error: CallError) -> Self {
+        match error {
+            CallError::Refused(message) | CallError::NoAnswer(message) => message,
+        }
+    }
+}
+
 impl<R: Runtime> Bridge<R> {
-    /// Calls a `@Command` method of `BridgePlugin.kt`. The error is ready for
-    /// the person to read.
+    /// Calls a `@Command` method of `BridgePlugin.kt`.
     #[cfg(target_os = "android")]
     pub async fn call<T: DeserializeOwned>(
         &self,
         command: &str,
         payload: impl Serialize,
-    ) -> Result<T, String> {
+    ) -> Result<T, CallError> {
         self.plugin
             .run_mobile_plugin_async(command, payload)
             .await
@@ -33,23 +49,27 @@ impl<R: Runtime> Bridge<R> {
         &self,
         command: &str,
         _payload: impl Serialize,
-    ) -> Result<T, String> {
-        Err(format!("{command}: só existe no Android"))
+    ) -> Result<T, CallError> {
+        Err(CallError::Refused(format!(
+            "{command}: só existe no Android"
+        )))
     }
 }
 
 /// Kotlin already sends messages meant for the person; the rest goes to the log.
 #[cfg(target_os = "android")]
-fn explain(command: &str, error: tauri::plugin::mobile::PluginInvokeError) -> String {
+fn explain(command: &str, error: tauri::plugin::mobile::PluginInvokeError) -> CallError {
     use tauri::plugin::mobile::PluginInvokeError::InvokeRejected;
 
     if let InvokeRejected(rejection) = &error
         && let Some(message) = &rejection.message
     {
-        return message.clone();
+        return CallError::Refused(message.clone());
     }
     eprintln!("bridge: {command}: {error}");
-    "O Heimdall não conseguiu falar com o Android. Feche o app, abra de novo e repita.".into()
+    CallError::NoAnswer(
+        "O Heimdall não conseguiu falar com o Android. Feche o app, abra de novo e repita.".into(),
+    )
 }
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {

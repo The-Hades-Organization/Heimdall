@@ -284,13 +284,18 @@ pub async fn compare() -> Result<Plan, String> {
         id: "plan".into(),
         peer: the_peer(),
         comparisons: comparisons(&scene),
+        unread_there: if scene == "sync-unread" {
+            vec![Game::Terraria]
+        } else {
+            vec![]
+        },
     })
 }
 
 fn comparisons(scene: &str) -> Vec<Comparison> {
     let saves: Vec<Save> = snapshot().games.into_iter().flat_map(|g| g.saves).collect();
     let after_sync = SYNCS.get() > 0;
-    let all_same = after_sync || matches!(scene, "sync-same" | "sync-sheet-same");
+    let all_same = after_sync || matches!(scene, "sync-same" | "sync-sheet-same" | "sync-unread");
     let mut comparisons: Vec<Comparison> = saves
         .iter()
         .map(|save| {

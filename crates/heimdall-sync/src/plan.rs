@@ -138,6 +138,7 @@ mod tests {
         View::new(Catalog {
             versions: print.map(|print| version(ID, print)).into_iter().collect(),
             complete: complete.then_some(Game::Terraria).into_iter().collect(),
+            unread: vec![],
         })
     }
 
@@ -266,6 +267,7 @@ mod tests {
         let there = View::new(Catalog {
             versions: vec![version("terraria/Players/bob.plr", "b")],
             complete: vec![],
+            unread: vec![],
         });
         let plan = compare(&here, &there, &Records::new());
         assert_eq!(plan[0].verdict, Verdict::Blocked(Obstacle::UnreadableThere));

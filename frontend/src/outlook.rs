@@ -501,7 +501,12 @@ impl Outlook {
         } else {
             BadgeTone::Moving
         };
-        let all_same = badges.iter().all(|b| b.text == "Igual");
+        let unread = self.plan().is_some_and(|plan| {
+            saves
+                .first()
+                .is_some_and(|save| plan.unread_there.contains(&save.game))
+        });
+        let all_same = !unread && badges.iter().all(|b| b.text == "Igual");
         Some(match parts.is_empty() {
             true if all_same => (tone, "Tudo igual".into()),
             true => (tone, text::saves(saves.len())),
@@ -641,6 +646,16 @@ impl Outlook {
         if !all_read {
             return base;
         }
+        if let Some(game) = plan.unread_there.first() {
+            let peer = &self.peer;
+            return Panel::new(Tone::Attention, format!("Não deu para ver tudo no {peer}"))
+                .with_support(format!(
+                    "Pode haver outros saves do {} nele. Reinicie o Shizuku no {peer} e verifique \
+                     de novo.",
+                    game.name()
+                ))
+                .with_actions(PanelAction::Verify, None);
+        }
         if plan.comparisons.is_empty() {
             return Panel::new(Tone::Neutral, "Nenhum save nos dois celulares")
                 .with_actions(PanelAction::Verify, None);
@@ -758,6 +773,7 @@ impl Outlook {
                 .is_some_and(|c| destination(c, *direction).is_some())
         });
         let everything = all_read
+            && plan.unread_there.is_empty()
             && plan
                 .comparisons
                 .iter()

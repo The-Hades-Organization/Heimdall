@@ -3,7 +3,9 @@
 
 use std::collections::BTreeSet;
 
-use heimdall_types::{Action, Backups, Catalog, Game, Parcel, Reply, Restored, Snapshot};
+use heimdall_types::{
+    Action, Backups, Catalog, Game, Parcel, Reply, RestoreFailure, Restored, Snapshot,
+};
 
 const MANIFEST: &str = include_str!("../../heimdall-bridge/android/src/main/AndroidManifest.xml");
 const STYLE: &str = include_str!("../../../frontend/style.css");
@@ -290,4 +292,30 @@ fn reply_from_the_privileged_process_has_a_fixed_shape() {
     let parcel: Reply<Parcel> =
         serde_json::from_str(r#"{"ok":{"id":"a","fingerprint":"b","size":1}}"#).unwrap();
     assert!(matches!(parcel, Reply::Ok(it) if it.id == "a" && it.size == 1));
+}
+
+#[test]
+fn an_uncertain_restore_has_one_shape_everywhere() {
+    let unsure: Reply<Restored> = serde_json::from_str(r#"{"unsure":"reason"}"#).unwrap();
+    assert_eq!(unsure, Reply::Unsure("reason".into()));
+    assert!(ACCESS.contains(r#"JSObject().put("unsure", "#));
+    for (failure, json) in [
+        (
+            RestoreFailure::Unchanged("reason".into()),
+            r#"{"unchanged":"reason"}"#,
+        ),
+        (
+            RestoreFailure::Unsure("reason".into()),
+            r#"{"unsure":"reason"}"#,
+        ),
+    ] {
+        assert_eq!(serde_json::to_string(&failure).unwrap(), json);
+    }
+}
+
+#[test]
+fn a_list_saved_by_an_older_version_still_opens() {
+    let json = r#"{"games":[{"game":"terraria","folder":"read","saves":[]}]}"#;
+    let snapshot: Snapshot = serde_json::from_str(json).unwrap();
+    assert!(!snapshot.games[0].interrupted);
 }

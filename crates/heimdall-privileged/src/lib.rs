@@ -12,7 +12,7 @@ use std::panic::{UnwindSafe, catch_unwind};
 use std::path::Path;
 
 use heimdall_core::{backup, saves, transfer};
-use heimdall_types::{Catalog, Parcel, Reply, Restored};
+use heimdall_types::{Catalog, Game, Parcel, Reply, RestoreFailure, Restored, Snapshot};
 use jni::JNIEnv;
 use jni::objects::{JClass, JString};
 use jni::sys::jstring;
@@ -31,11 +31,14 @@ const RESTORE_LOCK: &str = "dev.hades.heimdall.restore";
 
 /// What to say when the core gives no answer that can be delivered.
 struct Failures {
+    /// Whether the saves may have changed by then.
+    as_reply: fn(String) -> Reply<()>,
     too_large: &'static str,
     internal: &'static str,
 }
 
 const READ_SAVES: Failures = Failures {
+    as_reply: Reply::Error,
     too_large: "Há saves demais para esta versão do Heimdall mostrar de uma vez. \
          Nada foi alterado. Atualize o Heimdall e tente de novo.",
     internal: "O Heimdall falhou ao ler os saves. Nada foi alterado. \
@@ -43,6 +46,7 @@ const READ_SAVES: Failures = Failures {
 };
 
 const LIST_BACKUPS: Failures = Failures {
+    as_reply: Reply::Error,
     too_large: "Há backups demais para esta versão do Heimdall mostrar de uma vez. \
          Nada foi alterado. Atualize o Heimdall e tente de novo.",
     internal: "O Heimdall falhou ao ler os backups. Nada foi alterado. \
@@ -51,6 +55,7 @@ const LIST_BACKUPS: Failures = Failures {
 
 /// The failure may come after the save was replaced, so neither text denies it.
 const RESTORE: Failures = Failures {
+    as_reply: Reply::Unsure,
     too_large: RESTORE_UNCONFIRMED,
     internal: RESTORE_UNCONFIRMED,
 };
@@ -58,6 +63,7 @@ const RESTORE_UNCONFIRMED: &str = "O Heimdall falhou durante a restauração e n
      terminou. Confira o save na lista antes de abrir o jogo.";
 
 const CATALOG: Failures = Failures {
+    as_reply: Reply::Error,
     too_large: "Há saves demais para esta versão do Heimdall comparar de uma vez. \
          Atualize o Heimdall nos dois celulares e tente de novo.",
     internal: "O Heimdall falhou ao comparar os saves. \
@@ -65,6 +71,7 @@ const CATALOG: Failures = Failures {
 };
 
 const STAGE: Failures = Failures {
+    as_reply: Reply::Error,
     too_large: STAGE_FAILED,
     internal: STAGE_FAILED,
 };
@@ -73,6 +80,7 @@ const STAGE_FAILED: &str = "O Heimdall falhou ao preparar o envio do save. \
 
 /// As in [`RESTORE`], the save may already have been replaced.
 const INSTALL: Failures = Failures {
+    as_reply: Reply::Unsure,
     too_large: INSTALL_UNCONFIRMED,
     internal: INSTALL_UNCONFIRMED,
 };
@@ -99,8 +107,7 @@ pub extern "system" fn Java_dev_hades_heimdall_bridge_PrivilegedCore_read<'l>(
 ) -> jstring {
     let json = reply(&READ_SAVES, || {
         let root = Path::new(saves::ROOT);
-        recover(RESTORE_LOCK, root, Path::new(backup::STORE));
-        Ok(saves::read(root))
+        Reply::Ok(read(RESTORE_LOCK, root, Path::new(backup::STORE)))
     });
     into_java(&env, json)
 }
@@ -114,7 +121,7 @@ pub extern "system" fn Java_dev_hades_heimdall_bridge_PrivilegedCore_backups<'l>
     let json = reply(&LIST_BACKUPS, || {
         let store = Path::new(backup::STORE);
         recover(RESTORE_LOCK, Path::new(saves::ROOT), store);
-        backup::list(store)
+        backup::list(store).into()
     });
     into_java(&env, json)
 }
@@ -127,15 +134,27 @@ pub extern "system" fn Java_dev_hades_heimdall_bridge_PrivilegedCore_restore<'l>
     backup_id: JString<'l>,
 ) -> jstring {
     let id = env.get_string(&backup_id).map(String::from).ok();
-    let json = reply(&RESTORE, || restore(id.as_deref()));
+    let json = reply(&RESTORE, || restore(id.as_deref()).into());
     into_java(&env, json)
 }
 
-fn restore(id: Option<&str>) -> Result<Restored, String> {
-    let id = id.filter(|id| is_plausible(id)).ok_or(INVALID_ID)?;
+fn restore(id: Option<&str>) -> Result<Restored, RestoreFailure> {
+    let id = id
+        .filter(|id| is_plausible(id))
+        .ok_or_else(|| RestoreFailure::Unchanged(INVALID_ID.into()))?;
     alone(RESTORE_LOCK, || {
         backup::restore(Path::new(saves::ROOT), Path::new(backup::STORE), id)
     })
+    .map_err(Refused::into_failure)?
+}
+
+fn read(lock: &str, root: &Path, store: &Path) -> Snapshot {
+    let interrupted = recover(lock, root, store);
+    let mut snapshot = saves::read(root);
+    for game in &mut snapshot.games {
+        game.interrupted = interrupted.contains(&game.game);
+    }
+    snapshot
 }
 
 /// `PrivilegedCore.catalog(): String?`
@@ -147,7 +166,7 @@ pub extern "system" fn Java_dev_hades_heimdall_bridge_PrivilegedCore_catalog<'l>
     let json = reply(&CATALOG, || {
         let store = Path::new(backup::STORE);
         recover(RESTORE_LOCK, Path::new(saves::ROOT), store);
-        Ok(catalog(Path::new(saves::ROOT), store))
+        Reply::Ok(catalog(Path::new(saves::ROOT), store))
     });
     into_java(&env, json)
 }
@@ -160,7 +179,7 @@ pub extern "system" fn Java_dev_hades_heimdall_bridge_PrivilegedCore_stage<'l>(
     save_id: JString<'l>,
 ) -> jstring {
     let id = env.get_string(&save_id).map(String::from).ok();
-    let json = reply(&STAGE, || stage(id.as_deref()));
+    let json = reply(&STAGE, || stage(id.as_deref()).into());
     into_java(&env, json)
 }
 
@@ -177,7 +196,7 @@ pub extern "system" fn Java_dev_hades_heimdall_bridge_PrivilegedCore_install<'l>
     let id = env.get_string(&parcel_id).map(String::from).ok();
     let expected = env.get_string(&expected).map(String::from).ok();
     let json = reply(&INSTALL, || {
-        install(save_id.as_deref(), id.as_deref(), expected.as_deref())
+        install(save_id.as_deref(), id.as_deref(), expected.as_deref()).into()
     });
     into_java(&env, json)
 }
@@ -200,6 +219,10 @@ fn stage(id: Option<&str>) -> Result<Parcel, String> {
         backup::settle(root, Path::new(backup::STORE), id)?;
         transfer::stage(root, Path::new(transfer::OUTBOX), id)
     })
+    .map_err(|refused| match refused {
+        Refused::Taken => ALREADY_RUNNING,
+        Refused::Failed => LOCK_FAILED,
+    })?
 }
 
 /// `expected` is empty for no save. One that did not arrive is not the same.
@@ -207,10 +230,15 @@ fn install(
     save_id: Option<&str>,
     id: Option<&str>,
     expected: Option<&str>,
-) -> Result<Restored, String> {
-    let save_id = save_id.filter(|id| is_plausible(id)).ok_or(INVALID_SAVE)?;
-    let id = id.filter(|id| is_plausible(id)).ok_or(INVALID_PARCEL)?;
-    let expected = expected.ok_or(INVALID_PARCEL)?;
+) -> Result<Restored, RestoreFailure> {
+    let unchanged = |message: &str| RestoreFailure::Unchanged(message.into());
+    let save_id = save_id
+        .filter(|id| is_plausible(id))
+        .ok_or_else(|| unchanged(INVALID_SAVE))?;
+    let id = id
+        .filter(|id| is_plausible(id))
+        .ok_or_else(|| unchanged(INVALID_PARCEL))?;
+    let expected = expected.ok_or_else(|| unchanged(INVALID_PARCEL))?;
     alone(RESTORE_LOCK, || {
         transfer::install(
             Path::new(saves::ROOT),
@@ -221,15 +249,23 @@ fn install(
             Some(expected).filter(|expected| !expected.is_empty()),
         )
     })
+    .map_err(Refused::into_failure)?
 }
 
 /// A restore killed halfway can leave a save in pieces, and the person may open
-/// the game next. Failing, or finding a restore under way, never stops the caller.
-fn recover(lock: &str, root: &Path, store: &Path) {
+/// the game next. Returns the games where one is still pending. Failing, or finding
+/// a restore under way, never stops the caller.
+fn recover(lock: &str, root: &Path, store: &Path) -> Vec<Game> {
     match catch_unwind(|| alone(lock, || backup::recover(root, store))) {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => eprintln!("recover: {error}"),
-        Err(_) => eprintln!("recover: panicked"),
+        Ok(Ok(Ok(())) | Err(_)) => Vec::new(),
+        Ok(Ok(Err(unrecovered))) => {
+            eprintln!("recover: {}", unrecovered.reason);
+            unrecovered.games
+        }
+        Err(_) => {
+            eprintln!("recover: panicked");
+            Vec::new()
+        }
     }
 }
 
@@ -237,18 +273,36 @@ fn is_plausible(id: &str) -> bool {
     (1..=MAX_ID_BYTES).contains(&id.len())
 }
 
+/// Why [`alone`] did not run the work.
+#[derive(Debug, PartialEq)]
+enum Refused {
+    Taken,
+    Failed,
+}
+
+impl Refused {
+    /// For work that replaces a save.
+    fn into_failure(self) -> RestoreFailure {
+        match self {
+            // The one under way may be of this same save.
+            Self::Taken => RestoreFailure::Unsure(ALREADY_RUNNING.into()),
+            Self::Failed => RestoreFailure::Unchanged(LOCK_FAILED.into()),
+        }
+    }
+}
+
 /// Runs `work` unless another process is doing it. The work outlives the app
 /// that asked for it, so a reopened app can ask for more meanwhile. The
 /// system frees the socket when its owner ends, however that happens.
-fn alone<T>(lock: &str, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+fn alone<T>(lock: &str, work: impl FnOnce() -> T) -> Result<T, Refused> {
     let held =
         SocketAddr::from_abstract_name(lock).and_then(|address| UnixListener::bind_addr(&address));
     match held {
-        Ok(_held) => work(),
-        Err(error) if error.kind() == ErrorKind::AddrInUse => Err(ALREADY_RUNNING.into()),
+        Ok(_held) => Ok(work()),
+        Err(error) if error.kind() == ErrorKind::AddrInUse => Err(Refused::Taken),
         Err(error) => {
             eprintln!("lock: {error}");
-            Err(LOCK_FAILED.into())
+            Err(Refused::Failed)
         }
     }
 }
@@ -261,24 +315,26 @@ fn into_java(env: &JNIEnv, json: String) -> jstring {
 /// No panic may cross the JNI boundary.
 fn reply<T: Serialize>(
     failures: &Failures,
-    work: impl FnOnce() -> Result<T, String> + UnwindSafe,
+    work: impl FnOnce() -> Reply<T> + UnwindSafe,
 ) -> String {
-    let json = catch_unwind(|| serde_json::to_string(&work().map_or_else(Reply::Error, Reply::Ok)));
+    let json = catch_unwind(|| serde_json::to_string(&work()));
     match json {
         Ok(Ok(json)) => {
             let json = escape_beyond_bmp(&json);
             if json.encode_utf16().count() * size_of::<u16>() > BINDER_LIMIT {
-                error(failures.too_large)
+                failures.reply(failures.too_large)
             } else {
                 json
             }
         }
-        Ok(Err(_)) | Err(_) => error(failures.internal),
+        Ok(Err(_)) | Err(_) => failures.reply(failures.internal),
     }
 }
 
-fn error(message: &str) -> String {
-    serde_json::json!({ "error": message }).to_string()
+impl Failures {
+    fn reply(&self, message: &str) -> String {
+        serde_json::json!((self.as_reply)(message.into())).to_string()
+    }
 }
 
 /// Java hands emoji to Tauri in modified UTF-8, which is not valid UTF-8 and
@@ -309,6 +365,7 @@ mod tests {
             games: vec![GameSaves {
                 game: Game::Terraria,
                 folder: FolderState::Read,
+                interrupted: false,
                 saves: vec![Save {
                     id: "terraria/Worlds/x.wld".into(),
                     game: Game::Terraria,
@@ -331,14 +388,17 @@ mod tests {
     fn snapshot_arrives_whole() {
         let original = snapshot("Zoë's island");
         let copy = original.clone();
-        assert_eq!(parse(&reply(&READ_SAVES, || Ok(copy))), Reply::Ok(original));
+        assert_eq!(
+            parse(&reply(&READ_SAVES, || Reply::Ok(copy))),
+            Reply::Ok(original)
+        );
     }
 
     #[test]
     fn emoji_in_a_name_is_escaped_and_round_trips() {
         let original = snapshot("World 🌳");
         let copy = original.clone();
-        let json = reply(&READ_SAVES, || Ok(copy));
+        let json = reply(&READ_SAVES, || Reply::Ok(copy));
         assert!(json.chars().all(|c| c.len_utf16() == 1));
         assert_eq!(parse(&json), Reply::Ok(original));
     }
@@ -351,22 +411,24 @@ mod tests {
 
     #[test]
     fn limit_counts_utf16_bytes() {
-        let overhead = reply(&READ_SAVES, || Ok(snapshot("")))
+        let overhead = reply(&READ_SAVES, || Reply::Ok(snapshot("")))
             .encode_utf16()
             .count();
         let room = BINDER_LIMIT / size_of::<u16>() - overhead;
         // Same size in UTF-16, different sizes in UTF-8.
         for letter in ["a", "é"] {
-            let at_limit = reply(&READ_SAVES, || Ok(snapshot(&letter.repeat(room))));
+            let at_limit = reply(&READ_SAVES, || Reply::Ok(snapshot(&letter.repeat(room))));
             assert!(matches!(parse(&at_limit), Reply::Ok(_)));
-            let above = reply(&READ_SAVES, || Ok(snapshot(&letter.repeat(room + 1))));
+            let above = reply(&READ_SAVES, || {
+                Reply::Ok(snapshot(&letter.repeat(room + 1)))
+            });
             assert_eq!(parse(&above), Reply::Error(READ_SAVES.too_large.into()));
         }
     }
 
     #[test]
     fn emoji_in_an_error_from_the_core_is_escaped_too() {
-        let json = reply::<Snapshot>(&LIST_BACKUPS, || Err("World 🌳".into()));
+        let json = reply::<Snapshot>(&LIST_BACKUPS, || Reply::Error("World 🌳".into()));
         assert!(json.chars().all(|c| c.len_utf16() == 1));
         assert_eq!(parse(&json), Reply::Error("World 🌳".into()));
     }
@@ -374,7 +436,7 @@ mod tests {
     #[test]
     fn a_failed_install_never_says_nothing_changed() {
         let json = reply::<Restored>(&INSTALL, || panic!("test"));
-        assert_eq!(json, error(INSTALL_UNCONFIRMED));
+        assert_eq!(json, INSTALL.reply(INSTALL_UNCONFIRMED));
         for text in [INSTALL.internal, INSTALL.too_large] {
             assert!(!text.contains("Nada foi alterado"));
         }
@@ -411,7 +473,11 @@ mod tests {
     #[test]
     fn a_failed_restore_never_says_nothing_changed() {
         let json = reply::<Restored>(&RESTORE, || panic!("test"));
-        assert_eq!(json, error(RESTORE_UNCONFIRMED));
+        let parsed: Reply<Restored> = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, Reply::Unsure(RESTORE_UNCONFIRMED.into()));
+        let replaced = Some("a".repeat(BINDER_LIMIT));
+        let json = reply(&RESTORE, || Reply::Ok(Restored { replaced }));
+        assert_eq!(json, RESTORE.reply(RESTORE_UNCONFIRMED));
         for text in [RESTORE.internal, RESTORE.too_large] {
             assert!(!text.contains("Nada foi alterado"));
         }
@@ -419,10 +485,11 @@ mod tests {
 
     #[test]
     fn ids_of_absurd_size_are_refused() {
-        assert_eq!(restore(None), Err(INVALID_ID.into()));
-        assert_eq!(restore(Some("")), Err(INVALID_ID.into()));
+        let refused = Err(RestoreFailure::Unchanged(INVALID_ID.into()));
+        assert_eq!(restore(None), refused);
+        assert_eq!(restore(Some("")), refused);
         let above = "a".repeat(MAX_ID_BYTES + 1);
-        assert_eq!(restore(Some(&above)), Err(INVALID_ID.into()));
+        assert_eq!(restore(Some(&above)), refused);
         assert!(is_plausible(&above[1..]));
         assert_eq!(stage(None), Err(INVALID_SAVE.into()));
         assert_eq!(stage(Some(&above)), Err(INVALID_SAVE.into()));
@@ -433,7 +500,8 @@ mod tests {
             (None, Some("1"), Some(""), INVALID_SAVE),
             (Some(above.as_str()), Some("1"), Some(""), INVALID_SAVE),
         ] {
-            assert_eq!(install(save, parcel, expected), Err(message.into()));
+            let refused = Err(RestoreFailure::Unchanged(message.into()));
+            assert_eq!(install(save, parcel, expected), refused);
         }
     }
 
@@ -444,13 +512,9 @@ mod tests {
     #[test]
     fn a_second_restore_is_refused_until_the_first_ends() {
         let lock = lock_name("second");
-        let inner = alone(&lock, || {
-            Ok(alone(&lock, || -> Result<(), String> {
-                panic!("ran together")
-            }))
-        });
-        assert_eq!(inner, Ok(Err(ALREADY_RUNNING.into())));
-        assert_eq!(alone(&lock, || Ok(7)), Ok(7));
+        let inner = alone(&lock, || alone(&lock, || panic!("ran together")));
+        assert_eq!(inner, Ok(Err::<(), _>(Refused::Taken)));
+        assert_eq!(alone(&lock, || 7), Ok(7));
     }
 
     #[test]
@@ -464,11 +528,7 @@ mod tests {
         std::fs::write(&journal, "{}").unwrap();
 
         let lock = lock_name("recover");
-        alone(&lock, || {
-            recover(&lock, &folder, &store);
-            Ok(())
-        })
-        .unwrap();
+        alone(&lock, || recover(&lock, &folder, &store)).unwrap();
         let skipped = journal.exists();
         recover(&lock, &folder, &store);
         let ran = !journal.exists();
@@ -477,10 +537,36 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_still_pending_reaches_the_list() {
+        let target = std::env::current_exe().unwrap();
+        let folder = target.ancestors().nth(3).unwrap().join("tmp");
+        let root = folder.join(lock_name("pending"));
+        let store = root.join("backups");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::create_dir_all(root.join("com.and.games505.TerrariaPaid/Players")).unwrap();
+        // Half done, and without the old version of the map to go back to.
+        let journal = r#"{"version":1,"saveId":"terraria/Players/ada.plr","makesFolder":false,
+            "changes":[{"part":{"map":"a.map"},"old":{"size":1,"sha256":""},"new":null},
+                {"part":"main","old":null,"new":{"size":1,"sha256":""}}]}"#;
+        std::fs::write(store.join(".pending-terraria"), journal).unwrap();
+
+        let lock = lock_name("pending");
+        let interrupted = || {
+            let games = read(&lock, &root, &store).games;
+            games.into_iter().map(|g| (g.game, g.interrupted)).collect()
+        };
+        let under_way: Vec<_> = alone(&lock, interrupted).unwrap();
+        let pending: Vec<_> = interrupted();
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(under_way, [(Game::Stardew, false), (Game::Terraria, false)]);
+        assert_eq!(pending, [(Game::Stardew, false), (Game::Terraria, true)]);
+    }
+
+    #[test]
     fn a_panic_releases_the_lock() {
         let lock = lock_name("panic");
         let failed = catch_unwind(|| alone::<()>(&lock, || panic!("test")));
         assert!(failed.is_err());
-        assert_eq!(alone(&lock, || Ok(7)), Ok(7));
+        assert_eq!(alone(&lock, || 7), Ok(7));
     }
 }

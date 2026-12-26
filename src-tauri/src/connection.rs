@@ -70,7 +70,7 @@ impl Reception for OnTheNetwork<'_> {
         }
         let bridge = self.app.state::<Bridge<Wry>>();
         if let Err(error) = bridge.call::<()>("stopNetwork", ()).await {
-            eprintln!("link: stop: {error}");
+            eprintln!("link: stop: {error:?}");
         }
     }
 }
@@ -98,9 +98,8 @@ pub fn on_window_event(window: &Window, event: &WindowEvent) {
 /// From Android 17 on, the person has to allow it. Asked only when they want to
 /// reach the other phone, never on opening the app.
 async fn allow_local_network(app: &AppHandle) -> Result<()> {
-    app.state::<Bridge<Wry>>()
-        .call("allowLocalNetwork", ())
-        .await
+    let bridge = app.state::<Bridge<Wry>>();
+    Ok(bridge.call("allowLocalNetwork", ()).await?)
 }
 
 /// The last state emitted, for an interface that was not there to hear it.

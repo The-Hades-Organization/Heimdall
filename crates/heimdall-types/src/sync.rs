@@ -22,6 +22,8 @@ pub struct Catalog {
     /// Games whose saves were all listed. In any other, a save that is not in
     /// `versions` may still exist, and nothing can be installed.
     pub complete: Vec<Game>,
+    /// Games with a folder that is there but could not be read whole.
+    pub unread: Vec<Game>,
 }
 
 /// A save copied out of the game's folder, waiting to be sent.
@@ -116,6 +118,9 @@ pub struct Plan {
     pub id: String,
     pub peer: Peer,
     pub comparisons: Vec<Comparison>,
+    /// Games that may have more saves on the other phone, which could not read them.
+    #[serde(default)]
+    pub unread_there: Vec<Game>,
 }
 
 /// The answer to one `Verdict::Ask`.

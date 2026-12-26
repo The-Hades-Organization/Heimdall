@@ -724,3 +724,14 @@ fn the_catalog_tells_which_games_were_read_and_what_was_not() {
     let nothing = transfer::catalog(&phone.root.join("nowhere"));
     assert_eq!(nothing, heimdall_types::Catalog::default());
 }
+
+#[test]
+fn a_folder_that_cannot_be_read_is_not_taken_for_a_missing_one() {
+    let phone = Phone::new("parcel-unread");
+    fs::remove_dir_all(phone.root.join(WORLDS)).unwrap();
+    fs::remove_dir_all(phone.root.join(FARMS)).unwrap();
+    phone.write(WORLDS, "not a folder");
+    let catalog = crate::transfer::catalog(&phone.data);
+    assert_eq!(catalog.unread, [Game::Terraria]);
+    assert_eq!(catalog.complete, []);
+}

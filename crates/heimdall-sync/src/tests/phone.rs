@@ -223,6 +223,7 @@ impl Phone for FakePhone {
         let complete = Game::ALL.into_iter();
         Ok(Catalog {
             versions: versions.collect(),
+            unread: vec![],
             complete: complete
                 .filter(|game| !android.missing.contains(game))
                 .collect(),

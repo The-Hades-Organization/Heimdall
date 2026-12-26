@@ -10,7 +10,7 @@ use crate::clock;
 use crate::home::BACKUPS_BUTTON;
 use crate::icons::{Icon, draw};
 use crate::panel::{self, Failure, PanelAction, SHIZUKU_STOPPED};
-use crate::problem::{Problem, ProblemCard};
+use crate::problem::{Problem, ProblemCard, warning_badge};
 use crate::restore::Request;
 use crate::text::{self, Current};
 
@@ -207,7 +207,7 @@ pub fn BackupsScreen(
                         }
                     />
                     <p class="closing-note body-medium">
-                        "O Heimdall guarda uma cópia antes de restaurar. Ficam os 10 backups mais recentes de cada save."
+                        "O Heimdall guarda uma cópia antes de substituir um save. Ficam os 10 backups mais recentes de cada save."
                     </p>
                 </Show>
             </div>
@@ -262,6 +262,7 @@ fn SaveBackups(initial: Group, list: Memo<Option<Vec<Group>>>, is_target: bool) 
 #[component]
 fn BackupRow(backup: Backup, group: Memo<Group>) -> impl IntoView {
     let app = expect_context::<App>();
+    let warning = backup.save.warning;
     let backup = StoredValue::new(backup);
     let row = Memo::new(move |_| {
         let now = clock::moment(app.now.get());
@@ -293,6 +294,7 @@ fn BackupRow(backup: Backup, group: Memo<Group>) -> impl IntoView {
                 <span class="text">
                     <span class="body-large name">{move || row.with(|r| r.0.clone())}</span>
                     <span class="support body-medium tabular">{move || row.with(|r| r.1.clone())}</span>
+                    {warning.map(warning_badge)}
                 </span>
                 <span class="restore label-large">{draw(Icon::Restore)} "Restaurar"</span>
             </button>
@@ -337,6 +339,7 @@ mod tests {
             games: vec![GameSaves {
                 game: Game::Terraria,
                 folder,
+                interrupted: false,
                 saves,
             }],
         }

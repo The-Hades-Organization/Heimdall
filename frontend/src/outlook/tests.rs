@@ -42,6 +42,7 @@ fn plan(comparisons: Vec<Comparison>) -> Plan {
             name: "Moto".into(),
         },
         comparisons,
+        unread_there: vec![],
     }
 }
 
@@ -180,6 +181,16 @@ fn equal_is_only_said_when_every_folder_was_read() {
     assert_eq!(panel(&outlook).title, "Tudo igual nos dois");
     let base = Panel::new(Tone::Attention, "base");
     assert_eq!(outlook.panel(base, true, false).title, "base");
+}
+
+#[test]
+fn equal_is_not_said_when_the_other_phone_could_not_read_a_folder() {
+    let mut outlook = planned(vec![compared("a", Verdict::Same)]);
+    let Phase::Planned(plan) = &mut outlook.phase else {
+        panic!("not planned")
+    };
+    plan.unread_there = vec![Game::Terraria];
+    assert_eq!(panel(&outlook).title, "Não deu para ver tudo no Moto");
 }
 
 #[test]

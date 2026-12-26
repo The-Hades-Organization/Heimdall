@@ -11,6 +11,7 @@ use crate::app::{App, Layer, Sheet, reduced_motion};
 use crate::icons::{Icon, draw};
 use crate::outlook::{BadgeTone, Mark};
 use crate::panel::{self, Failure, Group, Panel, PanelAction, Progress, Shape, Tone};
+use crate::problem::warning_badge;
 use crate::{bridge, clock, text};
 
 /// Takes focus back when the Backups screen closes.
@@ -241,13 +242,7 @@ fn SaveRow(initial: Save, group: Memo<Group>) -> impl IntoView {
         let told = badge.with(|b| b.is_some_and(|b| b.tone == BadgeTone::Problem));
         save.with(|save| save.warning)
             .filter(|_| !told)
-            .map(|warning| {
-                view! {
-                    <span class="badge label-large problem">
-                        {draw(Icon::Error)} <span>{text::warning(warning).0}</span>
-                    </span>
-                }
-            })
+            .map(warning_badge)
     };
     let date = move || {
         if badge.with(|b| b.is_some_and(|b| !b.with_date)) {

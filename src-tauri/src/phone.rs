@@ -2,7 +2,7 @@
 
 use std::net::{IpAddr, SocketAddr};
 
-use heimdall_bridge::Bridge;
+use heimdall_bridge::{Bridge, CallError};
 use heimdall_sync::{Phone, Result};
 use heimdall_types::{Catalog, LINK_EVENT, LinkState, Parcel, Restored};
 use serde::Deserialize;
@@ -10,7 +10,7 @@ use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager, State, Wry};
 
 use crate::connection::Connection;
-use crate::{RawReply, UNREADABLE_LIST, parse_reply};
+use crate::{RawReply, parse_list, parse_or};
 
 const UNREADABLE_PARCEL: &str = "O Heimdall não entendeu a resposta ao preparar o save para envio. \
      Nada foi alterado. Atualize o app e tente de novo.";
@@ -55,13 +55,13 @@ impl Phone for AndroidPhone {
 
     async fn catalog(&self) -> Result<Catalog> {
         let raw: RawReply = self.bridge().call("catalog", ()).await?;
-        parse_reply(&raw.json, UNREADABLE_LIST)
+        parse_list(&raw.json)
     }
 
     async fn stage(&self, save_id: &str) -> Result<Parcel> {
         let payload = json!({ "id": save_id });
         let raw: RawReply = self.bridge().call("stage", payload).await?;
-        parse_reply(&raw.json, UNREADABLE_PARCEL)
+        parse_or(&raw.json, UNREADABLE_PARCEL)
     }
 
     async fn install(
@@ -72,13 +72,12 @@ impl Phone for AndroidPhone {
     ) -> Result<Restored> {
         let expected = expected.unwrap_or_default();
         let payload = json!({ "saveId": save_id, "id": parcel_id, "expected": expected });
-        let raw: RawReply = self.bridge().call("install", payload).await?;
-        parse_reply(&raw.json, UNREADABLE_INSTALL)
+        parse_installed(self.bridge().call("install", payload).await)
     }
 
     async fn announce(&self, id: &str, port: u16) -> Result<()> {
         let payload = json!({ "id": id, "port": port });
-        self.bridge().call("announce", payload).await
+        Ok(self.bridge().call("announce", payload).await?)
     }
 
     async fn find(&self, id: &str) -> Result<Vec<SocketAddr>> {
@@ -103,6 +102,16 @@ impl Phone for AndroidPhone {
     }
 }
 
+/// Without an answer the save may already have been replaced, which the message of the
+/// bridge does not say.
+fn parse_installed(raw: std::result::Result<RawReply, CallError>) -> Result<Restored> {
+    match raw {
+        Ok(raw) => parse_or(&raw.json, UNREADABLE_INSTALL),
+        Err(CallError::Refused(message)) => Err(message),
+        Err(CallError::NoAnswer(_)) => Err(UNREADABLE_INSTALL.into()),
+    }
+}
+
 /// One task applies every change, so that they reach Android in order.
 pub async fn keep_screen_on_while_copying(app: AppHandle) {
     let mut states = app.state::<Connection>().state().subscribe();
@@ -115,7 +124,7 @@ pub async fn keep_screen_on_while_copying(app: AppHandle) {
         is_on = on;
         let bridge = app.state::<Bridge<Wry>>();
         if let Err(error) = bridge.call::<()>("keepScreenOn", json!({ "on": on })).await {
-            eprintln!("link: screen: {error}");
+            eprintln!("link: screen: {error:?}");
         }
     }
 }
@@ -137,10 +146,16 @@ mod tests {
 
     #[test]
     fn an_install_without_a_clear_answer_is_uncertain() {
-        for json in [r#"{"unsure":"reason"}"#, r#"{"ok":{"replaced":"i"#] {
-            let reply = parse_reply::<Restored>(json, UNREADABLE_INSTALL);
-            assert_eq!(reply, Err(UNREADABLE_INSTALL.into()));
+        let raw = |json: &str| Ok(RawReply { json: json.into() });
+        let unclear = [
+            raw(r#"{"ok":{"replaced":"i"#),
+            Err(CallError::NoAnswer("reason".into())),
+        ];
+        for reply in unclear {
+            assert_eq!(parse_installed(reply), Err(UNREADABLE_INSTALL.into()));
         }
+        let told = parse_installed(raw(r#"{"unsure":"reason"}"#));
+        assert_eq!(told, Err("reason".into()));
         assert!(!UNREADABLE_INSTALL.contains("Nada foi alterado"));
     }
 }

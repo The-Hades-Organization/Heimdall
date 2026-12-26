@@ -35,7 +35,7 @@ impl From<CallError> for SyncFailure {
     fn from(error: CallError) -> Self {
         match error {
             CallError::TimedOut | CallError::Unexpected => Self::Unknown,
-            CallError::Said(_) | CallError::Outside => Self::Said(error.into()),
+            CallError::Refused(_) | CallError::Outside => Self::Said(error.into()),
         }
     }
 }
@@ -81,9 +81,10 @@ pub async fn cancel_link() {
     if !in_app() {
         return;
     }
-    if let Err(CallError::Said(reason)) = call::<()>("cancel_link", NoArgs {}, Some(QUICK_MS)).await
+    if let Err(CallError::Refused(reason)) =
+        call::<()>("cancel_link", NoArgs {}, Some(QUICK_MS)).await
     {
-        log("cancel_link", &reason.into());
+        log("cancel_link", &reason);
     }
 }
 

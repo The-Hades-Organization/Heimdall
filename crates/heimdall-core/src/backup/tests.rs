@@ -6,12 +6,12 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::{MetadataExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use heimdall_types::{Backup, Game, Restored, Warning};
+use heimdall_types::{Backup, Game, RestoreFailure, Restored, Warning};
 
 use super::disk::{Disk, Step};
 use super::failure::Failure;
@@ -295,10 +295,165 @@ fn a_damaged_save_can_be_backed_up_and_replaced() {
         .write(&format!("{FARMS}/Sun_1/SaveGameInfo"), "summary");
     let id = phone.create(FARM);
     fs::remove_file(phone.root.join(FARMS).join("Sun_1/Sun_1")).unwrap();
-    let replaced = phone.restore(&id).unwrap().replaced.unwrap();
-    let copy = phone.list().into_iter().find(|b| b.id == replaced).unwrap();
+    // There is no way back to a save without its main file.
+    assert_eq!(phone.restore(&id).unwrap().replaced, None);
+    let copy = phone.list().remove(0);
+    assert_ne!(copy.id, id);
     assert!(copy.save.warning.is_some_and(|w| w != Warning::Unreadable));
     assert_eq!(phone.files(FARMS)["Sun_1/Sun_1"], "main");
+}
+
+#[test]
+fn a_backup_without_the_main_file_is_kept_but_never_restored() {
+    let phone = Phone::new("backup-without-main");
+    phone.write(&format!("{FARMS}/Sun_1/SaveGameInfo"), "summary");
+    let id = phone.create(FARM);
+    phone.write(&format!("{FARMS}/Sun_1/Sun_1"), "main");
+    let before = phone.files("");
+    let untouched = |_| panic!("touched the disk");
+    let result = phone.vault(&untouched).restore(&id);
+    assert!(matches!(result, Err(Failure::IncompleteBackup)));
+    assert_eq!(phone.files(""), before);
+    assert_eq!(phone.ids(), [id]);
+}
+
+#[test]
+fn going_back_and_forth_keeps_every_other_version() {
+    let phone = Phone::new("backup-back-and-forth");
+    let main = format!("{WORLDS}/earth.wld");
+    let made: Vec<_> = (0..KEPT_PER_SAVE)
+        .map(|version| {
+            phone.write(&main, &format!("version {version}"));
+            phone.create(WORLD)
+        })
+        .collect();
+    let (oldest, newest) = (&made[0], &made[KEPT_PER_SAVE - 1]);
+    let ids = phone.ids();
+    for _ in 0..3 {
+        for (target, current, version) in [
+            (oldest, newest, "version 0"),
+            (newest, oldest, &format!("version {}", KEPT_PER_SAVE - 1)),
+        ] {
+            let replaced = phone.restore(target).unwrap().replaced;
+            assert_eq!(replaced.as_ref(), Some(current));
+            assert_eq!(phone.files(WORLDS)["earth.wld"], version);
+            assert_eq!(phone.ids(), ids);
+        }
+    }
+}
+
+#[test]
+fn restoring_the_version_in_place_still_makes_it_the_newest() {
+    let phone = Phone::new("backup-same-version");
+    phone.write(&format!("{WORLDS}/earth.wld"), "world");
+    let id = phone.create(WORLD);
+    let replaced = phone.restore(&id).unwrap().replaced;
+    assert_eq!(replaced.as_ref(), Some(&id));
+    let main = phone.metadata(&format!("{WORLDS}/earth.wld"));
+    assert_eq!(main.modified().unwrap(), now());
+    assert_eq!(phone.ids(), [id]);
+}
+
+#[test]
+fn a_corrupted_backup_does_not_stand_for_the_current_version() {
+    let phone = Phone::new("backup-reuse-corrupted");
+    phone.write(&format!("{WORLDS}/earth.wld"), "first");
+    let first = phone.create(WORLD);
+    phone.write(&format!("{WORLDS}/earth.wld"), "other");
+    let corrupted = phone.create(WORLD);
+    fs::write(phone.store.join(&corrupted).join("0"), "0ther").unwrap();
+
+    let replaced = phone.restore(&first).unwrap().replaced.unwrap();
+    assert_ne!(replaced, corrupted);
+    phone.restore(&replaced).unwrap();
+    assert_eq!(phone.files(WORLDS)["earth.wld"], "other");
+}
+
+#[test]
+fn a_backup_of_another_save_does_not_stand_for_this_one() {
+    let phone = Phone::new("backup-reuse-other-save");
+    phone.write(&format!("{WORLDS}/earth.wld"), "first");
+    let first = phone.create(WORLD);
+    phone
+        .write(&format!("{WORLDS}/earth.wld"), "twin")
+        .write(&format!("{WORLDS}/mars.wld"), "twin");
+    let twin = phone.create("terraria/Worlds/mars.wld");
+    let replaced = phone.restore(&first).unwrap().replaced.unwrap();
+    assert_ne!(replaced, twin);
+    phone.restore(&replaced).unwrap();
+    assert_eq!(phone.files(WORLDS)["earth.wld"], "twin");
+}
+
+#[test]
+fn a_recreated_folder_keeps_the_group_of_the_others() {
+    let phone = Phone::new("backup-setgid");
+    phone.write(&format!("{FARMS}/Sun_1/Sun_1"), "main");
+    let id = phone.create(FARM);
+    let farms = phone.root.join(FARMS);
+    fs::remove_dir_all(farms.join("Sun_1")).unwrap();
+    fs::set_permissions(&farms, fs::Permissions::from_mode(0o2777)).unwrap();
+    phone.restore(&id).unwrap();
+    let mode = phone.metadata(&format!("{FARMS}/Sun_1")).mode();
+    assert_eq!(mode & 0o7777, 0o2777);
+}
+
+/// Restores `id` while the storage ignores the change of mode of `path`.
+fn restore_ignoring_mode(phone: &Phone, id: &str, path: &str) -> Result<Restored, Failure> {
+    let path = phone.root.join(path);
+    let before = |step| {
+        if step == Step::Check && path.exists() {
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        Ok(())
+    };
+    phone.vault(&before).restore(id)
+}
+
+#[test]
+fn a_file_the_game_could_not_open_never_replaces_the_save() {
+    let phone = Phone::new("backup-closed-file");
+    phone.write(&format!("{WORLDS}/earth.wld"), "world");
+    let id = phone.create(WORLD);
+    phone.write(&format!("{WORLDS}/earth.wld"), "newer");
+    for name in [".heimdall-0.old", ".heimdall-0.new"] {
+        let result = restore_ignoring_mode(&phone, &id, &format!("{WORLDS}/{name}"));
+        assert!(matches!(result, Err(Failure::Disk(_))), "{name}");
+        assert_eq!(phone.files(WORLDS), files(&[("earth.wld", "newer")]));
+        assert_eq!(phone.ids(), [id.as_str()]);
+    }
+}
+
+#[test]
+fn a_folder_the_game_could_not_open_is_not_left_behind() {
+    let phone = Phone::new("backup-closed-folder");
+    phone.write(&format!("{FARMS}/Sun_1/Sun_1"), "main");
+    let id = phone.create(FARM);
+    let folder = phone.root.join(FARMS).join("Sun_1");
+    fs::remove_dir_all(&folder).unwrap();
+    let result = restore_ignoring_mode(&phone, &id, &format!("{FARMS}/Sun_1"));
+    assert!(matches!(result, Err(Failure::Disk(_))));
+    assert!(!folder.exists());
+    assert_eq!(phone.pending(), 0);
+}
+
+#[test]
+fn files_that_differ_only_by_case_are_refused() {
+    let phone = Phone::new("backup-case");
+    phone
+        .write(&format!("{PLAYERS}/ada.plr"), "first")
+        .write(&format!("{PLAYERS}/ada/a.map"), "map");
+    let id = phone.create(CHARACTER);
+    let folder = phone.root.join(PLAYERS);
+    fs::rename(folder.join("ada/a.map"), folder.join("ada/A.map")).unwrap();
+    let before = phone.files(PLAYERS);
+    assert!(matches!(phone.restore(&id), Err(Failure::NamesCollide)));
+    assert_eq!(phone.files(PLAYERS), before);
+    assert_eq!(phone.ids(), [id.as_str()]);
+
+    // The map of a deleted character is in the way just the same.
+    fs::remove_file(folder.join("ada.plr")).unwrap();
+    assert!(matches!(phone.restore(&id), Err(Failure::NamesCollide)));
+    assert_eq!(phone.files(PLAYERS), files(&[("ada/A.map", "map")]));
 }
 
 #[test]
@@ -316,7 +471,9 @@ fn keeps_the_newest_backups_of_each_save() {
     kept.reverse();
     assert_eq!(phone.ids(), kept);
 
-    // Restoring the oldest one adds a backup, which pushes out the next oldest.
+    // Restoring the oldest one adds a backup of a version not kept yet, which pushes
+    // out the next oldest.
+    phone.write(&format!("{WORLDS}/earth.wld"), "newer");
     let replaced = phone.restore(&made[2]).unwrap().replaced.unwrap();
     let ids = phone.ids();
     assert_eq!(ids.len(), KEPT_PER_SAVE + 1);
@@ -708,6 +865,37 @@ fn a_failure_at_any_step_leaves_one_whole_version() {
 }
 
 #[test]
+fn a_reused_backup_survives_a_failure_or_a_death_at_any_step() {
+    for scenario in Scenario::all() {
+        if scenario.old.is_empty() {
+            continue;
+        }
+        let kill = || -> io::Result<()> { resume_unwind(Box::new("killed")) };
+        let fail = || Err(io::Error::other("injected"));
+        for stop in [&kill as &dyn Fn() -> io::Result<()>, &fail] {
+            for at in 0.. {
+                let (phone, id) = scenario.phone("reused", KEPT_PER_SAVE - 2);
+                phone.create(scenario.save_id);
+                let ids = phone.ids();
+                let (_, stopped) = scenario.run(&phone, &id, |step| step == at, stop);
+                let context = format!("{} at step {at}", scenario.name);
+                assert_eq!(phone.ids(), ids, "{context}");
+                assert!(phone.has_backup_of(&scenario.old), "{context}");
+                phone.vault(&never_fails).recover().unwrap();
+                let files = phone.files(scenario.folder);
+                assert!(files == scenario.old || files == scenario.new, "{context}");
+                phone.restore(&id).unwrap();
+                assert_eq!(phone.files(scenario.folder), scenario.new, "{context}");
+                assert_eq!(phone.ids(), ids, "{context}");
+                if !stopped {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_disk_that_stops_working_never_loses_the_old_version() {
     for scenario in Scenario::all() {
         for at in 0.. {
@@ -797,6 +985,60 @@ fn kill_in_the_middle(phone: &Phone, id: &str, folder: &str) {
 }
 
 #[test]
+fn a_disk_error_while_settling_never_says_nothing_changed() {
+    let [_, farm, ..] = Scenario::all();
+    for at in 0.. {
+        let (phone, id) = farm.phone("settle-disk", 0);
+        kill_in_the_middle(&phone, &id, FARMS);
+        let step = Cell::new(0);
+        let stopped = Cell::new(false);
+        let before = |_| {
+            if step.replace(step.get() + 1) == at {
+                stopped.set(true);
+                return Err(io::Error::other("injected"));
+            }
+            Ok(())
+        };
+        let result = phone.vault(&before).recover();
+        if !stopped.get() {
+            assert!(at > 3, "too few steps were injected");
+            result.unwrap();
+            break;
+        }
+        let failures = result.unwrap_err();
+        let [failure @ Failure::Pending(Game::Stardew, _)] = &failures[..] else {
+            panic!("{failures:?} at step {at}");
+        };
+        assert!(!failure.keeps_the_save());
+        assert_eq!(failure.pending_game(), Some(Game::Stardew));
+        assert!(!failure.message("restaurar").contains("Nada foi alterado"));
+        phone.vault(&never_fails).recover().unwrap();
+        assert_eq!(phone.files(FARMS), farm.old);
+    }
+}
+
+#[test]
+fn an_unreadable_journal_never_says_nothing_changed() {
+    let phone = Phone::new("backup-unreadable-journal");
+    phone.write(&format!("{WORLDS}/earth.wld"), "world");
+    let id = phone.create(WORLD);
+    fs::create_dir(phone.store.join(".pending-terraria")).unwrap();
+    let result = phone.restore(&id);
+    assert!(matches!(result, Err(Failure::Pending(Game::Terraria, _))));
+}
+
+#[test]
+fn only_a_restore_that_kept_the_save_says_so() {
+    let phone = Phone::new("backup-certainty");
+    phone.write(&format!("{FARMS}/Sun_1/Sun_1"), "main");
+    let id = phone.create(FARM);
+    let restore = |id: &str| super::restore(&phone.data, &phone.store, id);
+    assert!(matches!(restore("42"), Err(RestoreFailure::Unchanged(_))));
+    fs::create_dir(phone.store.join(".pending-stardew")).unwrap();
+    assert!(matches!(restore(&id), Err(RestoreFailure::Unsure(_))));
+}
+
+#[test]
 fn an_interrupted_restore_does_not_undo_what_the_game_wrote_later() {
     let [_, farm, ..] = Scenario::all();
     let (phone, id) = farm.phone("played-later", 0);
@@ -821,6 +1063,7 @@ fn an_interrupted_restore_waits_for_the_game_to_close() {
     assert!(matches!(result, Err(Failure::GameOpen(Game::Stardew))));
     let failures = phone.vault(&never_fails).recover().unwrap_err();
     assert!(matches!(failures[..], [Failure::GameOpen(Game::Stardew)]));
+    assert_eq!(failures[0].pending_game(), Some(Game::Stardew));
     let blind = Vault {
         processes: Processes {
             own_uid: fs::metadata(&phone.proc).unwrap().uid(),
@@ -891,6 +1134,7 @@ fn recovering_never_joins_a_restore_under_way() {
         if phone.pending() == 1 {
             let failures = phone.vault(&never_fails).recover().unwrap_err();
             assert!(matches!(failures[..], [Failure::Busy]));
+            assert_eq!(failures[0].pending_game(), None);
             refused.set(refused.get() + 1);
         }
         Ok(())

@@ -4,18 +4,18 @@
 //! are renamed over the save. The journal says what each file was and will be,
 //! which is enough to finish or undo after the process dies at any point.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 use heimdall_types::Game;
 
 use super::disk::{self, Look, Step};
 use super::failure::{Failure, Result};
-use super::records::{Change, Journal, Manifest};
+use super::records::{Change, Journal, Manifest, are_valid};
 use super::spot::{Spot, incoming, outgoing};
 use super::vault::Vault;
 use crate::saves::folder::{Folder, Metadata};
-use crate::saves::location::Part;
+use crate::saves::location::{Location, Part};
 
 /// What to do with a file that is neither the old version nor the new.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -35,7 +35,7 @@ pub enum Hopeless {
 }
 
 impl Vault<'_> {
-    /// `current` is the backup just made of the version in place, if there is one.
+    /// `current` is the backup of the version in place, if there is one.
     pub fn replace(
         &self,
         store: &Folder,
@@ -75,7 +75,7 @@ impl Vault<'_> {
             // The journal stays, for the next operation to try again.
             Ok(false) | Err(_) => Err(Failure::NotUndone {
                 game,
-                has_backup: current.is_some(),
+                has_backup: current.is_some_and(Manifest::has_main),
             }),
         }
     }
@@ -217,7 +217,6 @@ impl Vault<'_> {
 
     /// Finishes or undoes a replacement of this game that died halfway.
     pub fn settle(&self, store: &Folder, game: Game, hopeless: Hopeless) -> Result<()> {
-        let disk = &self.disk;
         if !Journal::exists(store, game)? {
             return Ok(());
         }
@@ -227,15 +226,30 @@ impl Vault<'_> {
             // Heimdall never leaves it half written: someone else changed it, and
             // it says nothing about the save anymore.
             Err(error) if is_damage(&error) => {
-                return Ok(Journal::remove(disk, store, game)?);
+                return Ok(Journal::remove(&self.disk, store, game)?);
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(Failure::Pending(game, error)),
         };
-        let spot = match Spot::open(self.root, &location) {
+        self.finish_or_undo(store, &journal, &location, hopeless)
+            .map_err(|failure| match failure {
+                Failure::Disk(error) => Failure::Pending(game, error),
+                failure => failure,
+            })
+    }
+
+    fn finish_or_undo(
+        &self,
+        store: &Folder,
+        journal: &Journal,
+        location: &Location,
+        hopeless: Hopeless,
+    ) -> Result<()> {
+        let game = location.game();
+        let spot = match Spot::open(self.root, location) {
             Ok(spot) => spot,
             // The game's folder is gone, and the save with it.
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(Journal::remove(disk, store, game)?);
+                return Ok(Journal::remove(&self.disk, store, game)?);
             }
             Err(error) => return Err(error.into()),
         };
@@ -244,13 +258,13 @@ impl Vault<'_> {
             is_new &= spot.digest(&change.part)? == change.new;
         }
         if is_new {
-            return Ok(self.finish(store, &spot, &journal, false)?);
+            return Ok(self.finish(store, &spot, journal, false)?);
         }
-        match self.roll_back(&spot, &journal, Stranger::Keep) {
-            Ok(undone) => Ok(self.finish(store, &spot, &journal, undone)?),
+        match self.roll_back(&spot, journal, Stranger::Keep) {
+            Ok(undone) => Ok(self.finish(store, &spot, journal, undone)?),
             Err(error) if is_damage(&error) || error.kind() == io::ErrorKind::NotFound => {
                 if hopeless == Hopeless::Forget {
-                    self.finish(store, &spot, &journal, false)?;
+                    self.finish(store, &spot, journal, false)?;
                 }
                 Err(Failure::Interrupted(game))
             }
@@ -278,6 +292,10 @@ fn plan(
     }
     for file in current.iter().flat_map(|current| &current.files) {
         changes.entry(file.part.clone()).or_default().0 = Some(file.digest.clone());
+    }
+    let involved: BTreeSet<&Part> = before.keys().chain(changes.keys()).collect();
+    if !are_valid(&spot.location, involved.into_iter()) {
+        return Err(Failure::NamesCollide);
     }
     let makes_folder = changes.keys().any(|part| spot.lacks_folder_for(part));
     let changes = changes
