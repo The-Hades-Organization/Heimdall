@@ -14,6 +14,26 @@ pub enum Tone {
     Neutral,
     /// The user has something to solve.
     Attention,
+    /// There are saves to copy, or a copy is under way.
+    Action,
+    /// A copy failed.
+    Failure,
+}
+
+/// Material's cookie next to the title.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Working,
+    Done,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    /// From 0 to 1.
+    pub fraction: f64,
+    /// "2 de 3"; `None` when the total is unknown.
+    pub position: Option<String>,
+    pub spoken: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,24 +42,49 @@ pub enum PanelAction {
     Retry,
     OpenShizuku,
     HowToFix,
+    Pair,
+    /// Looks for the other phone again.
+    Search,
+    /// The whole reason why the phones did not connect.
+    HowToConnect,
+    /// Compares both phones again.
+    Verify,
+    Sync,
+    /// Everything but what still waits for an answer.
+    SyncOthers(usize),
+    CompareVersions,
+    /// About a save that is gone from one of the phones.
+    Decide,
 }
 
 impl PanelAction {
-    pub fn label(self) -> &'static str {
+    pub fn label(self) -> String {
         match self {
             Self::Refresh => "Atualizar",
             Self::Retry => "Tentar de novo",
             Self::OpenShizuku => "Abrir o Shizuku",
-            Self::HowToFix => "Como resolver",
+            Self::HowToFix | Self::HowToConnect => "Como resolver",
+            Self::Pair => "Parear com o outro celular",
+            Self::Search => "Procurar de novo",
+            Self::Verify => "Verificar de novo",
+            Self::Sync => "Sincronizar",
+            Self::SyncOthers(1) => "Sincronizar o outro save",
+            Self::SyncOthers(n) => return format!("Sincronizar os outros {n}"),
+            Self::CompareVersions => "Comparar versões",
+            Self::Decide => "Escolher o que fazer",
         }
+        .into()
     }
 
     pub fn icon(self) -> Icon {
         match self {
-            Self::Refresh => Icon::Refresh,
-            Self::Retry => Icon::Retry,
+            Self::Refresh | Self::Search | Self::Verify => Icon::Refresh,
+            Self::Retry | Self::Sync | Self::SyncOthers(_) => Icon::Retry,
             Self::OpenShizuku => Icon::Open,
-            Self::HowToFix => Icon::Help,
+            Self::HowToFix | Self::HowToConnect => Icon::Help,
+            Self::Pair => Icon::QrCode,
+            Self::CompareVersions => Icon::Details,
+            Self::Decide => Icon::Choose,
         }
     }
 }
@@ -51,34 +96,64 @@ pub struct Panel {
     pub support: Option<String>,
     pub primary: Option<PanelAction>,
     pub secondary: Option<PanelAction>,
-    /// Shows the spinning shape next to the title.
-    pub reading: bool,
+    pub shape: Option<Shape>,
+    pub progress: Option<Progress>,
 }
 
 impl Panel {
-    fn new(tone: Tone, title: impl Into<String>) -> Self {
+    pub fn new(tone: Tone, title: impl Into<String>) -> Self {
         Self {
             tone,
             title: title.into(),
             support: None,
             primary: None,
             secondary: None,
-            reading: false,
+            shape: None,
+            progress: None,
         }
     }
 
-    fn with_support(self, support: impl Into<String>) -> Self {
+    pub fn with_support(self, support: impl Into<String>) -> Self {
         Self {
             support: Some(support.into()),
             ..self
         }
     }
 
-    fn with_actions(self, primary: PanelAction, secondary: Option<PanelAction>) -> Self {
+    pub fn with_shape(self, shape: Shape) -> Self {
+        Self {
+            shape: Some(shape),
+            ..self
+        }
+    }
+
+    pub fn with_actions(self, primary: PanelAction, secondary: Option<PanelAction>) -> Self {
         Self {
             primary: Some(primary),
             secondary,
             ..self
+        }
+    }
+}
+
+/// What changes on the panel of this phone alone.
+impl Panel {
+    pub fn offering_to_pair(self) -> Self {
+        match self.primary {
+            Some(PanelAction::Refresh) => {
+                self.with_actions(PanelAction::Pair, Some(PanelAction::Refresh))
+            }
+            _ => self,
+        }
+    }
+
+    /// Whether there is a paired phone could not be read, so nothing is offered.
+    pub fn without_peer(self, reason: Option<&str>) -> Self {
+        match (self.primary, reason) {
+            (Some(PanelAction::Refresh), Some(reason)) => self
+                .with_support(reason)
+                .with_actions(PanelAction::Retry, None),
+            _ => self,
         }
     }
 }
@@ -120,10 +195,7 @@ pub fn panel(
             .with_actions(PanelAction::Retry, Some(PanelAction::OpenShizuku));
     }
     let Some(snapshot) = snapshot else {
-        return Panel {
-            reading: true,
-            ..Panel::new(Tone::Neutral, "Lendo os saves")
-        };
+        return Panel::new(Tone::Neutral, "Lendo os saves").with_shape(Shape::Working);
     };
     save_count(status, snapshot)
 }
@@ -165,6 +237,13 @@ fn on_this_phone(total: usize) -> String {
     }
 }
 
+pub fn all_folders_read(snapshot: &Snapshot) -> bool {
+    snapshot
+        .games
+        .iter()
+        .all(|game| game.folder != FolderState::Failed)
+}
+
 pub fn shizuku_running(status: &Status) -> bool {
     status.shizuku.installed && status.shizuku.running
 }
@@ -184,6 +263,24 @@ pub struct Group {
     /// Read in the header while the group is collapsed.
     pub summary: String,
     pub has_problem: bool,
+}
+
+impl Group {
+    /// Adds the saves that only the other phone has.
+    pub fn with_more(mut self, saves: Vec<Save>) -> Self {
+        // It may have just arrived here and still be in the old comparison.
+        let more: Vec<Save> = saves
+            .into_iter()
+            .filter(|save| self.saves.iter().all(|own| own.id != save.id))
+            .collect();
+        if !more.is_empty() {
+            self.saves.extend(more);
+            if matches!(self.notice, Some((title, _)) if title.starts_with("Nenhum")) {
+                self.notice = None;
+            }
+        }
+        self
+    }
 }
 
 pub fn group(
@@ -448,7 +545,7 @@ mod tests {
     #[test]
     fn panel_says_it_is_reading_before_the_first_snapshot() {
         let p = panel(Some(&status(true, &Game::ALL)), None, None);
-        assert!(p.reading);
+        assert_eq!(p.shape, Some(Shape::Working));
         assert_eq!(p.primary, None);
     }
 

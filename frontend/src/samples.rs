@@ -1,6 +1,8 @@
 //! Made-up data to open each state in a browser with `?screen=`.
 //! `?font=2` mimics Android's enlarged font.
 
+pub mod sync;
+
 use std::cell::Cell;
 use std::time::Duration;
 
@@ -77,7 +79,7 @@ pub fn prepare() {
             });
         }
         "stopped-no-list" | "backups-stopped" => storage::save_ready(),
-        "collapsed" | "collapsed-warning" => {
+        name if name == "collapsed-warning" || name.ends_with("collapsed") => {
             storage::save_collapsed(&Game::ALL.into_iter().collect());
         }
         _ => {}
@@ -94,9 +96,12 @@ pub fn stage(app: App) {
         "details-warning" => sheet(Sheet::Save("vale".into())),
         "details-unreadable" => sheet(Sheet::Save("cambuca".into())),
         "setup-help" => sheet(Sheet::HowTo),
+        name if let Some(id) = sync::sheet_of(name) => sheet(Sheet::Save(id.into())),
         "stopped-help" => sheet(Sheet::HowToFix),
         "check-steps" => Some(Layer::Setup),
         "backups-target" => Some(Layer::Backups(Some("vale".into()))),
+        "menu" | "menu-unpaired" => Some(Layer::Menu),
+        "unpair" | "unpair-failure" => Some(Layer::Unpair),
         name if name.starts_with("backups") || name.starts_with("restore") => {
             Some(Layer::Backups(None))
         }
@@ -114,6 +119,10 @@ pub fn stage(app: App) {
                 "notice" => app.perform(Action::InstallShizuku),
                 "backups-reloading" | "backups-stale" => app.reload(true),
                 name if name.starts_with("restore") => press_restore(name != "restore"),
+                "unpair-failure" => sync::click(".choices button", 1),
+                name if name.starts_with("sync-") || name.starts_with("pair") => {
+                    sync::stage(app, name);
+                }
                 _ => {}
             }
         },
@@ -422,6 +431,33 @@ fn snapshot() -> Snapshot {
             stardew[0].name = "Fazenda do Vale Encantado das Mangueiras Centenárias".into();
             terraria[0].name = "Mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm".into();
         }
+        "sync-many" => {
+            terraria.extend((1..=40).map(|n| {
+                save(
+                    Game::Terraria,
+                    if n % 2 == 0 {
+                        SaveKind::World
+                    } else {
+                        SaveKind::Character
+                    },
+                    &format!("extra-{n}"),
+                    &format!("Extra {n}"),
+                )
+            }));
+            terraria.sort_by_key(|save| save.kind == SaveKind::World);
+        }
+        name if name.starts_with("sync-repeated") => {
+            terraria[2].name = "Ravena".into();
+            terraria[1].name = "Ravena".into();
+        }
+        name if name.starts_with("sync-long") => {
+            stardew[0].name = "Fazenda do Vale Encantado das Mangueiras Centenárias".into();
+            terraria[0].name = "Mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm".into();
+        }
+        name if name.starts_with("sync-deleted-here") => {
+            terraria.remove(0);
+        }
+        name if name.starts_with("sync-only-there") => stardew.clear(),
         _ => {}
     }
     let [stardew_folder, terraria_folder] = folders;

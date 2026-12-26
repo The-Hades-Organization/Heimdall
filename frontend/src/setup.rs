@@ -8,7 +8,7 @@ use wasm_bindgen::JsCast;
 
 use crate::app::{App, Layer, Sheet};
 use crate::icons::{Icon, draw};
-use crate::panel::{self, Step};
+use crate::panel::{self, PanelAction, Step};
 use crate::problem::{Problem, ProblemCard};
 
 /// The opening step stays hidden, and refuses focus, until its transition starts.
@@ -114,7 +114,25 @@ pub fn Setup() -> impl IntoView {
                     }
                 >
                     <div class="actions">
-                        <button class="button title-medium pressable filled" on:click=move |_| app.show_saves()>
+                        <Show when=move || app.link.is_unpaired()>
+                            <button
+                                class="button title-medium pressable filled"
+                                on:click=move |_| {
+                                    app.show_saves();
+                                    app.open_pairing(false);
+                                }
+                            >
+                                {draw(Icon::QrCode)}
+                                <span>{PanelAction::Pair.label()}</span>
+                            </button>
+                        </Show>
+                        <button
+                            class="title-medium pressable"
+                            class:button=move || !app.link.is_unpaired()
+                            class:filled=move || !app.link.is_unpaired()
+                            class:text-button=move || app.link.is_unpaired()
+                            on:click=move |_| app.show_saves()
+                        >
                             <span>"Ver os saves"</span>
                         </button>
                     </div>

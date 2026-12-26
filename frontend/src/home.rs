@@ -1,5 +1,7 @@
 //! Main screen: the games, their saves and the status panel at the bottom.
 
+use std::time::Duration;
+
 use heimdall_types::{Game, Save, SaveKind};
 use leptos::html;
 use leptos::prelude::*;
@@ -7,7 +9,8 @@ use wasm_bindgen::prelude::*;
 
 use crate::app::{App, Layer, Sheet, reduced_motion};
 use crate::icons::{Icon, draw};
-use crate::panel::{self, Failure, Group, Panel, PanelAction, Tone};
+use crate::outlook::{BadgeTone, Mark};
+use crate::panel::{self, Failure, Group, Panel, PanelAction, Progress, Shape, Tone};
 use crate::{bridge, clock, text};
 
 /// Takes focus back when the Backups screen closes.
@@ -16,6 +19,14 @@ pub const BACKUPS_BUTTON: &str = "open-backups";
 #[component]
 pub fn Home() -> impl IntoView {
     let app = expect_context::<App>();
+    let linked_to = Memo::new(move |_| {
+        app.outlook.with(|outlook| {
+            let outlook = outlook.as_ref()?;
+            outlook
+                .is_linked()
+                .then(|| format!("Ligado ao {}", outlook.peer))
+        })
+    });
     let read_at = move || {
         app.snapshot.with(|l| {
             l.as_ref()
@@ -29,7 +40,12 @@ pub fn Home() -> impl IntoView {
                     <h1 class="title-large" tabindex="-1">
                         "Heimdall"
                     </h1>
-                    {move || read_at().map(|read_at| view! { <p class="body-medium tabular">{read_at}</p> })}
+                    {move || {
+                        linked_to
+                            .get()
+                            .or_else(read_at)
+                            .map(|line| view! { <p class="body-medium tabular">{line}</p> })
+                    }}
                 </div>
                 <button
                     id=BACKUPS_BUTTON
@@ -38,6 +54,14 @@ pub fn Home() -> impl IntoView {
                     on:click=move |_| app.open(Layer::Backups(None))
                 >
                     {draw(Icon::History)}
+                </button>
+                <button
+                    class="icon-button pressable"
+                    aria-label="Mais opções"
+                    aria-haspopup="menu"
+                    on:click=move |_| app.open(Layer::Menu)
+                >
+                    {draw(Icon::More)}
                 </button>
             </header>
             <div class="scroll">
@@ -53,11 +77,32 @@ fn GameGroup(game: Game) -> impl IntoView {
     let app = expect_context::<App>();
     let group = Memo::new(move |_| {
         let failed = app.failure.with(Option::is_some);
-        app.status.with(|status| {
+        let group = app.status.with(|status| {
             app.snapshot
                 .with(|snapshot| panel::group(game, status.as_ref(), snapshot.as_ref(), failed))
+        });
+        let only_there = app
+            .outlook
+            .with(|o| o.as_ref().map_or_else(Vec::new, |o| o.only_there(game)));
+        group.with_more(only_there)
+    });
+    let summary = Memo::new(move |_| {
+        group.with(|group| {
+            let own_problem = (BadgeTone::Problem, group.summary.clone());
+            // A folder that did not open matters more than the comparison.
+            if group.has_problem {
+                return own_problem;
+            }
+            app.outlook
+                .with(|o| o.as_ref()?.summary(&group.saves))
+                .unwrap_or((BadgeTone::Quiet, own_problem.1))
         })
     });
+    let summary_icon = move || match summary.with(|s| s.0) {
+        BadgeTone::Problem => Some(draw(Icon::Error)),
+        BadgeTone::Question => Some(draw(Icon::Choose)),
+        BadgeTone::Quiet | BadgeTone::Moving => None,
+    };
     let collapsed = Memo::new(move |_| app.collapsed.with(|m| m.contains(&game)));
     let id = match game {
         Game::Stardew => "group-stardew",
@@ -76,10 +121,9 @@ fn GameGroup(game: Game) -> impl IntoView {
                     <span class="text">
                         <span class="title-medium">{game.name()}</span>
                         <Show when=move || collapsed.get()>
-                            <span class="summary label-large" class:problem=move || group.with(|g| g.has_problem)>
-                                {move || group.with(|g| g.has_problem).then(|| draw(Icon::Error))}
-                                {move || group.with(|g| g.summary.clone())}
-                            </span>
+                            <span class=move || {
+                                format!("summary label-large {}", summary.with(|s| s.0.class()))
+                            }>{summary_icon} <span>{move || summary.with(|s| s.1.clone())}</span></span>
                         </Show>
                     </span>
                     {draw(Icon::Chevron)}
@@ -170,17 +214,50 @@ fn SaveRow(initial: Save, group: Memo<Group>) -> impl IntoView {
                 .clone()
         })
     });
-    let support = move || {
-        save.with(|save| match save.warning {
-            Some(warning) => view! {
-                <span class="badge label-large problem">{draw(Icon::Error)} {text::warning(warning).0}</span>
+    let badge = Memo::new(move |_| {
+        app.outlook
+            .with(|o| id.with_value(|id| o.as_ref()?.badge(id)))
+    });
+    let moving = Memo::new(move |_| {
+        app.outlook
+            .with(|o| id.with_value(|id| o.as_ref()?.moving_version(id).cloned()))
+    });
+    let badge_view = move || {
+        badge.get().map(|badge| {
+            let mark = match badge.mark {
+                Mark::None => None,
+                Mark::Spinner => Some(view! { <i class="spinner"></i> }.into_any()),
+                Mark::Icon(icon) => Some(draw(icon).into_any()),
+            };
+            view! {
+                <span class=format!("badge label-large {}", badge.tone.class())>
+                    {mark} <span>{badge.text}</span>
+                </span>
             }
-            .into_any(),
-            None => {
-                let now = clock::moment(app.now.get());
-                let support = text::support(save, clock::moment(save.saved_at), now);
-                view! { <span class="body-medium tabular">{support}</span> }.into_any()
-            }
+        })
+    };
+    let warning = move || {
+        // The badge already says that it did not open.
+        let told = badge.with(|b| b.is_some_and(|b| b.tone == BadgeTone::Problem));
+        save.with(|save| save.warning)
+            .filter(|_| !told)
+            .map(|warning| {
+                view! {
+                    <span class="badge label-large problem">
+                        {draw(Icon::Error)} <span>{text::warning(warning).0}</span>
+                    </span>
+                }
+            })
+    };
+    let date = move || {
+        if badge.with(|b| b.is_some_and(|b| !b.with_date)) {
+            return None;
+        }
+        let version = moving.get().unwrap_or_else(|| save.get());
+        version.warning.is_none().then(|| {
+            let now = clock::moment(app.now.get());
+            let date = text::support(&version, clock::moment(version.saved_at), now);
+            view! { <span class="body-medium tabular">{date}</span> }
         })
     };
     let icon = move || {
@@ -205,14 +282,34 @@ fn SaveRow(initial: Save, group: Memo<Group>) -> impl IntoView {
                             {move || format!(", {}.", text::kind_label(save.with(|s| s.kind)))}
                         </span>
                     </span>
-                    <span class="support">{support}</span>
+                    <span class="support">{badge_view} {warning} {date}</span>
                 </span>
                 <span class="details-mark" aria-hidden="true">
                     {draw(Icon::Details)}
                 </span>
-                <span class="sr-only">"Ver detalhes"</span>
+                <span class="sr-only">
+                    {move || {
+                        if badge.with(Option::is_some) {
+                            "Ver detalhes e comparar os celulares"
+                        } else {
+                            "Ver detalhes"
+                        }
+                    }}
+                </span>
             </button>
         </li>
+    }
+}
+
+/// Its height takes 350 ms to change.
+const PANEL_SETTLES: Duration = Duration::from_millis(450);
+
+fn place_snackbar(panel_height: f64) {
+    if let Some(root) = bridge::root() {
+        // The CSS has a fallback for the snackbar position.
+        root.style()
+            .set_property("--panel-height", &format!("{panel_height}px"))
+            .ok();
     }
 }
 
@@ -223,31 +320,62 @@ fn StatusPanel() -> impl IntoView {
         app.status.with(|status| {
             app.snapshot.with(|snapshot| {
                 app.failure.with(|failure: &Option<Failure>| {
-                    panel::panel(status.as_ref(), snapshot.as_ref(), failure.as_ref())
+                    let base = panel::panel(status.as_ref(), snapshot.as_ref(), failure.as_ref());
+                    let readable =
+                        failure.is_none() && status.as_ref().is_none_or(panel::shizuku_running);
+                    let all_read = snapshot.as_ref().is_some_and(panel::all_folders_read);
+                    app.outlook.with(|outlook| match outlook {
+                        Some(outlook) => outlook.panel(base, readable, all_read),
+                        None if app.link.is_unpaired() => base.offering_to_pair(),
+                        None => app
+                            .link
+                            .peer_failure
+                            .with(|reason| base.without_peer(reason.as_deref())),
+                    })
                 })
             })
         })
     });
     let section = NodeRef::<html::Section>::new();
     let content = NodeRef::<html::Div>::new();
+    let heading = NodeRef::<html::H2>::new();
     let height = StoredValue::new(0.0);
+    // The pressed button may be gone from the next state.
+    let pressed = StoredValue::new(false);
     Effect::new(move |before: Option<Panel>| {
         let now = panel.get();
         let changed = before.is_some_and(|before| before.title != now.title);
         request_animation_frame(move || {
+            let section_ref = section;
             let (Some(section), Some(content)) = (section.get_untracked(), content.get_untracked())
             else {
                 return;
             };
+            let focus_lost = document()
+                .active_element()
+                .is_none_or(|e| e.tag_name() == "BODY");
+            if pressed.get_value()
+                && focus_lost
+                && let Some(heading) = heading.get_untracked()
+            {
+                // The heading is on screen and has a tabindex.
+                heading.focus().ok();
+            }
             let new_height = f64::from(section.offset_height());
             let old_height = height.get_value();
             height.set_value(new_height);
-            if let Some(root) = bridge::root() {
-                // The CSS has a fallback for the snackbar position.
-                root.style()
-                    .set_property("--panel-height", &format!("{new_height}px"))
-                    .ok();
-            }
+            place_snackbar(new_height);
+            // A panel still growing from the previous state measures wrong.
+            set_timeout(
+                move || {
+                    if let Some(section) = section_ref.try_get_untracked().flatten() {
+                        let settled = f64::from(section.offset_height());
+                        height.set_value(settled);
+                        place_snackbar(settled);
+                    }
+                },
+                PANEL_SETTLES,
+            );
             if !changed || reduced_motion() {
                 return;
             }
@@ -279,21 +407,38 @@ fn StatusPanel() -> impl IntoView {
         busy()
             && matches!(
                 primary.get(),
-                Some(PanelAction::Refresh | PanelAction::Retry)
+                Some(
+                    PanelAction::Refresh
+                        | PanelAction::Retry
+                        | PanelAction::Search
+                        | PanelAction::Verify
+                )
             )
+    };
+    let tone = Memo::new(move |_| panel.with(|p| p.tone));
+    // Looking again after everything went well, or just reading again, is optional.
+    let is_tonal = move || {
+        tone.get() == Tone::Neutral
+            && !matches!(primary.get(), Some(PanelAction::Search | PanelAction::Pair))
+    };
+    let run = move |action| {
+        pressed.set_value(true);
+        app.run(action);
     };
     view! {
         <section
             class="panel"
-            class:attention=move || panel.with(|p| p.tone == Tone::Attention)
-            aria-label="Saves deste celular"
+            class:attention=move || tone.get() == Tone::Attention
+            class:action=move || tone.get() == Tone::Action
+            class:failure=move || tone.get() == Tone::Failure
+            aria-label="Estado dos saves"
             node_ref=section
         >
             <div node_ref=content>
-                <div class:with-shape=move || panel.with(|p| p.reading) role="status">
-                    {move || panel.with(|p| p.reading).then(shape)}
+                <div class:with-shape=move || panel.with(|p| p.shape.is_some()) role="status">
+                    {move || panel.with(|p| p.shape).map(shape)}
                     <div>
-                        <h2 class="headline-medium">{move || panel.with(|p| p.title.clone())}</h2>
+                        <h2 class="headline-medium" tabindex="-1" node_ref=heading>{move || panel.with(|p| p.title.clone())}</h2>
                         {move || {
                             panel
                                 .with(|p| p.support.clone())
@@ -301,16 +446,17 @@ fn StatusPanel() -> impl IntoView {
                         }}
                     </div>
                 </div>
+                <ProgressBar progress=Memo::new(move |_| panel.with(|p| p.progress.clone())) />
                 <Show when=move || primary.get().is_some()>
                     <div class="actions">
                         <button
                             class="button title-medium pressable"
-                            class:filled=move || panel.with(|p| p.tone == Tone::Attention)
-                            class:tonal=move || panel.with(|p| p.tone == Tone::Neutral)
+                            class:filled=move || !is_tonal()
+                            class:tonal=is_tonal
                             aria-disabled=move || reading().then_some("true")
                             on:click=move |_| {
                                 if let Some(action) = primary.get_untracked() {
-                                    app.run(action);
+                                    run(action);
                                 }
                             }
                         >
@@ -324,9 +470,9 @@ fn StatusPanel() -> impl IntoView {
                             <span>
                                 {move || {
                                     if reading() {
-                                        "Lendo os saves"
+                                        "Lendo os saves".into()
                                     } else {
-                                        primary.get().map_or("", PanelAction::label)
+                                        primary.get().map_or_else(String::new, PanelAction::label)
                                     }
                                 }}
                             </span>
@@ -336,7 +482,7 @@ fn StatusPanel() -> impl IntoView {
                                 .get()
                                 .map(|action| {
                                     view! {
-                                        <button class="text-button title-medium pressable" on:click=move |_| app.run(action)>
+                                        <button class="text-button title-medium pressable" on:click=move |_| run(action)>
                                             {draw(action.icon())}
                                             <span>{action.label()}</span>
                                         </button>
@@ -350,8 +496,35 @@ fn StatusPanel() -> impl IntoView {
     }
 }
 
+#[component]
+fn ProgressBar(progress: Memo<Option<Progress>>) -> impl IntoView {
+    let percent = move || progress.with(|p| p.as_ref().map_or(0.0, |p| p.fraction * 100.0));
+    let spoken = move || progress.with(|p| p.as_ref().map(|p| p.spoken.clone()));
+    let position = move || progress.with(|p| p.as_ref()?.position.clone());
+    view! {
+        <Show when=move || progress.with(Option::is_some)>
+            <div
+                class="copy-progress"
+                role="progressbar"
+                aria-label="Andamento da sincronização"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow=move || format!("{:.0}", percent())
+                aria-valuetext=spoken
+                style:--done=move || format!("{:.1}%", percent())
+            >
+                <b></b>
+                <u></u>
+            </div>
+            <p class="copy-position body-medium tabular" aria-hidden="true">
+                {position}
+            </p>
+        </Show>
+    }
+}
+
 /// Material's `Cookie9Sided`: a circle with nine waves.
-fn shape() -> impl IntoView {
+fn shape(shape: Shape) -> impl IntoView {
     const POINTS: u32 = 180;
     let outline: String = (0..=POINTS)
         .map(|i| {
@@ -366,11 +539,14 @@ fn shape() -> impl IntoView {
         })
         .collect();
     view! {
-        <span class="shape">
+        <span class="shape" class:done=shape == Shape::Done>
             <svg class="outline" viewBox="0 0 100 100" aria-hidden="true">
                 <path d=outline></path>
             </svg>
-            {draw(Icon::Retry)}
+            {draw(match shape {
+                Shape::Working => Icon::Retry,
+                Shape::Done => Icon::Check,
+            })}
         </span>
     }
 }

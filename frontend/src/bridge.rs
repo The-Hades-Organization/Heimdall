@@ -1,5 +1,7 @@
 //! Calls to the app. With the `samples` feature, replies come from made-up data.
 
+pub mod link;
+
 use heimdall_types::{Action, Backup, Backups, Colors, Restored, Snapshot, Status};
 use leptos::prelude::*;
 use serde::Serialize;

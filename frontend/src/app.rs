@@ -12,6 +12,9 @@ use wasm_bindgen::prelude::*;
 
 use crate::backups::BackupsScreen;
 use crate::home::Home;
+use crate::link::{COPY_CONTINUES, Link};
+use crate::outlook::Outlook;
+use crate::pairing::{MenuPopup, Pairing, UnpairDialog};
 use crate::panel::{self, Failure, PanelAction};
 use crate::restore::{Request, RestoreDialog, Stage};
 use crate::setup::Setup;
@@ -36,6 +39,7 @@ pub enum Sheet {
     Save(String),
     HowTo,
     HowToFix,
+    HowToConnect,
 }
 
 /// What was opened over the root screen; each one is a history entry.
@@ -46,6 +50,11 @@ pub enum Layer {
     /// With the save to show first, when it came from the details.
     Backups(Option<String>),
     Restore(Request),
+    Menu,
+    Pair,
+    Unpair,
+    /// Invisible: keeps the back gesture from closing the app during a copy.
+    CopyGuard,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,6 +62,7 @@ enum Screen {
     Opening,
     Setup,
     Backups(Option<String>),
+    Pair,
     Home,
 }
 
@@ -64,6 +74,8 @@ pub struct Notice {
 
 #[derive(Clone, Copy)]
 pub struct App {
+    pub link: Link,
+    pub outlook: Memo<Option<Outlook>>,
     pub status: RwSignal<Option<Status>>,
     pub snapshot: RwSignal<Option<Snapshot>>,
     pub failure: RwSignal<Option<Failure>>,
@@ -99,7 +111,10 @@ pub struct App {
 
 impl App {
     fn new() -> Self {
+        let link = Link::new();
         Self {
+            link,
+            outlook: Memo::new(move |_| link.outlook()),
             status: RwSignal::new(None),
             snapshot: RwSignal::new(storage::snapshot()),
             failure: RwSignal::new(None),
@@ -136,24 +151,36 @@ impl App {
         self.setting_up.get() || self.layers.with(|c| c.contains(&Layer::Setup))
     }
 
-    pub fn sheet(self) -> Option<Sheet> {
-        self.layers.with(|c| match c.last() {
-            Some(Layer::Sheet(sheet)) => Some(sheet.clone()),
-            Some(Layer::Setup | Layer::Backups(_) | Layer::Restore(_)) | None => None,
+    /// What the user sees on top.
+    pub fn top(self) -> Option<Layer> {
+        self.layers.with(|layers| {
+            layers
+                .iter()
+                .rfind(|layer| **layer != Layer::CopyGuard)
+                .cloned()
         })
     }
 
+    pub fn sheet(self) -> Option<Sheet> {
+        match self.top() {
+            Some(Layer::Sheet(sheet)) => Some(sheet),
+            _ => None,
+        }
+    }
+
     pub fn restore_request(self) -> Option<Request> {
-        self.layers.with(|c| match c.last() {
-            Some(Layer::Restore(request)) => Some(request.clone()),
-            Some(Layer::Setup | Layer::Backups(_) | Layer::Sheet(_)) | None => None,
-        })
+        match self.top() {
+            Some(Layer::Restore(request)) => Some(request),
+            _ => None,
+        }
     }
 
     /// Something modal covers the screen.
     fn is_covered(self) -> bool {
-        self.layers
-            .with(|c| matches!(c.last(), Some(Layer::Sheet(_) | Layer::Restore(_))))
+        matches!(
+            self.top(),
+            Some(Layer::Sheet(_) | Layer::Restore(_) | Layer::Menu | Layer::Unpair)
+        )
     }
 
     fn screen(self) -> Screen {
@@ -167,7 +194,13 @@ impl App {
             c.iter()
                 .find_map(|layer| match layer {
                     Layer::Backups(save) => Some(Screen::Backups(save.clone())),
-                    Layer::Setup | Layer::Sheet(_) | Layer::Restore(_) => None,
+                    Layer::Pair => Some(Screen::Pair),
+                    Layer::Setup
+                    | Layer::Sheet(_)
+                    | Layer::Restore(_)
+                    | Layer::Menu
+                    | Layer::Unpair
+                    | Layer::CopyGuard => None,
                 })
                 .unwrap_or(Screen::Home)
         })
@@ -198,7 +231,19 @@ impl App {
     }
 
     /// Rereads the status and, once ready, the saves and the backups. Only the latest request changes the screen.
+    ///
+    /// Then compares with the other phone, whose last comparison stops counting right away.
     pub fn reload(self, by_user: bool) {
+        self.link.expect_comparison();
+        self.read(by_user, true);
+    }
+
+    /// Keeps the result of a sync on screen.
+    pub fn reload_without_comparing(self) {
+        self.read(false, false);
+    }
+
+    fn read(self, by_user: bool, compare: bool) {
         self.request.update_value(|n| *n = n.wrapping_add(1));
         let request = self.request.get_value();
         self.in_progress.set(true);
@@ -235,6 +280,11 @@ impl App {
             }
             self.in_progress.set(false);
             self.busy.set(false);
+            if compare && ready && self.failure.with_untracked(Option::is_none) {
+                spawn_local(self.link.compare());
+            } else if compare {
+                self.link.give_up_comparison();
+            }
             if ready {
                 let backups = bridge::backups().await;
                 if !self.is_latest(request) {
@@ -294,7 +344,16 @@ impl App {
         if !ready && !panel::only_needs_restart(&status, self.was_ready.get_untracked()) {
             self.setting_up.set(true);
             // Setup becomes the root, so nothing about the backups may stay underneath.
-            self.leave_from(|layer| matches!(layer, Layer::Backups(_) | Layer::Restore(_)));
+            self.leave_from(|layer| {
+                matches!(
+                    layer,
+                    Layer::Backups(_)
+                        | Layer::Restore(_)
+                        | Layer::Menu
+                        | Layer::Pair
+                        | Layer::Unpair
+                )
+            });
         }
         self.status.set(Some(status));
         let after = untrack(|| self.steps());
@@ -318,17 +377,23 @@ impl App {
         self.leave_from(|layer| match layer {
             Layer::Setup => true,
             Layer::Sheet(Sheet::HowToFix) => true,
-            Layer::Sheet(Sheet::HowTo | Sheet::Save(_)) | Layer::Backups(_) | Layer::Restore(_) => {
-                false
-            }
+            Layer::Sheet(Sheet::HowTo | Sheet::HowToConnect | Sheet::Save(_))
+            | Layer::Backups(_)
+            | Layer::Restore(_)
+            | Layer::Menu
+            | Layer::Pair
+            | Layer::Unpair
+            | Layer::CopyGuard => false,
         });
     }
 
     /// Closes the first matching layer and everything above it.
     fn leave_from(self, matches: impl FnMut(&Layer) -> bool) {
-        let open_layers = self
-            .layers
-            .with_untracked(|c| c.iter().position(matches).map_or(0, |i| c.len() - i));
+        let open_layers = self.layers.with_untracked(|c| {
+            c.iter().position(matches).map_or(0, |i| {
+                c[i..].iter().filter(|l| **l != Layer::CopyGuard).count()
+            })
+        });
         self.go_back(open_layers);
     }
 
@@ -344,8 +409,8 @@ impl App {
     }
 
     fn on_return(self) {
-        // A restore reloads everything when it ends.
-        if document().hidden() || self.is_restoring() {
+        // A restore and a copy reload everything when they end.
+        if document().hidden() || self.is_restoring() || untrack(|| self.link.is_copying()) {
             return;
         }
         let now = window().performance().map_or(0.0, |p| p.now());
@@ -389,28 +454,44 @@ impl App {
 
     pub fn run(self, action: PanelAction) {
         match action {
-            PanelAction::Refresh | PanelAction::Retry => {
+            PanelAction::Refresh
+            | PanelAction::Retry
+            | PanelAction::Search
+            | PanelAction::Verify => {
                 if !self.busy.get_untracked() {
                     self.reload(true);
                 }
             }
             PanelAction::OpenShizuku => self.perform(Action::OpenShizuku),
             PanelAction::HowToFix => self.open(Layer::Sheet(Sheet::HowToFix)),
+            PanelAction::HowToConnect => self.open(Layer::Sheet(Sheet::HowToConnect)),
+            PanelAction::Pair => self.open_pairing(false),
+            PanelAction::Sync | PanelAction::SyncOthers(_) => self.sync(),
+            PanelAction::CompareVersions | PanelAction::Decide => self.open_question(),
         }
     }
 
     pub fn ask_restore(self, request: Request) {
         // The second tap of a double tap would open the dialog twice.
-        if untrack(|| self.is_covered()) {
+        if untrack(|| self.is_covered()) || self.blocked_by_copy() {
             return;
         }
         self.restore_stage.set(Stage::Asking);
         self.open(Layer::Restore(request));
     }
 
+    /// Takes the place of the sheet that asked for it.
+    pub fn ask_restore_from_sheet(self, request: Request) {
+        if untrack(|| self.sheet()).is_none() || self.blocked_by_copy() {
+            return;
+        }
+        self.restore_stage.set(Stage::Asking);
+        self.replace_top(Layer::Restore(request));
+    }
+
     /// Undoing is a restore of the version just replaced, already confirmed by the tap.
     fn undo(self, request: Request) {
-        if untrack(|| self.is_covered()) {
+        if untrack(|| self.is_covered()) || self.blocked_by_copy() {
             return;
         }
         self.ask_restore(request.clone());
@@ -455,7 +536,7 @@ impl App {
         });
     }
 
-    fn notify(self, text: impl Into<String>) {
+    pub fn notify(self, text: impl Into<String>) {
         self.show_notice(Notice {
             text: text.into(),
             undo: None,
@@ -514,9 +595,22 @@ impl App {
     /// Replaces the top layer without adding another step back.
     pub fn replace_top(self, layer: Layer) {
         self.layers.update(|c| {
-            c.pop();
-            c.push(layer);
+            if let Some(top) = c.iter_mut().rfind(|l| **l != Layer::CopyGuard) {
+                *top = layer;
+            }
         });
+    }
+
+    /// Until the copy ends, going back closes what is open but never the app.
+    pub fn guard_copy(self) {
+        if self
+            .layers
+            .with_untracked(|c| c.contains(&Layer::CopyGuard))
+        {
+            return;
+        }
+        push_entry(self.layers.with_untracked(Vec::len) + 1);
+        self.layers.update(|c| c.push(Layer::CopyGuard));
     }
 
     pub fn close(self) {
@@ -543,8 +637,27 @@ impl App {
             }
             return;
         }
-        if self.layers.with_untracked(Vec::len) > depth {
+        let open = self.layers.with_untracked(Vec::len);
+        if open <= depth {
+            return;
+        }
+        if !untrack(|| self.link.is_copying()) {
             self.layers.update(|c| c.truncate(depth));
+            return;
+        }
+        self.layers.update(|c| {
+            while c.len() > depth
+                && let Some(top) = c.iter().rposition(|l| *l != Layer::CopyGuard)
+            {
+                c.remove(top);
+            }
+        });
+        let left = self.layers.with_untracked(Vec::len);
+        for depth in depth..left {
+            push_entry(depth + 1);
+        }
+        if left > depth {
+            self.notify(COPY_CONTINUES);
         }
     }
 }
@@ -659,12 +772,24 @@ pub fn Root() -> impl IntoView {
         measure_font();
         spawn_local(bridge::apply_colors());
         app.on_return();
+        app.watch_link();
         #[cfg(feature = "samples")]
         crate::samples::stage(app);
     });
 
+    // The guard may have to wait for a sheet opened over it.
+    Effect::new(move || {
+        let on_top = app
+            .layers
+            .with(|c| matches!(c.last(), Some(Layer::CopyGuard)));
+        if on_top && !app.link.is_copying() {
+            app.close();
+        }
+    });
+
     let is_covered = Memo::new(move |_| app.is_covered());
     let screen = Memo::new(move |_| app.screen());
+    let popup = Memo::new(move |_| app.top());
     let restore_request = Memo::new(move |_| app.restore_request());
     view! {
         <div id="ruler" aria-hidden="true"></div>
@@ -673,10 +798,17 @@ pub fn Root() -> impl IntoView {
                 Screen::Opening => None,
                 Screen::Setup => Some(view! { <Setup /> }.into_any()),
                 Screen::Backups(target) => Some(view! { <BackupsScreen target /> }.into_any()),
+                Screen::Pair => Some(view! { <Pairing /> }.into_any()),
                 Screen::Home => Some(view! { <Home /> }.into_any()),
             }}
         </div>
         <Sheets />
+        <Show when=move || popup.get() == Some(Layer::Menu)>
+            <MenuPopup />
+        </Show>
+        <Show when=move || popup.get() == Some(Layer::Unpair)>
+            <UnpairDialog />
+        </Show>
         {move || restore_request.get().map(|request| view! { <RestoreDialog request /> })}
         <div
             class="snackbar-slot"
