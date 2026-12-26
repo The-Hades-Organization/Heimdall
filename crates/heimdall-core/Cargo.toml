@@ -1,0 +1,19 @@
+[package]
+name = "heimdall-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+heimdall-types.workspace = true
+aes = "0.9"
+cbc = { version = "0.2", default-features = false }
+quick-xml = "0.42"
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

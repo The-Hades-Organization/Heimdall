@@ -1,0 +1,305 @@
+//! Types exchanged between the core, the Kotlin layer (as JSON) and the interface.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Game {
+    Stardew,
+    Terraria,
+}
+
+impl Game {
+    /// Display order of the list.
+    pub const ALL: [Self; 2] = [Self::Stardew, Self::Terraria];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stardew => "Stardew Valley",
+            Self::Terraria => "Terraria",
+        }
+    }
+
+    pub fn package(self) -> &'static str {
+        match self {
+            Self::Stardew => "com.chucklefish.stardewvalley",
+            Self::Terraria => "com.and.games505.TerrariaPaid",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SaveKind {
+    Farm,
+    Character,
+    World,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Season {
+    Spring,
+    Summer,
+    Fall,
+    Winter,
+}
+
+/// Terraria character difficulty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Difficulty {
+    Classic,
+    Mediumcore,
+    Hardcore,
+    Journey,
+}
+
+/// Terraria world mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorldMode {
+    Classic,
+    Expert,
+    Master,
+    Journey,
+}
+
+/// What was read from inside the file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum Details {
+    Farm {
+        farmer: String,
+        season: Season,
+        day: u32,
+        year: u32,
+        gold: i64,
+        played_ms: u64,
+    },
+    Character {
+        /// `None` when the game uses a value Heimdall does not know.
+        difficulty: Option<Difficulty>,
+        played_ms: u64,
+    },
+    World {
+        seed: String,
+        width: u32,
+        height: u32,
+        mode: Option<WorldMode>,
+        times_saved: u32,
+    },
+}
+
+/// Why the details are missing or cannot be trusted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Warning {
+    /// A version or structure Heimdall does not know.
+    UnknownFormat,
+    /// The file ends too early or part of the save is missing.
+    Incomplete,
+    /// The system refused the read.
+    Unreadable,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Save {
+    /// Stable across reads and unique across games: `terraria/Worlds/x.wld`.
+    pub id: String,
+    pub game: Game,
+    pub kind: SaveKind,
+    /// Name given by the player; without one, the file or folder name.
+    pub name: String,
+    /// Date of the main file, in milliseconds since 1970.
+    pub saved_at: u64,
+    /// Bytes of everything that belongs to the save (no `.bak` or `_old`).
+    pub size: u64,
+    /// `None` only when there is a `warning`.
+    pub details: Option<Details>,
+    pub warning: Option<Warning>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FolderState {
+    /// The folder exists and was read, even if empty.
+    Read,
+    /// The game has not created the folder yet.
+    Missing,
+    /// The folder exists but could not be opened.
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameSaves {
+    pub game: Game,
+    pub folder: FolderState,
+    /// Newest first, with characters before worlds.
+    pub saves: Vec<Save>,
+}
+
+/// One complete read of the saves on this phone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Snapshot {
+    /// Milliseconds since 1970.
+    pub taken_at: u64,
+    /// One item per game, in `Game::ALL` order.
+    pub games: Vec<GameSaves>,
+}
+
+/// Reply from the privileged process, which cannot throw Rust exceptions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Reply<T> {
+    Ok(T),
+    Error(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ShizukuStatus {
+    pub installed: bool,
+    pub running: bool,
+    pub granted: bool,
+    /// Permanently denied: it can only be granted inside Shizuku.
+    pub denied: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledGame {
+    pub game: Game,
+    /// The game's system icon, as `data:image/png;base64,...`.
+    pub icon: Option<String>,
+}
+
+/// What the Kotlin layer knows without opening any save.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Status {
+    pub shizuku: ShizukuStatus,
+    pub developer_options: bool,
+    /// `None` when Android does not let us read it.
+    pub wireless_debugging: Option<bool>,
+    /// Installed games only.
+    pub games: Vec<InstalledGame>,
+}
+
+pub const SETUP_STEPS: usize = 5;
+
+impl Status {
+    /// Install Shizuku, Developer options, Wireless debugging, start Shizuku
+    /// and allow Heimdall.
+    ///
+    /// Once Shizuku is running, the first four have served their purpose, even
+    /// if Wireless debugging turned itself off afterwards.
+    pub fn setup_steps(&self) -> [bool; SETUP_STEPS] {
+        let shizuku = &self.shizuku;
+        let running = shizuku.installed && shizuku.running;
+        [
+            shizuku.installed,
+            running || self.developer_options,
+            running || (self.developer_options && self.wireless_debugging == Some(true)),
+            running,
+            running && shizuku.granted,
+        ]
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.setup_steps().iter().all(|done| *done)
+    }
+}
+
+/// What the interface may ask of the Kotlin layer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Action {
+    InstallShizuku,
+    OpenAboutPhone,
+    OpenDeveloperOptions,
+    OpenShizuku,
+    RequestShizukuPermission,
+}
+
+impl Action {
+    /// Command name in the Kotlin plugin.
+    pub fn command(self) -> &'static str {
+        match self {
+            Self::InstallShizuku => "installShizuku",
+            Self::OpenAboutPhone => "openAboutPhone",
+            Self::OpenDeveloperOptions => "openDeveloperOptions",
+            Self::OpenShizuku => "openShizuku",
+            Self::RequestShizukuPermission => "requestShizukuPermission",
+        }
+    }
+}
+
+/// Material roles (`primary`, `on-primary-container`, ...) as `#rrggbb`, per
+/// theme. Empty before Android 12.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Colors {
+    pub light: BTreeMap<String, String>,
+    pub dark: BTreeMap<String, String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(installed: bool, running: bool, granted: bool) -> Status {
+        Status {
+            shizuku: ShizukuStatus {
+                installed,
+                running,
+                granted,
+                denied: false,
+            },
+            ..Status::default()
+        }
+    }
+
+    #[test]
+    fn running_shizuku_completes_the_earlier_steps() {
+        assert_eq!(
+            status(true, true, false).setup_steps(),
+            [true, true, true, true, false]
+        );
+        assert!(status(true, true, true).is_ready());
+    }
+
+    #[test]
+    fn nothing_is_ready_without_shizuku() {
+        assert_eq!(
+            status(false, true, true).setup_steps(),
+            [false; SETUP_STEPS]
+        );
+        let partial = Status {
+            developer_options: true,
+            ..status(true, false, true)
+        };
+        assert_eq!(partial.setup_steps(), [true, true, false, false, false]);
+    }
+
+    #[test]
+    fn details_json_carries_the_kind() {
+        let details = Details::Character {
+            difficulty: Some(Difficulty::Classic),
+            played_ms: 5,
+        };
+        assert_eq!(
+            serde_json::to_string(&details).unwrap(),
+            r#"{"kind":"character","difficulty":"classic","playedMs":5}"#
+        );
+    }
+}

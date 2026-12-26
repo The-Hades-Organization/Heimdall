@@ -16,3 +16,13 @@ captures/
 /saves/
 *.plr
 *.wld
+
+# Local only, never in git
+/.tmp/
+/.ferramentas/
+/saida/
+/.design-sync-reports/
+/target/
+dist/
+/src-tauri/gen/
+*.p12
