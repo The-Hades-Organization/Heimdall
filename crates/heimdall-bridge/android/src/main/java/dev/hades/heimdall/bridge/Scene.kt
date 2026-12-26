@@ -76,7 +76,11 @@ internal class Scene(val context: Context) {
     private val claimsSame = copy == null && glance?.short == ALL_SAME
     val isAllSame = claimsSame && saves.all { it.side == GlanceSide.SAME }
 
-    private val unknownCount = saves.count { it.side == GlanceSide.UNKNOWN }
+    /** There is no other phone, so nothing is missing from the comparison. */
+    val isUnpaired = glance?.isUnpaired == true
+
+    private val unknownCount =
+        if (isUnpaired) 0 else saves.count { it.side == GlanceSide.UNKNOWN }
 
     /** "2 sem comparação". Null when every save was compared. */
     val uncompared: String? = if (unknownCount > 0) "$unknownCount sem comparação" else null

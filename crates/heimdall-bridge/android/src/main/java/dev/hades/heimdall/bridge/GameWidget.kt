@@ -108,7 +108,7 @@ class GameWidget : HeimdallWidget() {
             unknown.isNotEmpty() ->
                 content(
                     Look.QUIET,
-                    "Falta comparar",
+                    if (scene.isUnpaired) "Só neste celular" else "Falta comparar",
                     names(unknown),
                     unknown.first().here?.let { "$it aqui" },
                 )

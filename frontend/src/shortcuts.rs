@@ -114,14 +114,15 @@ impl App {
         bridge::keep_list(untrack(|| self.list()))
     }
 
-    /// The saves of both phones, or nothing without another phone.
+    /// The saves of both phones, or only of this one while there is no other: without
+    /// them, every widget would look the same.
     fn list(self) -> GlanceList {
         let (peer, record) = (self.link.peer.get(), self.link.record.get());
         let name = match (&peer, &record) {
-            (Some(peer), _) => &peer.name,
+            (Some(peer), _) => Some(&*peer.name),
             // Who the other phone is may not be known yet.
-            (None, Some(record)) => record.peer_name(),
-            (None, None) => return GlanceList::default(),
+            (None, Some(record)) => Some(record.peer_name()),
+            (None, None) => None,
         };
         let games = self.snapshot.with(|snapshot| {
             let snapshot = snapshot.as_ref()?;
@@ -129,7 +130,7 @@ impl App {
             Some(record::games(record.as_ref(), snapshot, &decisions))
         });
         GlanceList::new(
-            Some(peer_name(name)),
+            name.map(peer_name),
             record.as_ref().map(|record| record.compared_at),
             games.unwrap_or_default(),
         )
