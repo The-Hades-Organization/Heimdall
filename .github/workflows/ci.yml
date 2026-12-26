@@ -4,7 +4,7 @@ name: ci
 on:
   push:
     branches-ignore: ["spike/**", "design/**"]
-    paths: [".github/workflows/ci.yml", "Cargo.*", "crates/**", "frontend/**"]
+    paths: [".github/workflows/ci.yml", "Cargo.*", "crates/**", "frontend/**", "src-tauri/**"]
   workflow_dispatch:
 
 permissions:

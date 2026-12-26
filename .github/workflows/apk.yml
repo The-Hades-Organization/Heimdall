@@ -1,4 +1,5 @@
-# Builds the test APK. Runs when the Android layer changes or on demand.
+# Builds the test APK. Runs when the core or the Android layer changes. To save
+# minutes, a change only in the interface needs a manual run.
 name: apk
 
 on:
@@ -7,7 +8,10 @@ on:
     paths:
       - .github/workflows/apk.yml
       - .github/ci.init.gradle.kts
+      - Cargo.toml
       - Cargo.lock
+      - crates/heimdall-core/**
+      - crates/heimdall-types/**
       - crates/heimdall-privileged/**
       - crates/heimdall-bridge/**
       - src-tauri/**

@@ -1517,9 +1517,7 @@ dependencies = [
 name = "heimdall-bridge"
 version = "0.2.0"
 dependencies = [
- "heimdall-types",
  "serde",
- "serde_json",
  "tauri",
  "tauri-plugin",
 ]
