@@ -51,6 +51,7 @@ internal object SystemColors {
             Resource.system_on_primary_container_light,
             Resource.system_on_primary_container_dark,
         ),
+        Role("secondary", Resource.system_secondary_light, Resource.system_secondary_dark),
         Role(
             "secondary-container",
             Resource.system_secondary_container_light,
@@ -63,6 +64,11 @@ internal object SystemColors {
         ),
         Role("tertiary", Resource.system_tertiary_light, Resource.system_tertiary_dark),
         Role(
+            "on-tertiary",
+            Resource.system_on_tertiary_light,
+            Resource.system_on_tertiary_dark,
+        ),
+        Role(
             "tertiary-container",
             Resource.system_tertiary_container_light,
             Resource.system_tertiary_container_dark,
@@ -73,21 +79,20 @@ internal object SystemColors {
             Resource.system_on_tertiary_container_dark,
         ),
         Role("error", Resource.system_error_light, Resource.system_error_dark),
-        Role("on-error", Resource.system_on_error_light, Resource.system_on_error_dark),
         Role(
-            "error-container",
-            Resource.system_error_container_light,
-            Resource.system_error_container_dark,
-        ),
-        Role(
-            "on-error-container",
-            Resource.system_on_error_container_light,
-            Resource.system_on_error_container_dark,
+            "surface-container-low",
+            Resource.system_surface_container_low_light,
+            Resource.system_surface_container_low_dark,
         ),
         Role(
             "surface-container",
             Resource.system_surface_container_light,
             Resource.system_surface_container_dark,
+        ),
+        Role(
+            "surface-container-high",
+            Resource.system_surface_container_high_light,
+            Resource.system_surface_container_high_dark,
         ),
         Role(
             "surface-container-highest",
@@ -105,12 +110,7 @@ internal object SystemColors {
             Resource.system_on_surface_variant_light,
             Resource.system_on_surface_variant_dark,
         ),
-        Role(
-            "outline-variant",
-            Resource.system_outline_variant_light,
-            Resource.system_outline_variant_dark,
-        ),
-    )
+    ) + INVERSE
 
     /** Android 12 and 13 only have the palettes; the roles come from Material tones. */
     @RequiresApi(Build.VERSION_CODES.S)
@@ -136,19 +136,30 @@ internal object SystemColors {
         Role("on-primary", Resource.system_accent1_0, Resource.system_accent1_800),
         Role("primary-container", Resource.system_accent1_100, Resource.system_accent1_700),
         Role("on-primary-container", Resource.system_accent1_700, Resource.system_accent1_100),
+        Role("secondary", Resource.system_accent2_600, Resource.system_accent2_200),
         Role("secondary-container", Resource.system_accent2_100, Resource.system_accent2_700),
         Role("on-secondary-container", Resource.system_accent2_700, Resource.system_accent2_100),
         Role("tertiary", Resource.system_accent3_600, Resource.system_accent3_200),
+        Role("on-tertiary", Resource.system_accent3_0, Resource.system_accent3_800),
         Role("tertiary-container", Resource.system_accent3_100, Resource.system_accent3_700),
         Role("on-tertiary-container", Resource.system_accent3_700, Resource.system_accent3_100),
         Role("on-surface", Resource.system_neutral1_900, Resource.system_neutral1_100),
         Role("on-surface-variant", Resource.system_neutral2_700, Resource.system_neutral2_200),
-        Role("outline-variant", Resource.system_neutral2_200, Resource.system_neutral2_700),
-    )
+    ) + INVERSE
+
+    /** Not among the system roles, but the palette has their exact Material tones. */
+    @get:RequiresApi(Build.VERSION_CODES.S)
+    private val INVERSE
+        get() = listOf(
+            Role("inverse-surface", Resource.system_neutral1_800, Resource.system_neutral1_100),
+            Role("inverse-on-surface", Resource.system_neutral1_50, Resource.system_neutral1_800),
+        )
 
     /** Tones the system palette does not provide. */
     private val SURFACES = listOf(
+        Neutral("surface-container-low", 96.0, 10.0),
         Neutral("surface-container", 94.0, 12.0),
+        Neutral("surface-container-high", 92.0, 17.0),
         Neutral("surface-container-highest", 90.0, 22.0),
         Neutral("surface-bright", 98.0, 24.0),
     )
@@ -156,9 +167,6 @@ internal object SystemColors {
     /** Material's default red: before Android 14 the system does not provide it. */
     private val ERROR = listOf(
         Fixed("error", 0xBA1A1A, 0xFFB4AB),
-        Fixed("on-error", 0xFFFFFF, 0x690005),
-        Fixed("error-container", 0xFFDAD6, 0x93000A),
-        Fixed("on-error-container", 0x93000A, 0xFFDAD6),
     )
 
     /** The Material tone is the CIELAB L*. */
