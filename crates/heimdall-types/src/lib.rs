@@ -157,6 +157,33 @@ pub struct Snapshot {
     pub games: Vec<GameSaves>,
 }
 
+/// A copy of a save, kept before something replaced it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Backup {
+    /// Opaque to everyone but the core, which accepts it only if it is listed.
+    pub id: String,
+    /// When the copy was made, in milliseconds since 1970.
+    pub created_at: u64,
+    /// The save as it was when copied. `save.id` is the save it goes back to.
+    pub save: Save,
+}
+
+/// Every backup on this phone, newest copy first.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Backups {
+    pub backups: Vec<Backup>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Restored {
+    /// Backup of the version just replaced; restoring it undoes this restore.
+    /// `None` when the save no longer existed on the phone.
+    pub replaced: Option<String>,
+}
+
 /// Reply from the privileged process, which cannot throw Rust exceptions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
