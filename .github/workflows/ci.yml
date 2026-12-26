@@ -1,0 +1,61 @@
+# Fast checks. The Android layer only compiles in the `apk` workflow.
+name: ci
+
+on:
+  push:
+    branches-ignore: ["spike/**", "design/**"]
+    paths: [".github/workflows/ci.yml", "Cargo.*", "crates/**", "frontend/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  TRUNK: 0.22.3
+  TRUNK_SHA256: 755255661b7742c87dcf7f966d71c5b0b36cc45ab937305f3a5d297c46f5e797
+  CARGO_INCREMENTAL: 0
+  # The release profile uses LTO; here it only matters that it compiles.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci
+          cache-directories: ~/.cache/trunk
+
+      - name: Tools
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
+          curl -fsSLo trunk.tgz "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK/trunk-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$TRUNK_SHA256  trunk.tgz" | sha256sum -c
+          tar xzf trunk.tgz && rm trunk.tgz
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          rustup target add wasm32-unknown-unknown
+
+      - run: cargo fmt --all --check
+
+      - name: Clippy (core)
+        run: cargo clippy --locked -p heimdall-types -p heimdall-core -p heimdall-privileged --all-targets -- -D warnings
+
+      - name: Clippy (frontend)
+        run: cargo clippy --locked -p heimdall-frontend --target wasm32-unknown-unknown -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked -p heimdall-types -p heimdall-core -p heimdall-privileged -p heimdall-frontend
+
+      - name: Frontend
+        working-directory: frontend
+        run: trunk build --release --locked
