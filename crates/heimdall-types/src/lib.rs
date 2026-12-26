@@ -143,6 +143,9 @@ pub enum FolderState {
 pub struct GameSaves {
     pub game: Game,
     pub folder: FolderState,
+    /// A restore of this game died halfway and is still pending.
+    #[serde(default)]
+    pub interrupted: bool,
     /// Newest first, with characters before worlds.
     pub saves: Vec<Save>,
 }
@@ -180,7 +183,8 @@ pub struct Backups {
 #[serde(rename_all = "camelCase", default)]
 pub struct Restored {
     /// Backup of the version just replaced; restoring it undoes this restore.
-    /// `None` when the save no longer existed on the phone.
+    /// `None` when there is nothing to go back to: the save no longer existed on
+    /// the phone, or lacked its main file.
     pub replaced: Option<String>,
 }
 
@@ -189,7 +193,36 @@ pub struct Restored {
 #[serde(rename_all = "camelCase")]
 pub enum Reply<T> {
     Ok(T),
+    /// It failed, and the saves are as they were.
     Error(String),
+    /// It failed or may still be running, and the save may have changed.
+    Unsure(String),
+}
+
+impl<T> From<Result<T, String>> for Reply<T> {
+    fn from(result: Result<T, String>) -> Self {
+        result.map_or_else(Self::Error, Self::Ok)
+    }
+}
+
+impl<T> From<Result<T, RestoreFailure>> for Reply<T> {
+    fn from(result: Result<T, RestoreFailure>) -> Self {
+        match result {
+            Ok(value) => Self::Ok(value),
+            Err(RestoreFailure::Unchanged(reason)) => Self::Error(reason),
+            Err(RestoreFailure::Unsure(reason)) => Self::Unsure(reason),
+        }
+    }
+}
+
+/// Why a restore did not finish, in words ready for the person.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RestoreFailure {
+    /// The save is as it was.
+    Unchanged(String),
+    /// The save may have changed, or be about to.
+    Unsure(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

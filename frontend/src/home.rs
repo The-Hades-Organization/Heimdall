@@ -8,6 +8,7 @@ use wasm_bindgen::prelude::*;
 use crate::app::{App, Layer, Sheet, reduced_motion};
 use crate::icons::{Icon, draw};
 use crate::panel::{self, Failure, Group, Panel, PanelAction, Tone};
+use crate::problem::warning_badge;
 use crate::{bridge, clock, text};
 
 /// Takes focus back when the Backups screen closes.
@@ -172,10 +173,7 @@ fn SaveRow(initial: Save, group: Memo<Group>) -> impl IntoView {
     });
     let support = move || {
         save.with(|save| match save.warning {
-            Some(warning) => view! {
-                <span class="badge label-large problem">{draw(Icon::Error)} {text::warning(warning).0}</span>
-            }
-            .into_any(),
+            Some(warning) => warning_badge(warning).into_any(),
             None => {
                 let now = clock::moment(app.now.get());
                 let support = text::support(save, clock::moment(save.saved_at), now);

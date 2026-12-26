@@ -96,6 +96,11 @@ impl Manifest {
         Ok((manifest, location))
     }
 
+    /// Without its main file a save does not open, though its copy is still kept.
+    pub fn has_main(&self) -> bool {
+        self.files.iter().any(|file| file.part == Part::Main)
+    }
+
     pub fn into_backup(self, id: BackupId) -> Backup {
         Backup {
             id: id.to_string(),
@@ -170,7 +175,7 @@ impl Journal {
 }
 
 /// The phone's storage ignores case, so names that differ only by it collide.
-fn are_valid<'a>(location: &Location, mut parts: impl Iterator<Item = &'a Part>) -> bool {
+pub fn are_valid<'a>(location: &Location, mut parts: impl Iterator<Item = &'a Part>) -> bool {
     let mut seen = BTreeSet::new();
     parts.all(|part| {
         let key = match part {

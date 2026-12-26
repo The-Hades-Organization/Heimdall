@@ -5,8 +5,9 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use heimdall_types::{
-    Action, Backup, Details, Difficulty, FolderState, Game, GameSaves, InstalledGame, Restored,
-    SETUP_STEPS, Save, SaveKind, Season, ShizukuStatus, Snapshot, Status, Warning, WorldMode,
+    Action, Backup, Details, Difficulty, FolderState, Game, GameSaves, InstalledGame,
+    RestoreFailure, Restored, SETUP_STEPS, Save, SaveKind, Season, ShizukuStatus, Snapshot, Status,
+    Warning, WorldMode,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -14,8 +15,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::app::{App, Layer, Sheet};
-use crate::bridge::{self, RestoreFailure};
-use crate::{clock, storage};
+use crate::{bridge, clock, storage};
 
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
@@ -77,7 +77,7 @@ pub fn prepare() {
             });
         }
         "stopped-no-list" | "backups-stopped" => storage::save_ready(),
-        "collapsed" | "collapsed-warning" => {
+        "collapsed" | "collapsed-warning" | "collapsed-interrupted" => {
             storage::save_collapsed(&Game::ALL.into_iter().collect());
         }
         _ => {}
@@ -113,7 +113,9 @@ pub fn stage(app: App) {
                 "permission-refused" => app.perform(Action::RequestShizukuPermission),
                 "notice" => app.perform(Action::InstallShizuku),
                 "backups-reloading" | "backups-stale" => app.reload(true),
-                name if name.starts_with("restore") => press_restore(name != "restore"),
+                name if name.starts_with("restore") => {
+                    press_restore(!matches!(name, "restore" | "restore-warning"));
+                }
                 _ => {}
             }
         },
@@ -249,11 +251,15 @@ pub async fn restore(_id: String) -> Result<Restored, RestoreFailure> {
     match scene().as_str() {
         "restore-running" => sleep(FOREVER).await,
         "restore-game-open" => {
-            return Err(RestoreFailure::Said(
-                "O Stardew Valley está aberto. Feche o jogo e tente de novo. Nada mudou.".into(),
+            return Err(RestoreFailure::Unchanged(
+                "O Stardew Valley está aberto. Nada foi alterado. Feche o jogo, tire-o da lista de apps recentes e tente de novo.".into(),
             ));
         }
-        "restore-no-answer" => return Err(RestoreFailure::Unknown),
+        "restore-no-answer" => {
+            return Err(RestoreFailure::Unsure(
+                "O Heimdall não conseguiu confirmar se a restauração terminou. Confira o save na lista antes de abrir o jogo.".into(),
+            ));
+        }
         _ => sleep(400).await,
     }
     RESTORES.set(RESTORES.get() + 1);
@@ -303,7 +309,11 @@ fn kept() -> Vec<Backup> {
         copy("vale", 4 * DAY + 2 * HOUR, |s| times(s, 208)),
         copy("vale", 6 * DAY, |s| times(s, 199)),
     ]);
+    if scene() == "restore-warning" {
+        kept[1].save.warning = Some(Warning::Incomplete);
+    }
     if scene() == "backups-extremes" {
+        kept[2].save.warning = Some(Warning::Incomplete);
         kept.push(Backup {
             id: "gone".into(),
             created_at: clock::now() - 400 * DAY,
@@ -431,11 +441,13 @@ fn snapshot() -> Snapshot {
             GameSaves {
                 game: Game::Stardew,
                 folder: stardew_folder,
+                interrupted: scene().ends_with("interrupted"),
                 saves: stardew,
             },
             GameSaves {
                 game: Game::Terraria,
                 folder: terraria_folder,
+                interrupted: false,
                 saves: terraria,
             },
         ],

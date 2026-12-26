@@ -160,7 +160,10 @@ internal object ShizukuAccess {
         currentRequest?.waitAtMost(RETURN_GRACE_MS)
     }
 
-    /** Errors arrive as [ReadableFailure], here and in the two below. */
+    /**
+     * Errors arrive as [ReadableFailure], here and in the two below. In [restore],
+     * that means the restore never began.
+     */
     fun readSaves(context: Context): CompletableFuture<String> =
         share(Reading.SAVES) {
             withService(context) { service ->
@@ -219,16 +222,20 @@ internal object ShizukuAccess {
             background,
         )
 
-    /** From here on the save may already have changed, so no failure may deny it. */
+    /**
+     * From here on the save may already have changed. Anything thrown would reach
+     * the person as a restore that never began, so not even an [Error] gets out.
+     */
     private fun awaitRestore(answer: CompletableFuture<String>): String =
         try {
             await(answer, RESTORE_TIMEOUT_MS, RESTORE_TOOK_TOO_LONG)
-        } catch (e: ReadableFailure) {
-            throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             Log.e(LOG_TAG, "Restore ended without an answer", e)
-            throw ReadableFailure(RESTORE_UNCONFIRMED, e)
+            unsure((e as? ReadableFailure)?.message ?: RESTORE_UNCONFIRMED)
         }
+
+    /** JSON of `Reply::Unsure`, in the same shape Rust writes. */
+    private fun unsure(reason: String): String = JSObject().put("unsure", reason).toString()
 
     /**
      * Only the app can create its own folder in `Android/data`. The privileged

@@ -11,6 +11,10 @@ pub enum Failure {
     StoreUnavailable,
     UnknownBackup,
     DamagedBackup,
+    /// A copy of a save that had already lost its main file.
+    IncompleteBackup,
+    /// Names that the phone's storage would take for the same file.
+    NamesCollide,
     SaveNotFound,
     SaveChanged,
     SavesFolderMissing(Game),
@@ -23,10 +27,16 @@ pub enum Failure {
     /// Failed halfway, and the previous version, if any, is only in the backups.
     NotUndone {
         game: Game,
+        /// Whether there is one to restore.
         has_backup: bool,
     },
     /// A previous restore died halfway and could not be undone.
     Interrupted(Game),
+    /// A previous restore died halfway, and the disk refused to finish or undo it.
+    Pending(
+        Game,
+        #[expect(dead_code, reason = "only reaches the log, through Debug")] io::Error,
+    ),
 }
 
 pub type Result<T> = std::result::Result<T, Failure>;
@@ -38,6 +48,48 @@ impl From<io::Error> for Failure {
 }
 
 impl Failure {
+    /// Whether the save is surely as it was before the restore was asked for.
+    pub fn keeps_the_save(&self) -> bool {
+        match self {
+            // What holds the store may be another restore of the same save.
+            Self::Busy | Self::NotUndone { .. } | Self::Interrupted(_) | Self::Pending(..) => false,
+            Self::StoreUnavailable
+            | Self::UnknownBackup
+            | Self::DamagedBackup
+            | Self::IncompleteBackup
+            | Self::NamesCollide
+            | Self::SaveNotFound
+            | Self::SaveChanged
+            | Self::SavesFolderMissing(_)
+            | Self::GameOpen(_)
+            | Self::GameUnknown(_)
+            | Self::Disk(_)
+            | Self::Undone => true,
+        }
+    }
+
+    /// The game this failure, found while recovering, leaves with a restore pending.
+    pub fn pending_game(&self) -> Option<Game> {
+        match self {
+            Self::GameOpen(game)
+            | Self::GameUnknown(game)
+            | Self::NotUndone { game, .. }
+            | Self::Interrupted(game)
+            | Self::Pending(game, _) => Some(*game),
+            Self::Busy
+            | Self::StoreUnavailable
+            | Self::UnknownBackup
+            | Self::DamagedBackup
+            | Self::IncompleteBackup
+            | Self::NamesCollide
+            | Self::SaveNotFound
+            | Self::SaveChanged
+            | Self::SavesFolderMissing(_)
+            | Self::Disk(_)
+            | Self::Undone => None,
+        }
+    }
+
     /// `action` completes "Não deu para ...".
     pub fn message(&self, action: &str) -> String {
         match self {
@@ -53,6 +105,17 @@ impl Failure {
             Self::DamagedBackup => "Esse backup está danificado e não pode ser usado. Nada foi \
                                     alterado. Escolha outro backup."
                 .into(),
+            Self::IncompleteBackup => {
+                "Falta o arquivo principal nesse backup, e o jogo não abriria o \
+                                       save. Nada foi alterado. Escolha outro backup."
+                    .into()
+            }
+            Self::NamesCollide => {
+                "Esse backup e o save atual têm arquivos com o mesmo nome, mudando \
+                                   só maiúsculas e minúsculas. Nada foi alterado. Escolha outro \
+                                   backup."
+                    .into()
+            }
             Self::SaveNotFound => "Esse save não está mais no celular. Nada foi alterado. \
                                    Atualize a lista de saves."
                 .into(),
@@ -93,7 +156,7 @@ impl Failure {
                 has_backup: true,
             } => format!(
                 "A restauração falhou no meio, e o save pode estar incompleto. Não abra o {}. A \
-                 versão anterior é o backup mais recente desse save: restaure-a.",
+                 versão anterior está na lista de backups: restaure-a.",
                 game.name()
             ),
             Self::NotUndone {
@@ -107,6 +170,11 @@ impl Failure {
             Self::Interrupted(game) => format!(
                 "Uma restauração do {} parou no meio, e o save pode estar incompleto. A versão \
                  anterior está na lista de backups: restaure-a.",
+                game.name()
+            ),
+            Self::Pending(game, _) => format!(
+                "Uma restauração anterior do {} não terminou, e o save pode estar incompleto. Não \
+                 abra o jogo. Tente de novo.",
                 game.name()
             ),
         }

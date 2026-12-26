@@ -196,7 +196,7 @@ pub fn group(
     let stopped = status.is_some_and(|e| !shizuku_running(e));
     let game_saves = snapshot.and_then(|l| l.games.iter().find(|j| j.game == game));
 
-    if let Some(game_saves) = game_saves.filter(|l| !l.saves.is_empty()) {
+    if let Some(game_saves) = game_saves.filter(|l| l.interrupted || !l.saves.is_empty()) {
         return with_saves(game_saves);
     }
     if !installed {
@@ -249,6 +249,11 @@ pub fn group(
 }
 
 const FOLDER_FAILED: (&str, &str) = ("A pasta não abriu", "Feche o jogo e tente de novo.");
+/// Reading again finishes or undoes it, unless its old version was lost.
+const INTERRUPTED: (&str, &str) = (
+    "Restauração interrompida",
+    "Feche o jogo e atualize a lista antes de abrir de novo. Se o aviso continuar, restaure um backup.",
+);
 
 fn notice(title: &'static str, text: &'static str, summary: &str) -> Group {
     Group {
@@ -259,24 +264,28 @@ fn notice(title: &'static str, text: &'static str, summary: &str) -> Group {
 }
 
 fn with_saves(game_saves: &GameSaves) -> Group {
-    let failed = game_saves.folder == FolderState::Failed;
+    let problem = if game_saves.interrupted {
+        Some(INTERRUPTED)
+    } else {
+        (game_saves.folder == FolderState::Failed).then_some(FOLDER_FAILED)
+    };
     let warnings = game_saves
         .saves
         .iter()
         .filter(|s| s.warning.is_some())
         .count();
     let total = text::saves(game_saves.saves.len());
-    let summary = match (failed, warnings) {
-        (true, _) => FOLDER_FAILED.0.into(),
-        (false, 0) => total,
-        (false, n) => format!("{total}, {n} com aviso"),
+    let summary = match (problem, warnings) {
+        (Some((title, _)), _) => title.into(),
+        (None, 0) => total,
+        (None, n) => format!("{total}, {n} com aviso"),
     };
     Group {
         saves: game_saves.saves.clone(),
-        notice: failed.then_some(FOLDER_FAILED),
+        notice: problem,
         skeleton: false,
         summary,
-        has_problem: failed || warnings > 0,
+        has_problem: problem.is_some() || warnings > 0,
     }
 }
 
@@ -425,6 +434,7 @@ mod tests {
             games: vec![GameSaves {
                 game: Game::Stardew,
                 folder,
+                interrupted: false,
                 saves,
             }],
         }
@@ -502,6 +512,20 @@ mod tests {
         let g = group(Game::Stardew, Some(&e), Some(&l), false);
         assert_eq!(g.summary, "2 saves, 1 com aviso");
         assert!(g.has_problem);
+    }
+
+    #[test]
+    fn an_interrupted_restore_shows_with_or_without_saves() {
+        let e = status(true, &Game::ALL);
+        for saves in [vec![], vec![save(None)]] {
+            let mut l = snapshot(FolderState::Read, saves.clone());
+            l.games[0].interrupted = true;
+            let g = group(Game::Stardew, Some(&e), Some(&l), false);
+            assert_eq!(g.notice, Some(INTERRUPTED));
+            assert_eq!(g.summary, INTERRUPTED.0);
+            assert_eq!(g.saves, saves);
+            assert!(g.has_problem);
+        }
     }
 
     #[test]

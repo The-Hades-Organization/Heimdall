@@ -316,6 +316,16 @@ pub enum Current {
     Unknown,
 }
 
+/// What a warning means for who is about to restore the copy.
+fn backup_warning(warning: Warning) -> &'static str {
+    match warning {
+        Warning::Incomplete => "Falta uma parte deste backup, e o jogo pode não abrir o save.",
+        Warning::UnknownFormat | Warning::Unreadable => {
+            "O Heimdall não conseguiu ler este backup e não sabe se o jogo abre o save."
+        }
+    }
+}
+
 /// What the confirmation dialog says before restoring.
 pub fn restore_question(backup: &Backup, created: Moment, now: Moment, current: Current) -> String {
     let destination = match farm_date(backup.save.details.as_ref()) {
@@ -329,7 +339,10 @@ pub fn restore_question(backup: &Backup, created: Moment, now: Moment, current: 
         Current::Unknown => "Se houver uma versão atual, ela vira backup.",
     };
     let game = backup.save.game.name();
-    format!("Volta para {destination}. {consequence} Deixe o {game} fechado.")
+    let warning = backup.save.warning.map_or(String::new(), |warning| {
+        format!(" {}", backup_warning(warning))
+    });
+    format!("Volta para {destination}.{warning} {consequence} Deixe o {game} fechado.")
 }
 
 #[cfg(test)]
@@ -567,6 +580,30 @@ mod tests {
             ),
         ] {
             assert_eq!(restore_question(&backup, created, NOW, current), text);
+        }
+    }
+
+    #[test]
+    fn restore_question_warns_about_a_damaged_backup() {
+        let created = moment(2026, 12, 22);
+        for (warning, text) in [
+            (Warning::Incomplete, "Falta uma parte deste backup"),
+            (
+                Warning::UnknownFormat,
+                "O Heimdall não conseguiu ler este backup",
+            ),
+            (
+                Warning::Unreadable,
+                "O Heimdall não conseguiu ler este backup",
+            ),
+        ] {
+            let damaged = Save {
+                warning: Some(warning),
+                ..farm()
+            };
+            let question = restore_question(&backup(1, damaged), created, NOW, Current::Present);
+            assert!(question.contains(text), "{question}");
+            assert!(question.contains("A versão atual vira backup."));
         }
     }
 
