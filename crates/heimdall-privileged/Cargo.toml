@@ -1,0 +1,20 @@
+[package]
+name = "heimdall-privileged"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "heimdall_privileged"
+crate-type = ["cdylib"]
+
+[dependencies]
+heimdall-core.workspace = true
+heimdall-types.workspace = true
+serde_json.workspace = true
+# Same series used by Tauri 2.13.
+jni = "0.21"
+
+[lints]
+workspace = true
