@@ -19,6 +19,10 @@ env:
   TAURI_CLI_SHA256: a7ce5f42f83c7c6d943b64497969a36d496ca7a10f5be1c4e231e4c29684a245
   TRUNK: 0.22.3
   TRUNK_SHA256: 755255661b7742c87dcf7f966d71c5b0b36cc45ab937305f3a5d297c46f5e797
+  # Compilação rápida: o APK de teste dispensa LTO.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
   # O 29 já liga bibliotecas com páginas de 16 KB.
   NDK: 29.0.14206865
 
@@ -31,28 +35,31 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: spike
+          cache-on-failure: true
+          cache-directories: ~/.cache/trunk
+
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cache/trunk
             ~/.gradle/caches
             ~/.gradle/wrapper
-            target
-          key: spike-${{ hashFiles('Cargo.lock', 'crates/heimdall-ponte/android/build.gradle.kts') }}
-          restore-keys: spike-
+          key: spike-gradle-${{ hashFiles('crates/heimdall-ponte/android/build.gradle.kts', '.github/ci.init.gradle.kts') }}
+          restore-keys: spike-gradle-
 
       - name: Ferramentas
         run: |
-          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
+          mkdir -p "$RUNNER_TEMP/bin" && pushd "$RUNNER_TEMP/bin"
           curl -fsSLo tauri.tgz "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v$TAURI_CLI/cargo-tauri-x86_64-unknown-linux-gnu.tgz"
           curl -fsSLo trunk.tgz "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK/trunk-x86_64-unknown-linux-gnu.tar.gz"
           echo "$TAURI_CLI_SHA256  tauri.tgz" | sha256sum -c
           echo "$TRUNK_SHA256  trunk.tgz" | sha256sum -c
-          tar xzf tauri.tgz && tar xzf trunk.tgz && rm ./*.tgz
+          tar xzf tauri.tgz && tar xzf trunk.tgz && rm ./*.tgz && popd
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           rustup target add "$ALVO" wasm32-unknown-unknown
+          install -D .github/ci.init.gradle.kts ~/.gradle/init.d/ci.init.gradle.kts
           ndk="$ANDROID_HOME/ndk/$NDK"
           test -d "$ndk"
           echo "NDK_HOME=$ndk" >> "$GITHUB_ENV"
