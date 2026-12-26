@@ -100,7 +100,8 @@ Listas segmentadas: 20dp por fora, 4dp entre itens, 2dp de vão. Painel com 32dp
 | Barra | `TopAppBar` com título e subtítulo |
 | Grupo de jogo | cabeçalho clicável com marcador, nome e seta; `AnimatedVisibility` na lista. Minimizado, mostra o resumo ("1 para escolher, 1 para receber"); a escolha persiste em DataStore |
 | Save | `ListItem` com o estado sob o nome e o ícone de comparar no fim. A linha inteira é um só alvo |
-| Backups | `ListItem` segmentado com "Restaurar" no fim |
+| Backups | os mesmos grupos de jogo da principal, com memória própria do que está fechado; dentro, um título por dia (Hoje, Ontem, depois cada dia) e `ListItem` com save, hora, progresso e "Restaurar". Quem vem dos detalhes de um save cai no backup mais recente dele, em `secondaryContainer` |
+| Fechar o jogo | diálogo aberto a partir da recusa: avisa que o que não foi salvo se perde. Se o jogo não fechar, "Abrir informações do jogo" leva à tela do Android. Só dentro do app, nunca por atalho ou widget |
 | Painel | `Surface` no `bottomBar` do `Scaffold`; `AnimatedContent` por estado |
 | Progresso | `LinearWavyProgressIndicator` |
 | Comparação | uma `ModalBottomSheet` para qualquer save: a consequência em uma frase, só o que difere lado a lado, "Mais novo", "Vira backup" e, embaixo, o que é igual. No conflito, os lados viram um grupo de rádio |
@@ -134,7 +135,7 @@ Material Symbols Rounded, peso 500. Uma ação tem sempre o mesmo ícone.
 | Comparar, ver detalhes | `splitscreen_left` |
 | Escolher versão | `call_split` |
 | Procurar ou verificar de novo | `refresh` |
-| Parar | `stop` |
+| Parar, fechar o jogo | `stop` |
 | Já fechei, manter, o save está certo | `check` |
 | Abrir outro app ou tela do sistema | `open_in_new` |
 | Backups, vira backup | `history` |
