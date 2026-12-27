@@ -17,10 +17,16 @@ use heimdall_view::panel::Failure;
 use heimdall_view::text;
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::Reading;
 
+/// Longer than the limits of the engine (120 s for the program, plus connecting), so its own
+/// message arrives first.
+const ANSWER: Duration = Duration::from_secs(150);
+/// A comparison reads the saves of both phones.
+const COMPARISON: Duration = Duration::from_secs(300);
+const TOOK_TOO_LONG: &str = "A resposta demorou demais.";
 /// Before this, an automatic reload changes nothing on screen.
 const SLOW_READ: Duration = Duration::from_millis(400);
 /// Longer than any single step of a copy, on either phone, so silence means nobody will
@@ -273,6 +279,15 @@ fn is_recent(ended: u64, now: u64) -> bool {
         .is_some_and(|age| age < UNSEEN_RESULT_MS)
 }
 
+/// Never for a sync: it may still be copying.
+async fn within<T>(
+    limit: Duration,
+    answer: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let answer = timeout(limit, answer).await;
+    answer.unwrap_or_else(|_| Err(TOOK_TOO_LONG.into()))
+}
+
 /// One per process. A screen that comes later finds what is going on.
 pub struct Session<W> {
     work: W,
@@ -376,14 +391,14 @@ impl<W: Work> Session<W> {
     }
 
     async fn read_now(self: Arc<Self>, request: u32, by_user: bool, compare: bool) {
-        let status = self.work.status().await;
+        let status = within(ANSWER, self.work.status()).await;
         let Some(is_ready) =
             self.change(|state| (state.request == request).then(|| receive_status(state, status)))
         else {
             return;
         };
         if is_ready {
-            let snapshot = self.work.read_saves().await;
+            let snapshot = within(ANSWER, self.work.read_saves()).await;
             let is_latest = self.change(|state| {
                 let is_latest = state.request == request;
                 if is_latest {
@@ -423,7 +438,7 @@ impl<W: Work> Session<W> {
         if self.change(|state| state.is_peer_known) {
             return;
         }
-        let peer = self.work.peer().await;
+        let peer = within(ANSWER, self.work.peer()).await;
         self.change(|state| match peer {
             Ok(_) if state.is_peer_known => {}
             Ok(peer) => state.know_peer(peer),
@@ -445,7 +460,7 @@ impl<W: Work> Session<W> {
         }) else {
             return;
         };
-        let plan = self.work.compare(may_ask).await;
+        let plan = within(COMPARISON, self.work.compare(may_ask)).await;
         self.change(|state| {
             if state.attempt == attempt {
                 state.receive_plan(plan);

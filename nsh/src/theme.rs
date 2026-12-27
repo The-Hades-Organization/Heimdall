@@ -121,6 +121,11 @@ impl Type {
         }
     }
 
+    /// The height of one line, with the font size of the person.
+    pub fn line(self) -> f32 {
+        self.size() * self.scale().line_height
+    }
+
     /// The size of the font for the enlargement in use.
     fn size(self) -> f32 {
         let Scale { size, growth, .. } = self.scale();
@@ -138,7 +143,7 @@ pub fn words(
         // `Type::size` already follows it, less for the headings.
         .allow_font_scaling(false)
         .text_size(move || px(kind.size()))
-        .line_height(move || px(kind.size() * scale.line_height))
+        .line_height(move || px(kind.line()))
         .font_weight(FontWeight(scale.weight))
         .text_color(color)
 }

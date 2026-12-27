@@ -208,10 +208,10 @@ impl Work for FakeWork {
         self.compared.lock().unwrap().push(may_ask);
         let plan = self.plans.lock().unwrap().pop_front();
         // Longer for the first, so that its answer comes after that of the second.
-        let wait = if plan.as_ref().is_some_and(|plan| plan.id == "slow") {
-            50
-        } else {
-            1
+        let wait = match plan.as_ref().map(|plan| &*plan.id) {
+            Some("slow") => 50,
+            Some("lost") => 1_000_000_000,
+            _ => 1,
         };
         sleep(Duration::from_millis(wait)).await;
         plan.ok_or_else(|| "Não achei o outro celular.".into())
@@ -458,4 +458,15 @@ async fn the_copy_of_the_other_phone_shows_here_and_ends() {
     session.on_event(Event::Link(LinkState::Idle));
     until(&session, |phase| *phase == Phase::Served).await;
     assert!(session.work().synced.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_never_comes_does_not_hold_the_screen() {
+    let session = session([plan("lost", 1), plan("two", 1)]);
+    session.set_shown(true);
+    let is_over = |phase: &Phase| matches!(phase, Phase::NotCompared { .. });
+    let reading = until(&session, is_over).await;
+    assert!(!reading.is_busy);
+    session.reload(true);
+    until(&session, is_planned("two")).await;
 }

@@ -173,6 +173,8 @@ impl Versions {
                 view()
                     .flex_shrink_0()
                     .size(px(20.0))
+                    // In the middle of the first line of the name.
+                    .style_with(|s| s.mt(px((Type::LabelLarge.line() - 20.0) / 2.0)))
                     .items_center()
                     .justify_center()
                     .rounded(px(10.0))

@@ -20,7 +20,7 @@ use crate::theme::{Type, words};
 use crate::ui::Ui;
 
 const SEARCH_TIME: Duration = Duration::from_millis(1_200);
-const COPY_TICK: Duration = Duration::from_millis(80);
+const COPY_TICK: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
 pub struct Scenes {

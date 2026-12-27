@@ -125,7 +125,7 @@ test("a copy goes to its end", async () => {
   await app.press("text:Sincronizar");
   await app.waitFor("text:Enviando Ravena");
   await picture(app, "copying-moving.png");
-  await app.waitFor("text:Tudo igual nos dois", { timeout: 15_000 });
+  await app.waitFor("text:Tudo igual nos dois", { timeout: 20_000 });
   await picture(app, "done-moving.png");
 }, LONG);
 

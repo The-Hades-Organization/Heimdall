@@ -54,6 +54,17 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends \
             clang libgtk-4-dev xvfb fonts-roboto-unhinted
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'END'
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+          <fontconfig>
+            <match target="pattern">
+              <edit name="family" mode="prepend" binding="strong"><string>Roboto</string></edit>
+            </match>
+          </fontconfig>
+          END
+          fc-match sans:medium
 
       # `nsh` asks for level 3, which takes over 25 minutes here.
       - name: Fast build

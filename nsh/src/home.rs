@@ -447,7 +447,18 @@ fn save_row(ui: Ui, save: ReadSignal<Save>) -> impl IntoElement {
         .rounded(px(4.0))
         .bg(theme.color(|p| p.surface_bright))
         .child(state_layer(ink))
-        .child(icon(kind, 24.0, quiet))
+        .child(
+            // Beside a name of many lines, it goes with the first.
+            view()
+                .style_with(|s| {
+                    if is_large_text() {
+                        s.self_start().mt(px((Type::BodyLarge.line() - 24.0) / 2.0))
+                    } else {
+                        s
+                    }
+                })
+                .child(icon(kind, 24.0, quiet)),
+        )
         .child(
             view()
                 .flex_1()
