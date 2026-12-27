@@ -1,0 +1,5 @@
+/.nsh/
+/target/
+/android/build/
+/android/libs/
+/android/jniLibs/

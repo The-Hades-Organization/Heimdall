@@ -1,0 +1,27 @@
+[package]
+name = "heimdall-nsh"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Apart from the workspace of the app: the spike must not change its lock file.
+[workspace]
+
+[dependencies]
+heimdall-adb = { path = "../crates/heimdall-adb" }
+heimdall-core = { path = "../crates/heimdall-core" }
+heimdall-types = { path = "../crates/heimdall-types" }
+nsh-base = { version = "=0.11.1", default-features = false }
+nsh-core = "=0.11.1"
+serde = "1"
+serde_json = "1"
+tokio = { version = "1.55", features = ["sync"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# The versions Native Shell uses: `ndk-context` holds what it stored there.
+jni = "0.21"
+ndk-context = "0.1.1"
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

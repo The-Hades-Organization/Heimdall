@@ -1,0 +1,16 @@
+{
+  "name": "Heimdall NSH",
+  "id": "dev.hades.heimdall.nsh",
+  "version": "0.0.1",
+  "build": 1,
+  "icon": "../src-tauri/icons/icon.png",
+  "appearance": "system",
+  "rust": ".",
+  "root": "App",
+  "android": {
+    "minSdk": 30,
+    "targetSdk": 36,
+    "allowBackup": false,
+    "extractNativeLibs": true
+  }
+}
