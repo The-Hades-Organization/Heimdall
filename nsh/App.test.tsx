@@ -130,6 +130,9 @@ const KEPT = [
   ["App fechado: desligado", "ahead-off", "Deixar os saves prontos"],
   ["App fechado: ligado", "ahead-on", "Mandar para o outro celular"],
   ["App fechado: recusado", "ahead-refused", "Nada está sendo preparado"],
+  ["Atalhos: nenhum", "shortcuts-none", "Aumente para ver mais"],
+  ["Atalhos: na tela", "shortcuts-added", "Na tela inicial"],
+  ["Atalhos: na mão", "shortcuts-by-hand", "A tela inicial não aceitou o pedido."],
 ] as const;
 
 for (const theme of THEMES) {
@@ -178,6 +181,29 @@ for (const theme of THEMES) {
     await picture(app, `backups-target-${theme}.png`);
   }, LONG);
 }
+
+test("the menu leads to the widgets, which can be added", async () => {
+  const app = await start();
+  await app.press("label:Mais opções");
+  await app.press("text:Atalhos e widgets");
+  await app.waitFor("id:shortcuts-title");
+  expect(app.texts()).not.toContain("Na tela inicial");
+  await app.scroll("id:shortcuts-title", 600);
+  await picture(app, "shortcuts-middle.png");
+  await app.press("id:Um jogo");
+  await app.waitFor("text:Na tela inicial", { timeout: 10_000 });
+  await app.scroll("id:shortcuts-title", 2_000);
+  await picture(app, "shortcuts-end.png");
+  await app.scroll("id:shortcuts-title", -4_000);
+  await app.press("label:Fechar");
+  await app.waitFor("id:shortcuts-title", { state: "gone" });
+}, LONG);
+
+test("the widgets with text at 200%", async () => {
+  const app = await start({ fontScale: 2 });
+  await show(app, "Atalhos: na tela");
+  await picture(app, "shortcuts-font-2.png");
+}, LONG);
 
 test("the two permissions of the app closed are apart", async () => {
   const app = await start();
