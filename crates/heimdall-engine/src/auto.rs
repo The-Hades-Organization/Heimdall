@@ -162,7 +162,10 @@ impl Work {
             .await;
         match &ended {
             Ok(_) => queue.met(),
-            Err(_) => queue.missed(now()),
+            Err(reason) => {
+                done.failures.push(reason.clone());
+                queue.missed(now());
+            }
         }
         queue.save(&folder)?;
         keep(&self.folder, ended.unwrap_or_else(Some));
@@ -197,9 +200,16 @@ impl Work {
             let is_there = self
                 .mailbox
                 .is_sent(&self.shelf, &listing, &save.id, &fingerprint);
-            if is_there.await.map_err(explain)? {
-                queue.done(&save.id);
-                continue;
+            match is_there.await {
+                Ok(true) => {
+                    queue.done(&save.id);
+                    continue;
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    ended = Err(explain(error));
+                    break;
+                }
             }
             // The program would let nobody else work for too long.
             if save.size > MAX_SAVE {
@@ -236,9 +246,7 @@ impl Work {
                 }
                 Err(error) => {
                     let is_shelf = matches!(error, MailError::Shelf(ShelfError::Other(_)));
-                    let reason = explain(error);
-                    done.failures.push(reason.clone());
-                    ended = Err(reason);
+                    ended = Err(explain(error));
                     if !is_shelf {
                         break;
                     }
