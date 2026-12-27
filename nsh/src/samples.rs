@@ -45,6 +45,8 @@ pub enum Scene {
     Empty,
     NoGames,
     LongNames,
+    /// Ready, and with no other phone. Only for the states of `stages.rs`.
+    Alone,
 }
 
 impl Scene {
@@ -125,7 +127,12 @@ pub fn reading(scene: Scene, now: u64) -> Reading {
     }
     let has_peer = !matches!(
         scene,
-        Scene::Reading | Scene::ReadFailed | Scene::NoAccess | Scene::Empty | Scene::NoGames
+        Scene::Reading
+            | Scene::ReadFailed
+            | Scene::NoAccess
+            | Scene::Empty
+            | Scene::NoGames
+            | Scene::Alone
     );
     if has_peer {
         let saves = reading.snapshot.iter().flat_map(|s| &s.games);

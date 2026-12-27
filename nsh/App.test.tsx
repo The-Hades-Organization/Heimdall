@@ -51,6 +51,7 @@ const STATES = [
 
 async function show(app: App, line: string) {
   await app.press("label:Mais opções");
+  await app.press("text:Estados");
   const isFarDown = STATES.findIndex(([name]) => name === line) > 7 || line === "Peças";
   if (isFarDown) await app.scroll("text:Estados de exemplo", 2_000);
   await app.press(`id:${line}`);

@@ -538,6 +538,7 @@ pub fn bottom_sheet<C: IntoElement, F: IntoElement>(
 }
 
 /// A question with its answers, which nothing answers by accident.
+#[allow(dead_code)] // For the restores: what stays open meanwhile is in `dialogs.rs`.
 pub fn question_dialog(
     theme: Theme,
     open: Signal<bool>,

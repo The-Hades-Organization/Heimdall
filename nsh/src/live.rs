@@ -8,6 +8,7 @@ use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::screens::Ask;
 use crate::theme::Palette;
 use crate::ui::Ui;
 use crate::{bridge, clock};
@@ -61,6 +62,37 @@ impl Ui {
         }
     }
 
+    pub fn ask(self, ask: Ask) {
+        let live = match bridge::live() {
+            Ok(live) => live,
+            Err(reason) => return self.notify(reason, false),
+        };
+        match ask {
+            Ask::OpenPairing => live.open_pairing(),
+            Ask::LeavePairing => live.leave_pairing(),
+            Ask::ShowCode => live.show_code(),
+            Ask::Scan => live.scan(),
+            Ask::AskUnpair => live.ask_unpair(),
+            Ask::CloseUnpair => live.close_unpair(),
+            Ask::Unpair => live.unpair(),
+            Ask::OpenSetup => live.open_setup(),
+            Ask::CloseSetup => live.close_setup(),
+            Ask::ShowSaves => live.show_saves(),
+            Ask::ConfirmWifi => live.confirm_wifi(),
+            Ask::PairWithCode => live.pair_with_code(),
+            Ask::PairThisPhone => live.pair_this_phone(),
+            Ask::Perform(action) => live.perform(action),
+            Ask::AskCloseGame(game) => live.ask_close_game(game),
+            Ask::CancelCloseGame => live.cancel_close_game(),
+            Ask::GoOnClosing => live.go_on_closing(),
+            Ask::AnswerArrival(arrival, is_wanted) => live.answer_arrival(arrival, is_wanted),
+        }
+    }
+
+    pub fn may_leave(self) -> bool {
+        bridge::live().map_or(true, |live| live.may_leave())
+    }
+
     pub fn run(self, action: PanelAction) {
         let live = match bridge::live() {
             Ok(live) => live,
@@ -78,7 +110,7 @@ impl Ui {
             | PanelAction::HowToFix
             | PanelAction::HowToConnect
             | PanelAction::PairThisPhone
-            | PanelAction::Pair => self.has_no_screen_yet(),
+            | PanelAction::Pair => self.go_to(action),
         }
     }
 }

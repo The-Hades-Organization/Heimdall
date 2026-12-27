@@ -6,49 +6,45 @@ use nsh_base::{button, collapsible};
 use nsh_core::LiveRegion;
 use nsh_core::prelude::*;
 
+use crate::arrivals::arrivals;
 use crate::pieces::{
     Face, Look, badge, cookie, icon, icon_button, main_button, panel_colors, progress_bar,
     snackbar, state_layer, text_button,
 };
+use crate::screens::Place;
 use crate::theme::{
     EASE_OUT, Theme, Type, is_large_text, is_wide, panel_motion, safe_bottom, words,
 };
 use crate::ui::Ui;
-use crate::{clock, sheets};
+use crate::{clock, dialogs, help, menu, pairing, setup, sheets};
 use heimdall_view::icons::Icon;
 use heimdall_view::outlook::{BadgeTone, Mark};
 use heimdall_view::panel::{self, Group, Panel, PanelAction, Tone};
 
+/// The whole app: one screen at a time, and what opens over any of them.
 pub fn home() -> impl IntoElement {
     let ui = Ui::new();
     let theme = ui.theme;
     ui.begin();
+    on_back_press(move || ui.go_back());
     let panel_height = signal(0.0_f32);
+    let place = computed(move || ui.place());
     view()
         .flex_1()
         .bg(theme.color(|p| p.surface_container))
-        .child(top_bar(ui))
-        .child(
-            view()
-                .flex_1()
-                .min_h(px(0.0))
-                .style_when(is_wide, |s| s.flex_row())
-                .child(
-                    scroll().flex_1().child(
-                        view()
-                            .gap(px(12.0))
-                            .pt(px(4.0))
-                            .px(px(16.0))
-                            .pb(px(24.0))
-                            .children(Game::ALL.map(|game| game_section(ui, game))),
-                    ),
-                )
-                .child(status_panel(ui, panel_height)),
-        )
+        .child(dynamic(move || match place.get() {
+            Place::Opening => view().flex_1().into_element(),
+            Place::Setup => setup::setup(ui).into_element(),
+            Place::Pairing => pairing::pairing(ui).into_element(),
+            Place::Home => main_screen(ui, panel_height).into_element(),
+        }))
         .child(snackbar(
             theme,
             ui.notice,
             move || {
+                if place.get() != Place::Home {
+                    return safe_bottom() + 16.0;
+                }
                 let height = panel_height.get();
                 if is_wide() {
                     (height + safe_bottom() + 24.0).min(window().height.0 - 72.0)
@@ -59,7 +55,32 @@ pub fn home() -> impl IntoElement {
             move || ui.notify("Restauração de Fazenda Cambucá desfeita", false),
         ))
         .child(sheets::details(ui))
+        .child(help::help(ui))
+        .child(menu::menu(ui))
+        .child(dialogs::closing(ui))
+        .child(dialogs::unpairing(ui))
         .children(samples_only(ui))
+}
+
+fn main_screen(ui: Ui, panel_height: Signal<f32>) -> impl IntoElement {
+    view().flex_1().child(top_bar(ui)).child(
+        view()
+            .flex_1()
+            .min_h(px(0.0))
+            .style_when(is_wide, |s| s.flex_row())
+            .child(
+                scroll().flex_1().child(
+                    view()
+                        .gap(px(12.0))
+                        .pt(px(4.0))
+                        .px(px(16.0))
+                        .pb(px(24.0))
+                        .child(arrivals(ui))
+                        .children(Game::ALL.map(|game| game_section(ui, game))),
+                ),
+            )
+            .child(status_panel(ui, panel_height)),
+    )
 }
 
 #[cfg(not(feature = "samples"))]
@@ -70,11 +91,11 @@ fn samples_only(_ui: Ui) -> [AnyElement; 0] {
 /// What is not yet part of the app.
 #[cfg(feature = "samples")]
 fn samples_only(ui: Ui) -> [AnyElement; 3] {
-    use crate::scenes;
+    use crate::{scenes, stages};
     [
         scenes::states(ui).into_element(),
         scenes::pieces(ui).into_element(),
-        scenes::closing(ui).into_element(),
+        stages::stages(ui).into_element(),
     ]
 }
 
@@ -123,19 +144,9 @@ fn top_bar(ui: Ui) -> impl IntoElement {
         .child(icon_button(theme, Icon::History, "Backups", move || {
             ui.notify("Os backups ainda não existem na nova interface", false);
         }))
-        .children(menu_button(ui))
-}
-
-/// The menu has nothing to offer yet.
-#[cfg(not(feature = "samples"))]
-fn menu_button(_ui: Ui) -> Option<AnyElement> {
-    None
-}
-
-#[cfg(feature = "samples")]
-fn menu_button(ui: Ui) -> Option<AnyElement> {
-    let open = move || ui.scenes.is_menu_open.set(true);
-    Some(icon_button(ui.theme, Icon::More, "Mais opções", open).into_element())
+        .child(icon_button(theme, Icon::More, "Mais opções", move || {
+            ui.is_menu_open.set(true);
+        }))
 }
 
 /// One game with its saves, which the person opens and closes. A summary stands for them

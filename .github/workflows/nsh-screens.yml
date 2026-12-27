@@ -6,7 +6,7 @@ on:
     branches: [app/native-shell]
     paths:
       - .github/workflows/nsh-screens.yml
-      - nsh/App.test.tsx
+      - nsh/*.test.tsx
       - nsh/assets/**
       - nsh/Cargo.*
       - nsh/host/**
@@ -95,7 +95,7 @@ jobs:
         working-directory: nsh
         run: |
           mkdir -p screenshots
-          timeout 6m nsh test App.test.tsx --target linux --headless --junit screenshots/tests.xml
+          timeout 10m nsh test --target linux --headless --junit screenshots/tests.xml
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
