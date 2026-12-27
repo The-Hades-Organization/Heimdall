@@ -1655,7 +1655,7 @@ dd {
   overflow-wrap: anywhere;
 }
 
-.alert {
+.caution {
   display: flex;
   gap: 12px;
   max-width: 60ch;
@@ -1664,23 +1664,21 @@ dd {
   overflow-wrap: anywhere;
 }
 
-.alert .icon {
+.caution .icon {
   flex: none;
-  color: inherit;
-  fill: currentColor;
 }
 
-.alert > span {
+.caution > span {
   min-width: 0;
 }
 
-.alert.to-solve {
+.caution.to-solve {
   margin: 0 16px 16px;
   background: var(--tertiary-container);
   color: var(--on-tertiary-container);
 }
 
-.item.note .alert.failed {
+.item.note .caution.failed {
   margin: 8px 0;
   background: var(--error-container);
   color: var(--on-error-container);

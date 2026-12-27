@@ -4,7 +4,7 @@ use heimdall_types::Ahead;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
-use crate::arrivals::Alert;
+use crate::arrivals::Caution;
 use crate::bridge::ahead as bridge;
 use crate::sheet::SheetFrame;
 
@@ -79,7 +79,7 @@ pub fn AheadSheet() -> impl IntoView {
                                 failure
                                     .get()
                                     .or_else(|| is_stuck.then(|| REFUSED.into()))
-                                    .map(|text| view! { <Alert tone="to-solve" text /> })
+                                    .map(|text| view! { <Caution tone="to-solve" text /> })
                             }}
                         </div>
                     </li>

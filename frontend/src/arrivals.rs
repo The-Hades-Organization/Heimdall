@@ -134,9 +134,9 @@ fn explain(arrival: &Arrival) -> &'static str {
 
 /// Something that the person has to know before going on, with its icon.
 #[component]
-pub fn Alert(tone: &'static str, #[prop(into)] text: String) -> impl IntoView {
+pub fn Caution(tone: &'static str, #[prop(into)] text: String) -> impl IntoView {
     view! {
-        <p class=format!("alert body-medium {tone}")>
+        <p class=format!("caution body-medium {tone}")>
             {draw(Icon::Error)} <span>{text}</span>
         </p>
     }
@@ -165,7 +165,7 @@ pub fn ArrivalNotes() -> impl IntoView {
                 failure.save_id == arrival.comparison.save_id
                     && failure.fingerprint == arrival.fingerprint
             });
-            is_this.then(|| view! { <Alert tone="failed" text=failure.reason /> })
+            is_this.then(|| view! { <Caution tone="failed" text=failure.reason /> })
         };
         let answer = move |is_wanted| app.answer_arrival(arrival.get_value(), is_wanted);
         view! {
