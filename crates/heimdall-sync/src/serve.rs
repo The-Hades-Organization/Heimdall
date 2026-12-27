@@ -19,7 +19,7 @@ use crate::parcel::{Incoming, Unreceived};
 use crate::secure::{self, Connection, Fault, Purpose, Wire};
 use crate::turns::RemoteTurn;
 use crate::view::{Found, View};
-use crate::wire::{Answer, Ask, Delivery, Push, check_push, check_records, is_record};
+use crate::wire::{Answer, Ask, Delivery, Hello, Push, check_push, check_records, is_record};
 use crate::{Phone, Result, messages};
 
 /// Connections at once, most of which must be strangers.
@@ -141,6 +141,8 @@ impl<P: Phone> Drop for Showing<P> {
 /// The paired phone, leading from the other side.
 struct Session<P: Phone> {
     connection: Connection,
+    /// What the other phone said of itself.
+    hello: Hello,
     peer: Peer,
     number: u64,
     // Dropped in this order: what comes next is shown by whoever gets the turn.
@@ -213,6 +215,7 @@ impl<P: Phone> Inner<P> {
         self.start_serving(peer.clone());
         Ok(Some(Session {
             connection,
+            hello,
             peer,
             number,
             _showing: Showing(self.clone()),
@@ -253,10 +256,9 @@ impl<P: Phone> Session<P> {
             Ok(stock) => stock,
             Err(message) => return self.connection.send(&Answer::Refused(message)).await,
         };
-        let answer = Answer::Catalog {
-            catalog: view.catalog().clone(),
-            records,
-        };
+        let (mut catalog, mut records) = (view.catalog().clone(), records);
+        self.hello.filter(&mut catalog, &mut records);
+        let answer = Answer::Catalog { catalog, records };
         self.connection.send(&answer).await?;
         // Between asks, the other phone may be putting a save in place.
         let patience = inner.limits.patience();

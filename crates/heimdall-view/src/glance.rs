@@ -139,6 +139,7 @@ mod tests {
             (Conflict::NeverSynced, "Escolher versão"),
             (Conflict::Unrecognized, "Escolher versão"),
             (Conflict::WentBack, "Escolher versão"),
+            (Conflict::NoProgress, "Escolher versão"),
             (Conflict::DeletedHere, "Receber de novo?"),
             (Conflict::DeletedThere, "Enviar de novo?"),
         ] {

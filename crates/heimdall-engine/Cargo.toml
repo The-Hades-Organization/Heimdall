@@ -21,6 +21,7 @@ tokio = { version = "1.55", features = ["macros", "rt", "sync", "time"] }
 jni = "0.21"
 
 [dev-dependencies]
+heimdall-types = { workspace = true, features = ["invented"] }
 heimdall-cloud = { workspace = true, features = ["testing"] }
 tokio = { version = "1.55", features = ["macros", "net", "rt", "test-util"] }
 

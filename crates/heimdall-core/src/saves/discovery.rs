@@ -2,16 +2,17 @@
 
 use std::cmp::Reverse;
 use std::fs::File;
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 
+use heimdall_types::games::{Names, Saves, Unit};
 use heimdall_types::{FolderState, Game, GameSaves, Save, SaveKind, Warning};
 
 use super::folder::{EntryKind, Folder, Metadata};
-use super::location::{self, Location};
-use super::{Summary, character, io_warning, stardew, world};
+use super::location::{self, Location, Part};
+use super::{MAX_TEXT, Summary, character, inside, io_warning, stardew, world};
 
-const FARM_SUMMARY: &[u8] = location::FARM_SUMMARY.as_bytes();
+const FARM_SUMMARY: &[u8] = b"SaveGameInfo";
 
 pub fn read_games(root: &Path) -> Vec<GameSaves> {
     let root = Folder::open(root);
@@ -37,15 +38,13 @@ pub fn read_games(root: &Path) -> Vec<GameSaves> {
 }
 
 fn read_game(game: Game, package: &Folder) -> GameSaves {
-    let (state, mut saves) = match game {
-        Game::Stardew => read_folder(package, SaveKind::Farm),
-        Game::Terraria => {
-            let (characters, mut saves) = read_folder(package, SaveKind::Character);
-            let (worlds, others) = read_folder(package, SaveKind::World);
-            saves.extend(others);
-            (combine(characters, worlds), saves)
-        }
-    };
+    let mut state = FolderState::Missing;
+    let mut saves = Vec::new();
+    for kind in game.description().saves {
+        let (kind_state, found) = read_folder(package, game, kind);
+        state = combine(state, kind_state);
+        saves.extend(found);
+    }
     saves.sort_by_cached_key(|s| (s.kind == SaveKind::World, Reverse(s.saved_at), s.id.clone()));
     GameSaves {
         game,
@@ -58,36 +57,87 @@ fn read_game(game: Game, package: &Folder) -> GameSaves {
 }
 
 /// The folder with every save of this kind.
-pub fn open_kind(root: &Path, kind: SaveKind) -> io::Result<Folder> {
-    let package = Folder::open(root)?.subfolder(location::game(kind).package().as_bytes())?;
-    open_path(&package, location::path(kind))
+pub fn open_saves(root: &Path, game: Game, saves: &'static Saves) -> io::Result<Folder> {
+    let package = Folder::open(root)?.subfolder(game.package().as_bytes())?;
+    open_root(&package, game, saves)
+}
+
+/// The one place where the game keeps these saves. An empty folder in another place is
+/// nothing, but with saves in two there is no telling which ones the game reads.
+fn open_root(package: &Folder, game: Game, saves: &'static Saves) -> io::Result<Folder> {
+    let mut first = None;
+    let mut with_saves = None;
+    for root in saves.roots {
+        let folder = match open_path(package, root) {
+            Ok(folder) => folder,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        if saves.roots.len() == 1 {
+            return Ok(folder);
+        }
+        if list(&folder, game, saves)?.is_empty() {
+            first.get_or_insert(folder);
+        } else if with_saves.replace(folder).is_some() {
+            return Err(io::Error::other("saves in more than one place"));
+        }
+    }
+    with_saves
+        .or(first)
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
 /// `None` when `folder` does not have this save.
 pub fn read_one(folder: &Folder, location: &Location) -> Option<Save> {
-    read_save(folder, location.kind, location.name().as_bytes())
+    let name = location.name().as_bytes();
+    read_save(folder, location.game(), location.saves(), name)
 }
 
-fn read_save(folder: &Folder, kind: SaveKind, name: &[u8]) -> Option<Save> {
-    match kind {
-        SaveKind::Farm => read_farm(folder, name),
-        SaveKind::Character => read_character(folder, name),
-        SaveKind::World => read_world(folder, name),
+fn read_save(folder: &Folder, game: Game, saves: &'static Saves, name: &[u8]) -> Option<Save> {
+    let id = location::id(game, saves, &name_text(name));
+    match saves.kind {
+        SaveKind::Farm => read_farm(folder, id, name),
+        SaveKind::Character => read_character(folder, id, name),
+        SaveKind::World => read_world(folder, id, name),
+        SaveKind::Plain => read_plain(folder, id, game, saves, name),
     }
 }
 
 /// Reads each name in the folder. If listing fails midway, what was already read
 /// still counts.
-fn read_folder(package: &Folder, kind: SaveKind) -> (FolderState, Vec<Save>) {
+fn read_folder(package: &Folder, game: Game, kind: &'static Saves) -> (FolderState, Vec<Save>) {
     let mut saves = Vec::new();
-    let result = open_path(package, location::path(kind)).and_then(|folder| {
-        for name in folder.names()? {
-            saves.extend(read_save(&folder, kind, &name?));
-        }
-        Ok(())
-    });
+    let result = open_root(package, game, kind)
+        .and_then(|folder| list_into(&folder, game, kind, &mut saves));
     let state = result.map_or_else(|error| state_from(&error), |()| FolderState::Read);
     (state, saves)
+}
+
+fn list(folder: &Folder, game: Game, kind: &'static Saves) -> io::Result<Vec<Save>> {
+    let mut saves = Vec::new();
+    list_into(folder, game, kind, &mut saves)?;
+    Ok(saves)
+}
+
+fn list_into(
+    folder: &Folder,
+    game: Game,
+    kind: &'static Saves,
+    saves: &mut Vec<Save>,
+) -> io::Result<()> {
+    if let Unit::Folder {
+        names: Names::Only(names),
+        ..
+    } = &kind.unit
+    {
+        let names = names.iter().map(|(name, _)| name.as_bytes());
+        saves.extend(names.filter_map(|name| read_save(folder, game, kind, name)));
+        return Ok(());
+    }
+    for name in folder.names()? {
+        saves.extend(read_save(folder, game, kind, &name?));
+    }
+    Ok(())
 }
 
 fn open_path(package: &Folder, path: &[&str]) -> io::Result<Folder> {
@@ -106,7 +156,7 @@ fn state_from(error: &io::Error) -> FolderState {
     }
 }
 
-/// Terraria creates its two folders at different times: one is enough.
+/// A game may create its folders at different times: one is enough.
 fn combine(a: FolderState, b: FolderState) -> FolderState {
     match (a, b) {
         (FolderState::Failed, _) | (_, FolderState::Failed) => FolderState::Failed,
@@ -115,7 +165,132 @@ fn combine(a: FolderState, b: FolderState) -> FolderState {
     }
 }
 
-fn read_character(folder: &Folder, name: &[u8]) -> Option<Save> {
+/// Of a game without a reader: what can be told from outside the files.
+fn read_plain(
+    folder: &Folder,
+    id: String,
+    game: Game,
+    saves: &'static Saves,
+    name: &[u8],
+) -> Option<Save> {
+    let (kind, fallback) = match &saves.unit {
+        Unit::File { extension } => (EntryKind::File, name.strip_suffix(extension.as_bytes())?),
+        Unit::Folder { .. } => (EntryKind::Folder, name),
+    };
+    let metadata = find(folder, name, kind)?;
+    let location = str::from_utf8(name)
+        .ok()
+        .and_then(|name| Location::new(game, saves, name));
+    let parts = match &location {
+        Some(location) => plain_parts(folder, location),
+        // Its files could not be told apart from those of another one.
+        None => Err(io::ErrorKind::InvalidData.into()),
+    };
+    let label = match &saves.unit {
+        Unit::Folder {
+            names: Names::Only(names),
+            ..
+        } => names
+            .iter()
+            .find(|(only, _)| only.as_bytes() == name)
+            .map(|(_, label)| (*label).to_owned()),
+        Unit::Folder { .. } | Unit::File { .. } => saves
+            .label
+            .and_then(|label| read_label(folder, name, label)),
+    };
+    let (saved_at, size, warning) = match parts {
+        Ok(parts) if parts.is_empty() => return None,
+        Ok(parts) => {
+            let has_main = parts
+                .iter()
+                .any(|(part, m)| *part == Part::Main && m.size > 0);
+            let sizes = parts.iter().map(|(_, metadata)| metadata.size);
+            (
+                parts.iter().map(|(_, m)| m.saved_at).max().unwrap_or(0),
+                sizes.fold(0, u64::saturating_add),
+                (!has_main).then_some(Warning::Incomplete),
+            )
+        }
+        Err(_) => (metadata.saved_at, metadata.size, Some(Warning::Unreadable)),
+    };
+    Some(Save {
+        id,
+        game,
+        kind: saves.kind,
+        name: name_or(label, fallback),
+        saved_at,
+        size,
+        details: None,
+        warning,
+    })
+}
+
+fn plain_parts(shared: &Folder, location: &Location) -> io::Result<Vec<(Part, Metadata)>> {
+    let own = match location.own_folder() {
+        Some(name) => match shared.metadata(name.as_bytes())? {
+            Some(metadata) if metadata.kind == EntryKind::Folder => {
+                Some(shared.subfolder(name.as_bytes())?)
+            }
+            _ => None,
+        },
+        None => None,
+    };
+    let folder = if location.is_in_own_folder(&Part::Main) {
+        own.as_ref()
+    } else {
+        Some(shared)
+    };
+    let main = location.path(&Part::Main).as_bytes();
+    let main = match folder
+        .map(|folder| folder.metadata(main))
+        .transpose()?
+        .flatten()
+    {
+        Some(main) if main.kind != EntryKind::File => {
+            return Err(io::Error::other("something else has the save's name"));
+        }
+        main => main,
+    };
+    let mut parts = inside_parts(own.as_ref(), location)?;
+    parts.extend(main.map(|main| (Part::Main, main)));
+    inside::check(parts.iter().map(|(_, m)| m), location.saves().limits)?;
+    Ok(parts)
+}
+
+/// The files of a save but the main one and the summary.
+pub fn inside_parts(
+    own: Option<&Folder>,
+    location: &Location,
+) -> io::Result<Vec<(Part, Metadata)>> {
+    let Some(own) = own else {
+        return Ok(Vec::new());
+    };
+    let mut files = inside::files(own, location.saves())?;
+    if location.is_in_own_folder(&Part::Main) {
+        // It has a role of its own.
+        files.remove(location.path(&Part::Main));
+    }
+    let parts = files.into_iter().map(|(path, metadata)| {
+        let part = Part::Inside(path);
+        if location.allows(&part) {
+            Ok((part, metadata))
+        } else {
+            Err(io::Error::other("a name that no backup takes"))
+        }
+    });
+    parts.collect()
+}
+
+fn read_label(folder: &Folder, name: &[u8], label: &str) -> Option<String> {
+    let file = folder.subfolder(name).ok()?.file(label.as_bytes()).ok()?;
+    let mut text = Vec::new();
+    file.take(MAX_TEXT as u64).read_to_end(&mut text).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    let line = text.lines().next()?;
+    Some(line.chars().filter(|c| !c.is_control()).collect())
+}
+
+fn read_character(folder: &Folder, id: String, name: &[u8]) -> Option<Save> {
     let stem = name.strip_suffix(b".plr")?;
     let metadata = find(folder, name, EntryKind::File)?;
     let summary = summarize(folder, name, character::read);
@@ -124,7 +299,7 @@ fn read_character(folder: &Folder, name: &[u8]) -> Option<Save> {
         Err(error) => (0, Some(io_warning(error))),
     };
     Some(Save {
-        id: location::id(SaveKind::Character, &name_text(name)),
+        id,
         game: Game::Terraria,
         kind: SaveKind::Character,
         name: name_or(summary.name, stem),
@@ -158,12 +333,12 @@ fn maps_size(folder: &Folder, stem: &[u8]) -> io::Result<u64> {
     Ok(total)
 }
 
-fn read_world(folder: &Folder, name: &[u8]) -> Option<Save> {
+fn read_world(folder: &Folder, id: String, name: &[u8]) -> Option<Save> {
     let stem = name.strip_suffix(b".wld")?;
     let metadata = find(folder, name, EntryKind::File)?;
     let summary = summarize(folder, name, world::read);
     Some(Save {
-        id: location::id(SaveKind::World, &name_text(name)),
+        id,
         game: Game::Terraria,
         kind: SaveKind::World,
         name: name_or(summary.name, stem),
@@ -174,14 +349,14 @@ fn read_world(folder: &Folder, name: &[u8]) -> Option<Save> {
     })
 }
 
-fn read_farm(farms: &Folder, name: &[u8]) -> Option<Save> {
+fn read_farm(farms: &Folder, id: String, name: &[u8]) -> Option<Save> {
     let metadata = find(farms, name, EntryKind::Folder)?;
     let (files, summary) = match farms.subfolder(name) {
         Ok(folder) => read_farm_files(&folder, name)?,
         Err(error) => (Vec::new(), io_warning(error).into()),
     };
     Some(Save {
-        id: location::id(SaveKind::Farm, &name_text(name)),
+        id,
         game: Game::Stardew,
         kind: SaveKind::Farm,
         name: name_or(summary.name, name),

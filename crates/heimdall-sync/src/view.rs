@@ -4,15 +4,6 @@ use std::collections::{HashMap, HashSet};
 
 use heimdall_types::{Catalog, Game, Version};
 
-/// Saves are named after their game: `terraria/Worlds/x.wld`.
-pub fn game_of(save_id: &str) -> Option<Game> {
-    match save_id.split_once('/')?.0 {
-        "stardew" => Some(Game::Stardew),
-        "terraria" => Some(Game::Terraria),
-        _ => None,
-    }
-}
-
 /// The saves of one phone.
 pub struct View {
     catalog: Catalog,
@@ -58,7 +49,9 @@ impl View {
                 Some(fingerprint) => Found::Exactly(fingerprint),
                 None => Found::Unknown,
             },
-            None if game_of(save_id).is_some_and(|game| self.is_complete(game)) => Found::Nothing,
+            None if Game::of_save(save_id).is_some_and(|game| self.is_complete(game)) => {
+                Found::Nothing
+            }
             None => Found::Unknown,
         }
     }

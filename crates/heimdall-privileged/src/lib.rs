@@ -827,7 +827,8 @@ mod tests {
 
         let interrupted = || -> Vec<_> {
             let games = read(&phone.1).games;
-            games.into_iter().map(|g| (g.game, g.interrupted)).collect()
+            let games = games.into_iter().filter(|g| Game::FIRST.contains(&g.game));
+            games.map(|g| (g.game, g.interrupted)).collect()
         };
         let under_way = alone(&phone.1.lock, Duration::ZERO, interrupted).unwrap();
         assert_eq!(under_way, [(Game::Stardew, false), (Game::Terraria, false)]);

@@ -4,12 +4,14 @@
 mod arrivals;
 mod cloud;
 mod cuts;
+mod games;
 mod hostile;
 mod packing;
 mod pairing;
 mod phone;
 mod ready;
 mod syncing;
+mod unchanged;
 
 use heimdall_types::{Comparison, Plan, Verdict};
 

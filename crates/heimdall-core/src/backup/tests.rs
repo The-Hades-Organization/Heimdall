@@ -3,7 +3,9 @@
 mod adopt;
 mod leftovers;
 mod parcel;
+mod plain;
 mod shared_store;
+mod unchanged;
 mod unlock;
 
 use std::cell::Cell;
@@ -29,9 +31,13 @@ const STARDEW: &str = "com.chucklefish.stardewvalley";
 const PLAYERS: &str = "data/com.and.games505.TerrariaPaid/Players";
 const WORLDS: &str = "data/com.and.games505.TerrariaPaid/Worlds";
 const FARMS: &str = "data/com.chucklefish.stardewvalley/files/Saves";
+const TOWNS: &str = "data/com.example.tinytown/files/worlds";
+const TOWN: &str = "invented/worlds/oak";
 const CHARACTER: &str = "terraria/Players/ada.plr";
 const WORLD: &str = "terraria/Worlds/earth.wld";
 const FARM: &str = "stardew/Saves/Sun_1";
+
+const PENDING: [&str; 3] = [".pending-stardew", ".pending-terraria", ".pending-invented"];
 
 const SAVED_AT: u64 = 1_700_000_000_123;
 const NOW: u64 = 1_800_000_000_000;
@@ -176,7 +182,7 @@ impl Phone {
     }
 
     fn pending(&self) -> usize {
-        [".pending-stardew", ".pending-terraria"]
+        PENDING
             .iter()
             .filter(|name| self.store.join(name).exists())
             .count()
@@ -754,6 +760,21 @@ fn a_full_disk_says_so() {
     assert!(failure.message("fazer o backup").contains("Falta espaço"));
 }
 
+/// Two versions of a game without a reader, with files that come, change and go at every
+/// depth.
+const OLD_TOWN: [(&str, &str); 4] = [
+    ("oak/level.dat", "old"),
+    ("oak/db/1.ldb", "old 1"),
+    ("oak/db/2.ldb", "old 2"),
+    ("oak/old/deep/x", "old x"),
+];
+const NEW_TOWN: [(&str, &str); 4] = [
+    ("oak/level.dat", "new"),
+    ("oak/db/1.ldb", "new 1"),
+    ("oak/db/3.ldb", "new 3"),
+    ("oak/new/deep/x", "new x"),
+];
+
 /// A restore over an existing save, or over nothing.
 struct Scenario {
     name: &'static str,
@@ -764,7 +785,7 @@ struct Scenario {
 }
 
 impl Scenario {
-    fn all() -> [Self; 4] {
+    fn all() -> [Self; 6] {
         let farm = files(&[("Sun_1/Sun_1", "new"), ("Sun_1/SaveGameInfo", "new info")]);
         [
             Self {
@@ -805,6 +826,20 @@ impl Scenario {
                 old: Files::new(),
                 new: farm,
             },
+            Self {
+                name: "town",
+                save_id: TOWN,
+                folder: TOWNS,
+                old: files(&OLD_TOWN),
+                new: files(&NEW_TOWN),
+            },
+            Self {
+                name: "deleted-town",
+                save_id: TOWN,
+                folder: TOWNS,
+                old: Files::new(),
+                new: files(&NEW_TOWN),
+            },
         ]
     }
 
@@ -823,8 +858,8 @@ impl Scenario {
 
     fn put(&self, phone: &Phone, version: &Files) {
         let folder = phone.root.join(self.folder);
-        fs::remove_dir_all(&folder).unwrap();
-        fs::create_dir(&folder).unwrap();
+        fs::remove_dir_all(&folder).ok();
+        fs::create_dir_all(&folder).unwrap();
         for (path, data) in version {
             phone.write(&format!("{}/{path}", self.folder), data);
         }
@@ -858,6 +893,10 @@ impl Scenario {
 #[test]
 fn a_failure_at_any_step_leaves_one_whole_version() {
     for scenario in Scenario::all() {
+        // `plain` does the same to it, without the time that a full store takes.
+        if scenario.name == "deleted-town" {
+            continue;
+        }
         for at in 0.. {
             let (phone, id) = scenario.phone("failure", KEPT_PER_SAVE - 1);
             let ids = phone.ids();

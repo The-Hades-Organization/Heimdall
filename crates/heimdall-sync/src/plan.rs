@@ -1,6 +1,7 @@
 //! Decides, save by save, what a sync would do.
 
-use heimdall_types::{Comparison, Conflict, Direction, Obstacle, Save, Verdict, Version};
+use heimdall_types::games::kind_of;
+use heimdall_types::{Comparison, Conflict, Direction, Obstacle, Save, SaveKind, Verdict, Version};
 
 use crate::ledger::Records;
 use crate::view::View;
@@ -60,6 +61,10 @@ fn decide_between(
         Some(base) if base == their_print => Some((mine, theirs)),
         _ => None,
     };
+    let has_progress = kind_of(&mine.save.id).is_some_and(SaveKind::has_progress);
+    if changed.is_some() && !has_progress {
+        return Verdict::Ask(Conflict::NoProgress);
+    }
     if let Some(conflict) = changed.and_then(|(new, old)| doubt(&new.save, &old.save)) {
         return Verdict::Ask(conflict);
     }
@@ -125,11 +130,10 @@ fn decide_alone(
 
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{Catalog, Details, Game, SaveKind, Warning};
+    use heimdall_types::{Catalog, Details, Game, Warning};
 
     use super::*;
     use crate::ledger::Record;
-    use crate::view::game_of;
 
     const ID: &str = "terraria/Players/ada.plr";
 
@@ -140,7 +144,7 @@ mod tests {
         Version {
             save: Save {
                 id: id.into(),
-                game: game_of(id).unwrap(),
+                game: Game::of_save(id).unwrap(),
                 kind: SaveKind::Character,
                 name: "Ada".into(),
                 saved_at: 1,
@@ -178,9 +182,14 @@ mod tests {
             V::Go(D::Receive) => V::Go(D::Send),
             V::Ask(C::DeletedHere) => V::Ask(C::DeletedThere),
             V::Ask(C::DeletedThere) => V::Ask(C::DeletedHere),
-            V::Ask(same @ (C::BothChanged | C::NeverSynced | C::Unrecognized | C::WentBack)) => {
-                V::Ask(same)
-            }
+            V::Ask(
+                same @ (C::BothChanged
+                | C::NeverSynced
+                | C::Unrecognized
+                | C::WentBack
+                | C::NoProgress),
+            ) => V::Ask(same),
+            V::Blocked(O::OutdatedThere) => unreachable!("not for the plan to say"),
             V::Blocked(O::UnreadableHere) => V::Blocked(O::UnreadableThere),
             V::Blocked(O::UnreadableThere) => V::Blocked(O::UnreadableHere),
             V::Blocked(O::NoFolderHere) => V::Blocked(O::NoFolderThere),
@@ -370,6 +379,46 @@ mod tests {
             let both = Verdict::Ask(Conflict::BothChanged);
             assert_eq!(of(&mine, &theirs, Some("older")), both);
         }
+    }
+
+    #[test]
+    fn two_versions_of_a_game_without_a_reader_are_always_a_question() {
+        let id = "invented/worlds/oak";
+        let side = |print: Side| {
+            View::new(Catalog {
+                versions: print
+                    .map(|print| {
+                        let mut version = version(id, print);
+                        // The other phone may say anything.
+                        version.save.kind = SaveKind::World;
+                        version
+                    })
+                    .into_iter()
+                    .collect(),
+                complete: vec![Game::Invented],
+                unread: vec![],
+            })
+        };
+        let of = |here, there, base: Option<&str>| {
+            let base = base.map(|base| Record {
+                fingerprint: base.into(),
+                round: 1,
+            });
+            let base = base.map(|record| (id.to_owned(), record));
+            compare(&side(here), &side(there), &base.into_iter().collect())[0].verdict
+        };
+        use {Conflict as C, Direction as D, Verdict as V};
+        let (a, b) = (Some("a"), Some("b"));
+        assert_eq!(of(a, a, None), V::Same);
+        assert_eq!(of(a, b, a), V::Ask(C::NoProgress));
+        assert_eq!(of(a, b, b), V::Ask(C::NoProgress));
+        assert_eq!(of(a, b, Some("c")), V::Ask(C::BothChanged));
+        assert_eq!(of(a, b, None), V::Ask(C::NeverSynced));
+        // There is nothing to choose between, nor to lose.
+        assert_eq!(of(a, None, None), V::Go(D::Send));
+        // Never spread a deletion.
+        assert_eq!(of(a, None, a), V::Ask(C::DeletedThere));
+        assert_eq!(of(None, a, a), V::Ask(C::DeletedHere));
     }
 
     #[test]

@@ -281,6 +281,7 @@ fn spoken_name(plan: &Plan, save: &Save) -> String {
         SaveKind::Farm => "fazenda",
         SaveKind::Character => "personagem",
         SaveKind::World => "mundo",
+        SaveKind::Plain => "save",
     };
     format!("{kind} {}", save.name)
 }

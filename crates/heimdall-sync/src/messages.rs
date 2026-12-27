@@ -8,6 +8,8 @@ pub const BUSY: &str = "Outra sincronização entre os dois celulares ainda não
      acabar e tente de novo.";
 pub const OUTDATED: &str = "Os dois celulares estão com versões diferentes do Heimdall. Atualize o \
      app nos dois e tente de novo.";
+pub const OUTDATED_FOR_GAME: &str = "O Heimdall do outro celular não conhece este jogo. \
+     Atualize o app nele.";
 pub const GARBLED: &str = "O outro celular respondeu algo que o Heimdall não entendeu. Atualize o \
      app nos dois celulares e tente de novo.";
 pub const DISCONNECTED: &str = "A conexão com o outro celular caiu. Deixe o Heimdall aberto nos \

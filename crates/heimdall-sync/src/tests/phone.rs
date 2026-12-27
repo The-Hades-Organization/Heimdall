@@ -220,7 +220,7 @@ impl Phone for FakePhone {
     async fn catalog(&self) -> Result<Catalog> {
         let android = lock(&self.android);
         let versions = android.saves.iter().map(|(id, content)| {
-            let game = crate::view::game_of(id).unwrap();
+            let game = Game::of_save(id).unwrap();
             Version {
                 save: Save {
                     id: id.clone(),

@@ -43,6 +43,9 @@ pub fn explain(arrival: &Arrival) -> &'static str {
         Verdict::Ask(Conflict::Unrecognized) => {
             "O Heimdall não conseguiu ler os detalhes dela. Se usar, a daqui vira backup."
         }
+        Verdict::Ask(Conflict::NoProgress) => {
+            "O Heimdall não sabe qual tem mais progresso. Se usar, a daqui vira backup."
+        }
         Verdict::Ask(Conflict::NeverSynced) => {
             "Este celular tem outra versão. Se usar, a daqui vira backup."
         }

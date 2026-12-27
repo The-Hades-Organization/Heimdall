@@ -37,7 +37,7 @@ fn farm(data: &str) -> Files {
     ])
 }
 
-fn scenarios() -> [Scenario; 4] {
+fn scenarios() -> [Scenario; 6] {
     let map = |data: &str| data.to_owned();
     [
         Scenario {
@@ -77,6 +77,20 @@ fn scenarios() -> [Scenario; 4] {
             folder: FARMS,
             old: Files::new(),
             new: farm("new"),
+        },
+        Scenario {
+            name: "town",
+            save_id: TOWN,
+            folder: TOWNS,
+            old: super::files(&OLD_TOWN),
+            new: super::files(&NEW_TOWN),
+        },
+        Scenario {
+            name: "deleted-town",
+            save_id: TOWN,
+            folder: TOWNS,
+            old: Files::new(),
+            new: super::files(&NEW_TOWN),
         },
     ]
 }
@@ -470,7 +484,7 @@ fn a_forged_or_damaged_parcel_changes_nothing() {
 
 #[test]
 fn a_whole_parcel_of_another_save_changes_nothing() {
-    let [character, farm, world, _] = scenarios();
+    let [character, farm, world, ..] = scenarios();
     let (phone, sender, expected) = character.received("other-save");
     let refuse = |sent_for: &str, expected: Option<&str>, context: &str| {
         let refusal = phone.install(sent_for, expected).unwrap_err();

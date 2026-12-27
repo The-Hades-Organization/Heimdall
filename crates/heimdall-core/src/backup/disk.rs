@@ -109,8 +109,13 @@ impl Disk<'_> {
 
     /// Replaces `to` if it exists.
     pub fn rename(&self, folder: &Folder, from: &str, to: &str) -> io::Result<()> {
+        self.move_to(folder, from, folder, to)
+    }
+
+    /// The same, between two folders of the same storage.
+    pub fn move_to(&self, from: &Folder, old: &str, to: &Folder, new: &str) -> io::Result<()> {
         (self.before)(Step::Rename)?;
-        Ok(renameat(folder, from, folder, to)?)
+        Ok(renameat(from, old, to, new)?)
     }
 
     pub fn sync(&self, folder: &Folder) -> io::Result<()> {

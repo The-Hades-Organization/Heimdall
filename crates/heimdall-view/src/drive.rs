@@ -185,7 +185,7 @@ mod tests {
 
     #[test]
     fn the_list_goes_by_game() {
-        let [first, second] = Game::ALL;
+        let [first, second] = Game::FIRST;
         let versions = [
             version(second, "1"),
             version(first, "2"),

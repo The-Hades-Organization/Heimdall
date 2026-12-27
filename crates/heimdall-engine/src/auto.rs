@@ -373,6 +373,8 @@ mod tests {
 
     struct Fake {
         root: PathBuf,
+        /// The one that this phone has.
+        save: Save,
         folder: Arc<FolderShelf>,
         content: RefCell<String>,
         is_open: Cell<bool>,
@@ -390,6 +392,16 @@ mod tests {
                 content: RefCell::new("1".into()),
                 is_open: Cell::new(false),
                 takes: Cell::new(0),
+                save: Save {
+                    id: WORLD.into(),
+                    game: Game::Terraria,
+                    kind: SaveKind::World,
+                    name: "Earth".into(),
+                    saved_at: 1,
+                    size: 1,
+                    details: None,
+                    warning: None,
+                },
                 refusal: RefCell::default(),
                 root,
             }
@@ -429,35 +441,31 @@ mod tests {
 
     impl Saves for Fake {
         async fn survey(&self) -> Result<Survey> {
+            let details = heimdall_types::Details::World {
+                seed: "seed".into(),
+                width: 1,
+                height: 1,
+                mode: None,
+                times_saved: self.content.borrow().parse().unwrap(),
+            };
+            let has_progress = self.save.kind.has_progress();
             let version = Version {
                 save: Save {
-                    id: WORLD.into(),
-                    game: Game::Terraria,
-                    kind: SaveKind::World,
-                    name: "Earth".into(),
-                    saved_at: 1,
-                    size: 1,
-                    details: Some(heimdall_types::Details::World {
-                        seed: "seed".into(),
-                        width: 1,
-                        height: 1,
-                        mode: None,
-                        times_saved: self.content.borrow().parse().unwrap(),
-                    }),
-                    warning: None,
+                    details: has_progress.then_some(details),
+                    ..self.save.clone()
                 },
                 fingerprint: Some(self.content.borrow().clone()),
             };
             Ok(Survey {
                 catalog: Catalog {
                     versions: vec![version],
-                    complete: vec![Game::Terraria],
+                    complete: vec![self.save.game],
                     unread: vec![],
                 },
                 busy: self
                     .is_open
                     .get()
-                    .then_some(Game::Terraria)
+                    .then_some(self.save.game)
                     .into_iter()
                     .collect(),
             })
@@ -543,6 +551,24 @@ mod tests {
         let versions = fake.listing().await.versions;
         let prints: Vec<_> = versions.iter().map(|v| v.fingerprint.as_str()).collect();
         assert_eq!(prints, ["30", "40", "50"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_plain_save_goes_like_the_others_and_all_of_it_stays() {
+        let mut fake = Fake::new("plain");
+        fake.save.id = "invented/worlds/oak".into();
+        fake.save.game = Game::Invented;
+        fake.save.kind = SaveKind::Plain;
+        for content in ["1", "2", "3", "4", "5"] {
+            assert_eq!(play_and_run(&fake, content).await.sent, 1);
+            assert_eq!(fake.run().await, Done::default());
+        }
+        let versions = fake.listing().await.versions;
+        assert_eq!(versions.len(), 5);
+        assert_eq!(versions[4].ancestors, ["4", "3", "2", "1"]);
+        // And not with its game open.
+        fake.is_open.set(true);
+        assert_eq!(play_and_run(&fake, "6").await.sent, 0);
     }
 
     #[tokio::test(start_paused = true)]

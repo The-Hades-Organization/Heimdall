@@ -113,7 +113,7 @@ fn a_backup_in_use_is_safe_from_pruning_before_the_swap() {
 
 #[test]
 fn a_forged_journal_does_not_delete_what_was_played() {
-    let [.., deleted] = Scenario::all();
+    let [_, _, _, deleted, ..] = Scenario::all();
     let (phone, id) = deleted.phone("left-forged", 0);
     let main = phone.root.join(FARMS).join("Sun_1/Sun_1");
     let before = |_| {
@@ -166,7 +166,7 @@ fn without_a_journal_only_a_whole_save_passes_for_one() {
             let (phone, id) = scenario.phone("left-no-journal", 0);
             let kill = || resume_unwind(Box::new("killed"));
             let (_, stopped) = scenario.run(&phone, &id, |step| step == at, &kill);
-            for name in [".pending-stardew", ".pending-terraria"] {
+            for name in PENDING {
                 fs::remove_file(phone.store.join(name)).ok();
             }
             for path in phone.files("data").keys().filter(|p| p.ends_with("-seal")) {

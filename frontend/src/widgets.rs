@@ -163,10 +163,7 @@ fn Art(game: Game) -> impl IntoView {
         Some(icon) => view! { <img class="mini-art" src=icon alt="" /> }.into_any(),
         None => view! {
             <span class="mini-art">
-                {draw(match game {
-                    Game::Stardew => Icon::Farm,
-                    Game::Terraria => Icon::Character,
-                })}
+                {draw(Icon::of_game(game))}
             </span>
         }
         .into_any(),

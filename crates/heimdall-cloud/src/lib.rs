@@ -17,6 +17,8 @@ mod mailbox;
 mod shelf;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_unchanged;
 
 pub use clean::{Cleaned, KEPT};
 #[cfg(any(test, feature = "testing"))]

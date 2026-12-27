@@ -87,6 +87,9 @@ pub enum Conflict {
     /// Only one changed, into a version with less progress: a restored backup, or
     /// another save with the same name.
     WentBack,
+    /// Nothing tells how far each one went, as Heimdall does not read the files of this
+    /// game.
+    NoProgress,
     /// Synced before and no longer on this phone.
     DeletedHere,
     /// Synced before and no longer on the other phone.
@@ -103,6 +106,8 @@ pub enum Obstacle {
     /// The destination has no saves folder: the game is missing or never opened.
     NoFolderHere,
     NoFolderThere,
+    /// The Heimdall of the other phone does not know this game.
+    OutdatedThere,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

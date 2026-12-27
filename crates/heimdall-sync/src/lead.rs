@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use heimdall_types::{
-    Choice, Comparison, Copied, Direction, Game, LinkState, Peer, Plan, Report, Verdict,
+    Choice, Comparison, Copied, Direction, Game, LinkState, Obstacle, Peer, Plan, Report, Verdict,
 };
 use tokio::time::timeout;
 
@@ -16,7 +16,7 @@ use crate::secure::{Connection, Fault, Wire, random};
 use crate::turns::LocalTurn;
 use crate::view::{Found, View};
 use crate::wire::{
-    Answer, Ask, FileInfo, Push, check_catalog, check_files, check_records, clean_message,
+    Answer, Ask, FileInfo, Hello, Push, check_catalog, check_files, check_records, clean_message,
 };
 use crate::{Phone, Result, hex, messages, plan};
 
@@ -77,6 +77,8 @@ impl<P: Phone> Drop for Showing<P> {
 /// Both phones connected, with this one leading and both sides read.
 struct Meeting<P: Phone> {
     connection: Connection,
+    /// What the other phone said of itself.
+    hello: Hello,
     peer: Peer,
     here: View,
     there: View,
@@ -103,7 +105,7 @@ impl<P: Phone> Inner<P> {
         *lock(&self.plan) = None;
         let meeting = self.or_cancel(self.meet()).await?;
         let synced = merge(&meeting.mine, &meeting.theirs);
-        let comparisons = plan::compare(&meeting.here, &meeting.there, &synced);
+        let comparisons = meeting.compare(&synced);
         let id = hex::encode(&random::<16>()?);
         let planned = Planned {
             id: id.clone(),
@@ -220,6 +222,7 @@ impl<P: Phone> Inner<P> {
         let (here, mine) = stock?;
         let mut meeting = Meeting {
             connection,
+            hello,
             peer,
             here,
             there,
@@ -271,17 +274,26 @@ impl Planned {
 }
 
 impl<P: Phone> Meeting<P> {
+    fn compare(&self, synced: &Records) -> Vec<Comparison> {
+        let mut comparisons = plan::compare(&self.here, &self.there, synced);
+        for comparison in &mut comparisons {
+            let game = comparison.here.as_ref().map(|save| save.game);
+            if game.is_some_and(|game| !self.hello.knows(game)) {
+                comparison.verdict = Verdict::Blocked(Obstacle::OutdatedThere);
+            }
+        }
+        comparisons
+    }
+
     fn is_same_but_for(&self, tasks: &[Task]) -> bool {
         let is_whole = |view: &View| view.catalog().unread.is_empty();
         let synced = merge(&self.mine, &self.theirs);
         is_whole(&self.here)
             && is_whole(&self.there)
-            && plan::compare(&self.here, &self.there, &synced)
-                .iter()
-                .all(|comparison| {
-                    comparison.verdict == Verdict::Same
-                        || tasks.iter().any(|task| task.save_id == comparison.save_id)
-                })
+            && self.compare(&synced).iter().all(|comparison| {
+                comparison.verdict == Verdict::Same
+                    || tasks.iter().any(|task| task.save_id == comparison.save_id)
+            })
     }
 
     /// Writes down, on both phones, the saves that are already equal, and forgets

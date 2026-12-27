@@ -304,6 +304,30 @@ async fn the_content_of_a_resumed_send_is_no_orphan() {
     }
 }
 
+/// A game without a reader, even if a manifest comes with details.
+#[tokio::test]
+async fn a_plain_save_is_never_cleaned() {
+    const OAK: &str = "invented/worlds/oak";
+    for has_details in [false, true] {
+        let place = Place::new();
+        let ana = place.mailbox("a");
+        let line = ["1", "2", "3", "4", "5", "6"];
+        for (index, content) in line.iter().enumerate() {
+            let before: Vec<_> = line[..index].iter().rev().copied().collect();
+            let mut sent = package("a", content, &before);
+            sent.save.id = OAK.into();
+            sent.save.game = Game::Invented;
+            sent.save.kind = SaveKind::Plain;
+            sent.save.details.take_if(|_| !has_details);
+            assert_eq!(send(&place, &ana, sent).await, Ok(Sent::Done));
+            place.folder.pass_time(DAY + 1);
+            let done = ana.clean(&place.shelf, &[OAK.into()]).await;
+            assert_eq!(done, cleaned(0, 0));
+        }
+        assert_eq!(prints(&place).await, line);
+    }
+}
+
 /// `prints` in the order they were sent, each after all the others, and how many go.
 async fn check_line(prints: &[&str], change: impl Fn(&mut Package), gone: &[&str]) {
     let place = Place::new();

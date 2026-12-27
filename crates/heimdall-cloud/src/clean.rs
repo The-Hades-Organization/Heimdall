@@ -5,7 +5,8 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use heimdall_types::{Details, Save};
+use heimdall_types::games::kind_of;
+use heimdall_types::{Details, Save, SaveKind};
 
 use crate::format::{Kind, Manifest, Name};
 use crate::mailbox::{Mailbox, Needed, Result};
@@ -193,7 +194,9 @@ fn grew_into(of_save: &[&Manifest], old: &Manifest, newest: &Manifest) -> bool {
 
 /// Whether `new` surely is `old` with as much progress or more.
 fn went_on(old: &Save, new: &Save) -> bool {
-    if old.warning.is_some() || new.warning.is_some() {
+    // By the id, whatever the manifest says.
+    let has_progress = kind_of(&old.id).is_some_and(SaveKind::has_progress);
+    if !has_progress || old.warning.is_some() || new.warning.is_some() {
         return false;
     }
     let (Some(old), Some(new)) = (&old.details, &new.details) else {

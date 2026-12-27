@@ -1082,7 +1082,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-host"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "heimdall-cloud",
  "heimdall-core",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-nsh"
-version = "3.0.0"
+version = "3.1.0"
 dependencies = [
  "heimdall-core",
  "heimdall-engine",

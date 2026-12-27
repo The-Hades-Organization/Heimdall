@@ -1,6 +1,7 @@
 //! Types exchanged between the core, the Kotlin layer (as JSON) and the interface.
 
 mod cloud;
+pub mod games;
 mod glance;
 mod sync;
 
@@ -9,6 +10,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 pub use cloud::*;
+pub use games::Game;
 pub use glance::*;
 pub use sync::*;
 
@@ -23,38 +25,21 @@ pub struct Ahead {
     pub refused: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Game {
-    Stardew,
-    Terraria,
-}
-
-impl Game {
-    /// Display order of the list.
-    pub const ALL: [Self; 2] = [Self::Stardew, Self::Terraria];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Stardew => "Stardew Valley",
-            Self::Terraria => "Terraria",
-        }
-    }
-
-    pub fn package(self) -> &'static str {
-        match self {
-            Self::Stardew => "com.chucklefish.stardewvalley",
-            Self::Terraria => "com.and.games505.TerrariaPaid",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SaveKind {
     Farm,
     Character,
     World,
+    /// Of a game whose files Heimdall does not read: there is only a name, a date and a size.
+    Plain,
+}
+
+impl SaveKind {
+    /// Whether the files tell how far the game went, to compare two versions by.
+    pub fn has_progress(self) -> bool {
+        self != Self::Plain
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,11 +149,12 @@ pub struct Save {
     pub kind: SaveKind,
     /// Name given by the player; without one, the file or folder name.
     pub name: String,
-    /// Date of the main file, in milliseconds since 1970.
+    /// Date of the main file, or of the newest one for [`SaveKind::Plain`], in milliseconds
+    /// since 1970.
     pub saved_at: u64,
     /// Bytes of everything that belongs to the save (no `.bak` or `_old`).
     pub size: u64,
-    /// `None` only when there is a `warning`.
+    /// `None` when there is a `warning`, and always for [`SaveKind::Plain`].
     pub details: Option<Details>,
     pub warning: Option<Warning>,
 }

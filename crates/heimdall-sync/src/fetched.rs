@@ -18,7 +18,7 @@ use crate::inner::{Inner, Install, lock};
 use crate::ledger::{Record, Records, next_round};
 use crate::parcel::{Incoming, Stored, in_background};
 use crate::store::{Store, id_of};
-use crate::view::{Found, View, game_of};
+use crate::view::{Found, View};
 use crate::wire::clean_name;
 use crate::{MAX_KEPT, Phone, Result, messages, plan};
 
@@ -137,7 +137,7 @@ impl Past {
                 Found::Nothing => None,
                 Found::Unknown => return,
             };
-            if game_of(save_id).is_some_and(|game| open.contains(&game)) {
+            if Game::of_save(save_id).is_some_and(|game| open.contains(&game)) {
                 history.observe_open(now);
             } else {
                 history.observe(now);
