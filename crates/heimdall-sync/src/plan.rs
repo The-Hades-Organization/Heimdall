@@ -125,7 +125,7 @@ fn decide_alone(
 
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{Catalog, Game, SaveKind, Warning};
+    use heimdall_types::{Catalog, Details, Game, SaveKind, Warning};
 
     use super::*;
     use crate::ledger::Record;

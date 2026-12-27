@@ -52,7 +52,7 @@ pub fn forget_past(private: &Path) -> Result<()> {
         None => store.remove(HISTORY),
     };
     forgotten.map_err(|error| match error.kind() {
-        io::ErrorKind::StorageFull => messages::NO_ROOM.into(),
+        io::ErrorKind::StorageFull => messages::FREE_ROOM.into(),
         _ => format!("O Android respondeu: {error}."),
     })
 }

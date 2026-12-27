@@ -205,6 +205,12 @@ async fn only_lost_contents_of_this_phone_go() {
     assert_eq!(ana.clean(&place.shelf, &[]).await, cleaned(0, 0));
     other.fingerprint = "z".into();
     send(&place, &ana, other).await.unwrap();
+    // Not with a list that lacks something.
+    let hiding = Hiding::over(&place);
+    let last = place.folder.now();
+    hiding.hide(|entry| entry.created_ms == last);
+    let late: Arc<dyn Shelf> = hiding;
+    assert_eq!(ana.clean(&late, &[]).await, cleaned(0, 0));
     assert_eq!(ana.clean(&place.shelf, &[]).await, cleaned(0, 1));
     let deleted = place.folder.take_deleted();
     assert!(deleted[0].starts_with("heimdall1-content-a-"));
@@ -463,7 +469,13 @@ async fn run(seed: u64) -> Cleaned {
                     let is_done = random.below(2) == 0;
                     place.folder.fail_after(calls, ShelfError::Offline, is_done);
                 }
-                let done = send(&place, &player.mailbox, parcel).await;
+                let mut done = send(&place, &player.mailbox, parcel.clone()).await;
+                if done.is_err() && random.below(2) == 0 {
+                    // It goes on days later, with a content that is old by then.
+                    place.folder.work_again();
+                    place.folder.pass_time(2 * DAY);
+                    done = send(&place, &player.mailbox, parcel).await;
+                }
                 if done.is_ok() {
                     sent.push(now.clone());
                     if done == Ok(Sent::Done) {
