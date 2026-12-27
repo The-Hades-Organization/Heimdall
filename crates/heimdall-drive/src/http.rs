@@ -1,17 +1,19 @@
-//! One request over one connection, with a limit of time and of size.
+//! Requests, each with a limit of time and of size, over a connection that is kept while
+//! they follow each other.
 
 use std::io;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::client::conn::http1;
-use hyper::header::{AUTHORIZATION, CONNECTION, HOST, HeaderMap, HeaderValue, USER_AGENT};
+use hyper::header::{AUTHORIZATION, HOST, HeaderMap, HeaderValue, USER_AGENT};
 use hyper::{Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
+use tokio::task::JoinSet;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::rustls::pki_types::ServerName;
@@ -21,6 +23,8 @@ use crate::Token;
 
 const HOST_NAME: &str = "www.googleapis.com";
 const CONNECT_TIME: Duration = Duration::from_secs(20);
+/// Short, because a phone changes networks, and a dead connection is only noticed by waiting.
+const KEPT_TIME: Duration = Duration::from_secs(10);
 /// How much of a refusal is read, to find its reason.
 const REFUSAL_LIMIT: u64 = 64 * 1024;
 
@@ -57,6 +61,13 @@ pub struct Http {
     tls: Option<TlsConnector>,
     host: String,
     port: u16,
+    kept: Mutex<Option<(Link, Instant)>>,
+}
+
+struct Link {
+    sender: http1::SendRequest<Full<Bytes>>,
+    /// In a set, so that dropping the link closes the connection.
+    _background: JoinSet<()>,
 }
 
 impl Http {
@@ -76,6 +87,7 @@ impl Http {
             tls: Some(TlsConnector::from(Arc::new(config))),
             host: HOST_NAME.to_owned(),
             port: 443,
+            kept: Mutex::default(),
         }
     }
 
@@ -85,6 +97,7 @@ impl Http {
             tls: None,
             host: "127.0.0.1".to_owned(),
             port,
+            kept: Mutex::default(),
         }
     }
 
@@ -102,7 +115,51 @@ impl Http {
     }
 
     pub async fn send(&self, call: &Call<'_>, token: &Token) -> Result<Reply, Fault> {
-        let request = self.request(call, token)?;
+        let mut request = self.request(call, token)?;
+        if let Some(mut link) = self.kept_link().await {
+            match timeout(call.time, exchange(&mut link, request, call)).await {
+                Ok(Ok((reply, whole))) => {
+                    self.keep(link, whole);
+                    return Ok(reply);
+                }
+                // It never left: the server had closed the connection.
+                Ok(Err((_, Some(unsent)))) => request = *unsent,
+                Ok(Err((fault, None))) => return Err(fault),
+                Err(_) => return Err(Fault::Cut),
+            }
+        }
+        let mut link = self.connect().await?;
+        match timeout(call.time, exchange(&mut link, request, call)).await {
+            Ok(Ok((reply, whole))) => {
+                self.keep(link, whole);
+                Ok(reply)
+            }
+            Ok(Err((fault, _))) => Err(fault),
+            Err(_) => Err(Fault::Cut),
+        }
+    }
+
+    async fn kept_link(&self) -> Option<Link> {
+        let (mut link, since) = self
+            .kept
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()?;
+        if since.elapsed() > KEPT_TIME {
+            return None;
+        }
+        let ready = timeout(Duration::from_secs(1), link.sender.ready()).await;
+        matches!(ready, Ok(Ok(()))).then_some(link)
+    }
+
+    fn keep(&self, link: Link, whole: bool) {
+        if whole {
+            *self.kept.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some((link, Instant::now()));
+        }
+    }
+
+    async fn connect(&self) -> Result<Link, Fault> {
         let connect = TcpStream::connect((self.host.as_str(), self.port));
         let stream = match timeout(CONNECT_TIME, connect).await {
             Ok(Ok(stream)) => stream,
@@ -110,11 +167,11 @@ impl Http {
         };
         let _ = stream.set_nodelay(true);
         let Some(tls) = &self.tls else {
-            return exchange(stream, request, call).await;
+            return link(stream).await;
         };
         let name = ServerName::try_from(self.host.clone()).map_err(|_| Fault::BadRequest)?;
         match timeout(CONNECT_TIME, tls.connect(name, stream)).await {
-            Ok(Ok(stream)) => exchange(stream, request, call).await,
+            Ok(Ok(stream)) => link(stream).await,
             Ok(Err(error)) if error.kind() == io::ErrorKind::InvalidData => Err(Fault::Untrusted),
             _ => Err(Fault::Offline),
         }
@@ -129,7 +186,6 @@ impl Http {
             .uri(call.target)
             .header(HOST, &self.host)
             .header(USER_AGENT, "Heimdall")
-            .header(CONNECTION, "close")
             .header(AUTHORIZATION, secret);
         for (name, value) in call.headers {
             request = request.header(*name, value);
@@ -140,51 +196,66 @@ impl Http {
     }
 }
 
-async fn exchange<S>(
-    stream: S,
-    request: Request<Full<Bytes>>,
-    call: &Call<'_>,
-) -> Result<Reply, Fault>
+async fn link<S>(stream: S) -> Result<Link, Fault>
 where
     S: AsyncRead + AsyncWrite + Send + Unpin + 'static,
 {
-    let (mut sender, connection) = http1::handshake(TokioIo::new(stream))
+    let (sender, connection) = http1::handshake(TokioIo::new(stream))
         .await
-        .map_err(|_| Fault::Cut)?;
-    // In a set, so that giving up on the request closes the connection.
-    let mut background = tokio::task::JoinSet::new();
+        .map_err(|_| Fault::Offline)?;
+    let mut background = JoinSet::new();
     background.spawn(async move {
         let _ = connection.await;
     });
-    let whole = async {
-        let answer = sender.send_request(request).await.map_err(|_| Fault::Cut)?;
-        let (head, mut body) = answer.into_parts();
-        let success = head.status.is_success();
-        let limit = if success { call.limit } else { REFUSAL_LIMIT };
-        let mut bytes = Vec::new();
-        while let Some(frame) = body.frame().await {
-            let frame = match frame {
-                Ok(frame) => frame,
-                // The status is already an answer.
-                Err(_) if !success => break,
-                Err(_) => return Err(Fault::Cut),
-            };
-            let Some(data) = frame.data_ref() else {
-                continue;
-            };
-            if (bytes.len() + data.len()) as u64 > limit {
-                if success {
-                    return Err(Fault::TooLarge);
-                }
+    Ok(Link {
+        sender,
+        _background: background,
+    })
+}
+
+/// The answer, and whether it was read to its end, so that another can follow it. With the
+/// fault comes the request, if none of it was sent.
+async fn exchange(
+    link: &mut Link,
+    request: Request<Full<Bytes>>,
+    call: &Call<'_>,
+) -> Result<(Reply, bool), (Fault, Option<Box<Request<Full<Bytes>>>>)> {
+    let answer = link
+        .sender
+        .try_send_request(request)
+        .await
+        .map_err(|mut error| (Fault::Cut, error.take_message().map(Box::new)))?;
+    let (head, mut body) = answer.into_parts();
+    let success = head.status.is_success();
+    let limit = if success { call.limit } else { REFUSAL_LIMIT };
+    let mut bytes = Vec::new();
+    let mut whole = true;
+    while let Some(frame) = body.frame().await {
+        let frame = match frame {
+            Ok(frame) => frame,
+            Err(_) if success => return Err((Fault::Cut, None)),
+            // The status is already an answer.
+            Err(_) => {
+                whole = false;
                 break;
             }
-            bytes.extend_from_slice(data);
+        };
+        let Some(data) = frame.data_ref() else {
+            continue;
+        };
+        if (bytes.len() + data.len()) as u64 > limit {
+            if success {
+                return Err((Fault::TooLarge, None));
+            }
+            whole = false;
+            break;
         }
-        Ok(Reply {
-            status: head.status,
-            headers: head.headers,
-            body: bytes,
-        })
+        bytes.extend_from_slice(data);
+    }
+    let reply = Reply {
+        status: head.status,
+        headers: head.headers,
+        body: bytes,
     };
-    timeout(call.time, whole).await.unwrap_or(Err(Fault::Cut))
+    Ok((reply, whole))
 }

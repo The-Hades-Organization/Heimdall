@@ -108,7 +108,7 @@ async fn read(stream: &mut TcpStream) -> Asked {
 
 fn answer(status: &str, headers: &str, body: &[u8]) -> Vec<u8> {
     let mut all = format!(
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\n{headers}\r\n",
+        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Length: {}\r\n{headers}\r\n",
         body.len()
     )
     .into_bytes();
@@ -389,6 +389,32 @@ async fn a_body_cut_short_is_not_a_success() {
     let short = b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\n0123".to_vec();
     let drive = Drive::start(vec![short; 4]).await;
     assert_eq!(drive.shelf().get(ID, 100).await, Err(ShelfError::Offline));
+}
+
+#[tokio::test]
+async fn keeps_the_connection_and_replaces_a_closed_one() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let shelf = DriveShelf::with(Http::local(port), Arc::new(FakeTokens::default()));
+    let server = tokio::spawn(async move {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            for body in ["one", "two"] {
+                read(&mut stream).await;
+                let answer = format!("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n{body}");
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        }
+    });
+    let start = Instant::now();
+    for body in ["one", "two", "one", "two"] {
+        assert_eq!(shelf.get(ID, 3).await.unwrap(), body.as_bytes());
+        // For the close to arrive.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    server.await.unwrap();
+    // Without the wait of a failure.
+    assert!(start.elapsed() < Duration::from_secs(1));
 }
 
 #[tokio::test]
