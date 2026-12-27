@@ -125,6 +125,11 @@ jobs:
           "$build_tools/aapt2" dump xmltree --file AndroidManifest.xml out/heimdall.apk > out/manifest.txt
           (cd out && sha256sum heimdall.apk | tee heimdall.apk.sha256)
 
+      - name: The APK carries the version of the workspace
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          grep -F "versionName='$version'" out/verification.txt
+
       - name: The phone can run the privileged program
         run: |
           grep -E ':extractNativeLibs\(0x[0-9a-f]+\)=true' out/manifest.txt
