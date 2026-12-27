@@ -5,11 +5,12 @@
 
 use std::fmt::Write as _;
 use std::fs;
+use std::sync::Arc;
 
 use heimdall_types::{Peer, Save};
 
 use crate::format::{Kind, Name, digest, pack, read};
-use crate::{File, Package};
+use crate::{File, FolderShelf, Mailbox, Package, Shelf};
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -61,4 +62,62 @@ fn what_3_0_0_left_on_drive_is_still_left_and_read() {
         let (_, manifest) = line.split_once(' ').unwrap();
         assert!(read(manifest.as_bytes(), &name).is_some());
     }
+}
+
+/// As a phone sees what one with a newer Heimdall left. 3.0.0 does the same.
+#[tokio::test]
+async fn a_game_of_a_newer_heimdall_hides_no_other() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp/heimdall-cloud-tests")
+        .join(format!("{}-newer", std::process::id()));
+    let shelf: Arc<dyn Shelf> = Arc::new(FolderShelf::new(root.join("shelf")));
+    let manifests = left();
+    let lines: Vec<_> = manifests
+        .lines()
+        .map(|l| l.split_once(' ').unwrap().1)
+        .collect();
+    let later = lines[2]
+        .replace("terraria/Worlds/earth.wld", "later/any/earth")
+        .replace(
+            r#""game":"terraria","kind":"world""#,
+            r#""game":"later","kind":"other""#,
+        );
+    assert!(later.contains("later/any") && later.contains(r#""kind":"other""#));
+    let content = {
+        let texts = ["0", "1", "manifest.json"].map(|name| name.repeat(100));
+        let mut packer =
+            flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(4));
+        std::io::Write::write_all(&mut packer, texts.concat().as_bytes()).unwrap();
+        packer.finish().unwrap()
+    };
+    for (number, manifest) in [&later, lines[0], lines[1]].into_iter().enumerate() {
+        for (kind, data) in [
+            (Kind::Content, &content[..]),
+            (Kind::Version, manifest.as_bytes()),
+        ] {
+            let name = Name {
+                kind,
+                phone: "ab".into(),
+                tag: format!("c{number}"),
+            };
+            let id = shelf.reserve(1).await.unwrap().remove(0);
+            shelf.put(&id, &name.text(), data).await.unwrap();
+        }
+    }
+    let phone = Peer {
+        id: "ee".into(),
+        name: "Bia".into(),
+    };
+    let listing = Mailbox::new(phone, root.join("bia")).list(&shelf).await;
+    let listing = listing.unwrap();
+    let mut ids: Vec<_> = listing
+        .versions
+        .iter()
+        .map(|v| v.save.id.as_str())
+        .collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["stardew/Saves/Sun_1", "terraria/Players/ada.plr"]);
+    // Counted, so that nobody takes the list for whole and cleans up by it.
+    assert_eq!(listing.unread, 1);
+    fs::remove_dir_all(root).ok();
 }

@@ -1,7 +1,7 @@
 //! The files Heimdall writes about the copies. Others can edit the store, so
 //! nothing read here is used before being checked.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read};
 
 use heimdall_types::{Backup, Details, Game, Save, Warning};
@@ -86,7 +86,7 @@ impl Manifest {
         let manifest: Self = read(folder, MANIFEST)?;
         let location = Location::parse(&manifest.save.id).ok_or_else(|| invalid("save id"))?;
         if manifest.version != VERSION
-            || manifest.save.kind != location.kind
+            || manifest.save.kind != location.kind()
             || manifest.save.game != location.game()
             || manifest.save.saved_at.max(manifest.save.size) > MAX_DATE
             || serde_json::to_vec(&manifest.save)?.len() > MAX_SUMMARY
@@ -159,6 +159,9 @@ pub struct Journal {
     version: u32,
     save_id: String,
     pub makes_folder: bool,
+    /// Those that the version coming in needs inside the save's own.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub makes_inside: Vec<String>,
     pub changes: Vec<Change>,
     /// The version coming in is a copy of a save in pieces.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -176,6 +179,7 @@ impl Journal {
     pub fn new(
         location: &Location,
         makes_folder: bool,
+        makes_inside: Vec<String>,
         changes: Vec<Change>,
         in_pieces: bool,
     ) -> Self {
@@ -183,22 +187,20 @@ impl Journal {
             version: VERSION,
             save_id: location.id(),
             makes_folder,
+            makes_inside,
             changes,
             in_pieces,
         }
     }
 
-    fn name(game: Game) -> &'static str {
-        match game {
-            Game::Stardew => ".pending-stardew",
-            Game::Terraria => ".pending-terraria",
-        }
+    fn name(game: Game) -> String {
+        format!(".pending-{}", game.id())
     }
 
     pub fn write(&self, disk: &Disk, store: &Folder, game: Game) -> io::Result<()> {
         const DRAFT: &str = ".pending-draft";
         self.write_as(disk, store, DRAFT)?;
-        disk.rename(store, DRAFT, Self::name(game))?;
+        disk.rename(store, DRAFT, &Self::name(game))?;
         disk.sync(store)
     }
 
@@ -211,7 +213,7 @@ impl Journal {
     }
 
     pub fn read(store: &Folder, game: Game) -> io::Result<(Self, Location)> {
-        let (journal, location) = Self::read_as(store, Self::name(game))?;
+        let (journal, location) = Self::read_as(store, &Self::name(game))?;
         if location.game() == game {
             Ok((journal, location))
         } else {
@@ -224,10 +226,27 @@ impl Journal {
         let location = Location::parse(&journal.save_id).ok_or_else(|| invalid("save id"))?;
         if journal.version != VERSION
             || !are_valid(&location, journal.changes.iter().map(|change| &change.part))
+            || !journal.makes_only_its_folders()
         {
             return Err(invalid("journal"));
         }
         Ok((journal, location))
+    }
+
+    pub fn parts(&self) -> impl Iterator<Item = &Part> {
+        self.changes.iter().map(|change| &change.part)
+    }
+
+    /// Undoing removes these, so they must be of the files of the save.
+    fn makes_only_its_folders(&self) -> bool {
+        self.makes_inside.iter().all(|folder| {
+            self.changes.iter().any(|change| match &change.part {
+                Part::Inside(path) => path
+                    .strip_prefix(folder.as_str())
+                    .is_some_and(|rest| rest.starts_with('/')),
+                Part::Map(_) | Part::Summary | Part::Main => false,
+            })
+        })
     }
 
     pub fn remove(disk: &Disk, store: &Folder, game: Game) -> io::Result<()> {
@@ -239,13 +258,27 @@ impl Journal {
 /// The phone's storage ignores case, so names that differ only by it collide.
 pub fn are_valid<'a>(location: &Location, mut parts: impl Iterator<Item = &'a Part>) -> bool {
     let mut seen = BTreeSet::new();
+    // Each with the one spelling that it may have.
+    let mut folders = BTreeMap::new();
+    let mut files = BTreeSet::new();
     parts.all(|part| {
         let key = match part {
             Part::Map(name) => Part::Map(name.to_lowercase()),
+            Part::Inside(path) => {
+                files.insert(path.to_lowercase());
+                for (end, _) in path.match_indices('/') {
+                    let folder = &path[..end];
+                    let spelling = folders.entry(folder.to_lowercase()).or_insert(folder);
+                    if *spelling != folder {
+                        return false;
+                    }
+                }
+                Part::Inside(path.to_lowercase())
+            }
             part => part.clone(),
         };
         location.allows(part) && seen.insert(key)
-    })
+    }) && !folders.keys().any(|folder| files.contains(folder))
 }
 
 /// A single number the screen cannot read would cost it the whole list.

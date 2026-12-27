@@ -1,5 +1,7 @@
 //! Material Symbols Rounded, weight 500 (Apache 2.0 license).
 
+use heimdall_types::{Game, SaveKind};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
     Farm,
@@ -36,6 +38,20 @@ pub enum Icon {
 }
 
 impl Icon {
+    pub fn of_kind(kind: SaveKind) -> Self {
+        match kind {
+            SaveKind::Farm => Self::Farm,
+            SaveKind::Character => Self::Character,
+            SaveKind::World | SaveKind::Plain => Self::World,
+        }
+    }
+
+    /// In the place of the one of the game, while it is not known.
+    pub fn of_game(game: Game) -> Self {
+        let first = game.description().saves.first();
+        first.map_or(Self::World, |saves| Self::of_kind(saves.kind))
+    }
+
     /// The `d` of an SVG path, in a view box of `0 -960 960 960`.
     pub fn path(self) -> &'static str {
         match self {

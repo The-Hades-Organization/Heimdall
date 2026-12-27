@@ -1,6 +1,8 @@
 //! Decides what the screen says: the panel sentence, each game's content and the setup steps.
 
-use heimdall_types::{Action, FolderState, Game, GameSaves, SETUP_STEPS, Save, Snapshot, Status};
+use heimdall_types::{
+    Action, FolderState, Game, GameSaves, SETUP_STEPS, Save, SaveKind, Snapshot, Status,
+};
 
 use crate::icons::Icon;
 use crate::text::{self, close_label};
@@ -467,7 +469,8 @@ pub fn group(
             }
         };
     };
-    match (game_saves.folder, game) {
+    let first = game.description().saves.first().map(|saves| saves.kind);
+    match (game_saves.folder, first) {
         (FolderState::Failed, _) => Group {
             has_problem: true,
             ..notice(FOLDER_FAILED.0, FOLDER_FAILED.1, FOLDER_FAILED.0)
@@ -477,14 +480,19 @@ pub fn group(
             "Abra o jogo uma vez para ele criar a pasta.",
             "Nenhum save",
         ),
-        (FolderState::Read, Game::Stardew) => notice(
+        (FolderState::Read, Some(SaveKind::Farm)) => notice(
             "Nenhuma fazenda ainda",
             "O jogo só salva quando você dorme.",
             "Nenhuma fazenda",
         ),
-        (FolderState::Read, Game::Terraria) => notice(
+        (FolderState::Read, Some(SaveKind::Character)) => notice(
             "Nenhum personagem ou mundo ainda",
             "O jogo salva quando você sai do mundo.",
+            "Nenhum save",
+        ),
+        (FolderState::Read, _) => notice(
+            "Nenhum save ainda",
+            "Jogue um pouco, saia do jogo e atualize a lista.",
             "Nenhum save",
         ),
     }

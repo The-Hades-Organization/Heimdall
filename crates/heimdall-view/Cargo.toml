@@ -9,5 +9,8 @@ publish.workspace = true
 heimdall-types.workspace = true
 serde.workspace = true
 
+[dev-dependencies]
+heimdall-types = { workspace = true, features = ["invented"] }
+
 [lints]
 workspace = true

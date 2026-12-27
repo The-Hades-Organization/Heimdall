@@ -170,6 +170,7 @@ pub fn kind_label(kind: SaveKind) -> &'static str {
         SaveKind::Farm => "fazenda",
         SaveKind::Character => "personagem",
         SaveKind::World => "mundo",
+        SaveKind::Plain => "save",
     }
 }
 
@@ -310,6 +311,7 @@ pub fn description(save: &Save) -> String {
             SaveKind::Farm => with_size("Fazenda do Stardew Valley".into(), save.size),
             SaveKind::Character => "Personagem do Terraria".into(),
             SaveKind::World => "Mundo do Terraria".into(),
+            SaveKind::Plain => with_size(format!("Save de {}", save.game.name()), save.size),
         },
     }
 }
@@ -655,6 +657,21 @@ mod tests {
             assert!(question.contains(text), "{question}");
             assert!(question.contains("A versão atual vira backup."));
         }
+    }
+
+    #[test]
+    fn a_save_of_a_game_without_a_reader_has_a_date_and_a_size() {
+        let s = Save {
+            game: Game::Invented,
+            ..save(SaveKind::Plain, None)
+        };
+        assert_eq!(
+            description(&s),
+            format!("Save de Tiny Town, {}", size(s.size))
+        );
+        assert_eq!(facts(&s, NOW, NOW).len(), 1);
+        assert_eq!(support(&s, NOW, NOW), NOW.short(NOW));
+        assert_eq!(backup_progress(&s), size(s.size));
     }
 
     #[test]

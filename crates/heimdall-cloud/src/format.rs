@@ -208,7 +208,7 @@ fn is_valid(manifest: &Manifest) -> bool {
         && is_hex(&manifest.phone.id)
         && save.id.len() <= MAX_ID
         && !save.id.contains(char::is_control)
-        && game_of(&save.id) == Some(save.game)
+        && Game::of_save(&save.id) == Some(save.game)
         && save.name.len() <= MAX_SAVE_NAME
         && [save.saved_at, save.size, manifest.number, manifest.packed]
             .iter()
@@ -226,14 +226,6 @@ fn is_valid(manifest: &Manifest) -> bool {
         && total <= MAX_CONTENT
         // What does not compress grows a little.
         && manifest.packed <= MAX_CONTENT + MAX_CONTENT / 100
-}
-
-fn game_of(save_id: &str) -> Option<Game> {
-    match save_id.split_once('/')?.0 {
-        "stardew" => Some(Game::Stardew),
-        "terraria" => Some(Game::Terraria),
-        _ => None,
-    }
 }
 
 fn is_plain_name(name: &str) -> bool {

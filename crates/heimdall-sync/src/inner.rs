@@ -19,7 +19,7 @@ use crate::secure::{Connection, Wire};
 use crate::store::{Identity, Paired, Store, id_of};
 use crate::turns::Turns;
 use crate::view::{Found, View};
-use crate::wire::{Base, FileInfo, Hello, VERSION, clean_name};
+use crate::wire::{Base, FileInfo, Hello, clean_name};
 use crate::{CALL_LIMIT, Folders, Phone, Result, messages, qr};
 
 /// Addresses remembered for the paired phone.
@@ -206,11 +206,7 @@ impl<P: Phone> Inner<P> {
     }
 
     pub fn hello(&self) -> Hello {
-        Hello {
-            version: VERSION,
-            name: clean_name(&self.phone.name()),
-            port: self.port.load(Ordering::Relaxed),
-        }
+        Hello::new(&self.phone.name(), self.port.load(Ordering::Relaxed))
     }
 
     /// What the phone at the other end of `connection` says about itself.

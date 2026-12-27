@@ -379,7 +379,9 @@ fn backups_outlive_the_app() {
 
 #[test]
 fn every_game_is_visible_and_queried() {
-    for game in Game::ALL {
+    // Another crate may turn on the one that only tests have.
+    let real = Game::ALL.into_iter().filter(|game| game.id() != "invented");
+    for game in real {
         let package = game.package();
         assert!(MANIFEST.contains(&format!("<package android:name=\"{package}\" />")));
         let name = serde_json::to_string(&game).unwrap();

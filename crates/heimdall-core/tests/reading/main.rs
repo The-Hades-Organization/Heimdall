@@ -43,7 +43,7 @@ fn assert_only_warning(save: &Save, warning: Warning, name: &str, size: usize) {
 }
 
 fn states(root: &Root) -> [FolderState; 2] {
-    Game::ALL.map(|game| root.game(game).folder)
+    Game::FIRST.map(|game| root.game(game).folder)
 }
 
 #[test]
@@ -447,7 +447,7 @@ fn ignores_what_is_not_a_save() {
         .write(&format!("{FARMS}/Sun_1/Sun_1_old"), MAIN_FILE)
         .write(&format!("{FARMS}/Sun_1/SaveGameInfo_old"), SUMMARY)
         .folder(&format!("{FARMS}/Empty_2"));
-    for game in Game::ALL {
+    for game in Game::FIRST {
         let read = root.game(game);
         assert_eq!((read.folder, read.saves), (FolderState::Read, vec![]));
     }
@@ -543,7 +543,7 @@ fn absent_folder_is_missing() {
     assert_eq!(states(&root), [FolderState::Missing, FolderState::Read]);
 
     let missing = saves::read(&root.path("bogus"));
-    assert_eq!(missing.games.len(), 2);
+    assert_eq!(missing.games.len(), Game::ALL.len());
     assert!(
         missing
             .games

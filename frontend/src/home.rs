@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use heimdall_types::{Game, Save, SaveKind};
+use heimdall_types::{Game, Save};
 use heimdall_view::restore::{ACCEPT, Request};
 use leptos::html;
 use leptos::prelude::*;
@@ -317,13 +317,7 @@ fn SaveRow(initial: Save, group: Memo<Group>) -> impl IntoView {
             view! { <span class="body-medium tabular">{date}</span> }
         })
     };
-    let icon = move || {
-        draw(match save.with(|s| s.kind) {
-            SaveKind::Farm => Icon::Farm,
-            SaveKind::Character => Icon::Character,
-            SaveKind::World => Icon::World,
-        })
-    };
+    let icon = move || draw(Icon::of_kind(save.with(|s| s.kind)));
     view! {
         <li>
             <button

@@ -123,7 +123,7 @@ pub fn reading(scene: Scene, now: u64) -> Reading {
                         Game::Stardew => {
                             "Fazenda do Vale Encantado das Mangueiras Centenárias".into()
                         }
-                        Game::Terraria => "M".repeat(36),
+                        _ => "M".repeat(36),
                     };
                 }
             },
@@ -153,7 +153,7 @@ pub fn reading(scene: Scene, now: u64) -> Reading {
 fn status() -> Status {
     let icon = |game| match game {
         Game::Stardew => FIELD,
-        Game::Terraria => LAYERS,
+        _ => LAYERS,
     };
     Status {
         access: Access {

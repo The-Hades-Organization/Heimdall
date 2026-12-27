@@ -93,6 +93,7 @@ fn every_verdict() -> Vec<Verdict> {
             Conflict::NeverSynced,
             Conflict::Unrecognized,
             Conflict::WentBack,
+            Conflict::NoProgress,
             Conflict::DeletedHere,
             Conflict::DeletedThere,
         ]
@@ -104,6 +105,7 @@ fn every_verdict() -> Vec<Verdict> {
             Obstacle::UnreadableThere,
             Obstacle::NoFolderHere,
             Obstacle::NoFolderThere,
+            Obstacle::OutdatedThere,
         ]
         .map(Verdict::Blocked),
     );
@@ -121,10 +123,10 @@ fn every_verdict_has_its_own_words() {
     }
     // The conflicts of version ask the same thing in the list.
     badges.dedup();
-    assert_eq!(badges.len(), 10);
+    assert_eq!(badges.len(), 11);
     leads.sort();
     leads.dedup();
-    assert_eq!(leads.len(), 13);
+    assert_eq!(leads.len(), 15);
 }
 
 #[test]

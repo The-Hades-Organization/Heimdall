@@ -9,12 +9,13 @@ use heimdall_types::Version;
 use crate::Result;
 use crate::inner::Limits;
 use crate::ledger::Ledger;
+use crate::messages;
 use crate::parcel::{Outgoing, Staged, in_background};
 use crate::reach::{Target, introduce, reach};
 use crate::ready::Ready;
 use crate::secure::{Connection, Fault, Wire};
 use crate::store::{Identity, Paired, Store};
-use crate::wire::{Answer, Ask, Delivery, Hello, VERSION, clean_message, clean_name};
+use crate::wire::{Answer, Ask, Delivery, Hello, clean_message, clean_name};
 
 /// What this phone needs to go to the other one.
 pub struct Courier {
@@ -29,6 +30,8 @@ pub struct Courier {
 pub struct Visit<'a> {
     courier: &'a Courier,
     connection: Connection,
+    /// What the other phone said of itself.
+    there: Hello,
 }
 
 /// What became of one version.
@@ -88,17 +91,14 @@ impl Courier {
         let nowhere = async { Ok(Vec::new()) };
         let reached = reach(&self.identity, &self.limits, target, nowhere).await;
         let (mut connection, _) = reached.map_err(|error| format!("{error:?}"))?;
-        let hello = Hello {
-            version: VERSION,
-            name: self.name.clone(),
-            port: 0,
-        };
-        introduce(&mut connection, &hello)
+        let hello = Hello::new(&self.name, 0);
+        let there = introduce(&mut connection, &hello)
             .await
             .map_err(|fault| fault.message())??;
         Ok(Visit {
             courier: self,
             connection,
+            there,
         })
     }
 }
@@ -114,6 +114,9 @@ impl Visit<'_> {
         let Some(fingerprint) = version.fingerprint.clone() else {
             return Ok(Delivered::NotReady);
         };
+        if !self.there.knows(version.save.game) {
+            return Ok(Delivered::Refused(messages::OUTDATED_FOR_GAME.into()));
+        }
         let (ready, id) = (ready.clone(), version.save.id.clone());
         let find = in_background(move || Ok(ready.find(&id, &fingerprint)));
         let Ok(Some(files)) = find.await else {

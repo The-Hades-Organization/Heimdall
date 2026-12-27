@@ -9,9 +9,10 @@ use heimdall_cloud::{
     Account, AccountState, Histories, Listing, MailError, Mailbox, Package, Relation, Sent, Shelf,
     ShelfError,
 };
+use heimdall_types::games::kind_of;
 use heimdall_types::{
-    Arrival, Catalog, CloudFailure, CloudList, CloudSent, CloudState, CloudVersion, Game, Standing,
-    Version, Warning,
+    Arrival, Catalog, CloudFailure, CloudList, CloudSent, CloudState, CloudVersion, Game, SaveKind,
+    Standing, Version, Warning,
 };
 use tokio::sync::OnceCell;
 
@@ -258,9 +259,14 @@ fn arrange(listing: Listing, catalog: &Catalog, histories: &Histories, me: &str)
             None => catalog.complete.contains(&save.game),
         };
         let history = histories.get(&save.id).cloned().unwrap_or_default();
+        let has_progress = kind_of(&save.id).is_some_and(SaveKind::has_progress);
         let standing = match history.relation(&version.fingerprint, &version.ancestors) {
             _ if !is_known => Standing::Question,
             Relation::Same => Standing::Same,
+            // Nothing tells which of the two went further.
+            Relation::New | Relation::After if here.is_some() && !has_progress => {
+                Standing::Question
+            }
             Relation::New | Relation::After => Standing::News,
             Relation::Before => Standing::Late,
             Relation::Left | Relation::Apart | Relation::Gone => Standing::Question,
@@ -316,7 +322,7 @@ pub(crate) fn to_send(
 #[cfg(test)]
 mod tests {
     use heimdall_cloud::Offered;
-    use heimdall_types::{Peer, Save, SaveKind};
+    use heimdall_types::{Peer, Save};
 
     use super::*;
 
@@ -396,5 +402,41 @@ mod tests {
         let list = arrange(listing, &catalog, &histories, "a");
         let is_question = |v: &CloudVersion| v.standing == Standing::Question;
         assert!(list.versions.iter().all(is_question));
+    }
+
+    #[test]
+    fn a_newer_version_of_a_game_without_a_reader_is_a_question() {
+        let id = "invented/worlds/oak";
+        let version = |print: &str| {
+            let mut offered = offered("b", 2, print, &["one"]);
+            offered.ancestors.retain(|old| old != print);
+            offered.save.id = id.into();
+            offered.save.game = Game::Invented;
+            offered
+        };
+        let listing = |print| Listing {
+            versions: vec![version(print)],
+            unread: 0,
+        };
+        let mut histories = Histories::default();
+        let history = histories.entry(id.into()).or_default();
+        history.observe(Some("one"));
+        let mut catalog = Catalog {
+            versions: vec![Version {
+                save: version("one").save,
+                fingerprint: Some("one".into()),
+            }],
+            complete: vec![Game::Invented],
+            unread: vec![],
+        };
+        let standing = |print, catalog: &Catalog, histories: &Histories| {
+            arrange(listing(print), catalog, histories, "a").versions[0].standing
+        };
+        assert_eq!(standing("two", &catalog, &histories), Standing::Question);
+        assert_eq!(standing("one", &catalog, &histories), Standing::Same);
+        // On a phone that never had it, there is nothing to lose.
+        catalog.versions.clear();
+        let none = Histories::default();
+        assert_eq!(standing("two", &catalog, &none), Standing::News);
     }
 }

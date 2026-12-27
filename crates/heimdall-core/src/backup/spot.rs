@@ -1,19 +1,20 @@
 //! A save's place on the phone, open for reading and replacing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io;
 use std::path::Path;
 
-use heimdall_types::{Game, Save, SaveKind};
+use heimdall_types::games::{Role, Saves};
+use heimdall_types::{Game, Save};
 
 use super::disk::{self, Digest, Disk, Look};
 use super::records::Journal;
 use super::replace::is_damage;
 use crate::log;
-use crate::saves::discovery;
 use crate::saves::folder::{EntryKind, Folder, Metadata};
-use crate::saves::location::{Location, Part, is_game_copy};
+use crate::saves::location::{Location, Part};
+use crate::saves::{discovery, inside};
 
 /// Hidden, so neither the listing nor the games take these files for saves.
 const TEMPORARY: &str = ".heimdall-";
@@ -39,7 +40,7 @@ pub struct Spot {
 impl Spot {
     /// `NotFound` when the game has no saves folder.
     pub fn open(root: &Path, location: &Location) -> io::Result<Self> {
-        let shared = discovery::open_kind(root, location.kind)?;
+        let shared = discovery::open_saves(root, location.game(), location.saves())?;
         let own = match location.own_folder() {
             Some(name) => match shared.metadata(name.as_bytes())? {
                 Some(metadata) if metadata.kind == EntryKind::Folder => {
@@ -70,31 +71,49 @@ impl Spot {
                 parts.insert(part, metadata);
             }
         }
-        if self.location.kind == SaveKind::Character
-            && let Some(own) = &self.own
-        {
-            for name in own.names()? {
-                // The game names maps after an id; leaving an odd one out in silence
-                // would make an incomplete copy.
-                let name = String::from_utf8(name?).map_err(io::Error::other)?;
-                if is_game_copy(&name) {
-                    continue;
-                }
-                if let Some(metadata) = own.metadata(name.as_bytes())?
-                    && metadata.kind == EntryKind::File
-                {
-                    parts.insert(Part::Map(name), metadata);
+        let Some(inside) = &self.location.saves().inside else {
+            return self.within_limits(parts);
+        };
+        match (&self.own, inside.role) {
+            (None, _) => {}
+            (Some(own), Role::Map) => {
+                for name in own.names()? {
+                    // The game names maps after an id; leaving an odd one out in silence
+                    // would make an incomplete copy.
+                    let name = String::from_utf8(name?).map_err(io::Error::other)?;
+                    if !inside.takes(name.as_bytes()) {
+                        continue;
+                    }
+                    if let Some(metadata) = own.metadata(name.as_bytes())?
+                        && metadata.kind == EntryKind::File
+                    {
+                        parts.insert(Part::Map(name), metadata);
+                    }
                 }
             }
+            (own, Role::File) => {
+                parts.extend(discovery::inside_parts(own.as_ref(), &self.location)?);
+            }
         }
+        self.within_limits(parts)
+    }
+
+    fn within_limits(
+        &self,
+        parts: BTreeMap<Part, Metadata>,
+    ) -> io::Result<BTreeMap<Part, Metadata>> {
+        inside::check(parts.values(), self.location.saves().limits)?;
         Ok(parts)
     }
 
     fn metadata(&self, part: &Part) -> io::Result<Option<Metadata>> {
-        let Some(folder) = self.folder(part) else {
-            return Ok(None);
+        let (folder, name) = match self.place(part) {
+            Ok(place) => place,
+            // Its folder is not there, and it could not be.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
         };
-        let metadata = folder.metadata(self.location.file_name(part).as_bytes())?;
+        let metadata = folder.metadata(name.as_bytes())?;
         match metadata {
             Some(metadata) if metadata.kind != EntryKind::File => {
                 Err(io::Error::other("something else has the save's name"))
@@ -111,14 +130,67 @@ impl Spot {
         }
     }
 
-    /// The part's folder, which must exist by now.
-    pub fn folder_of(&self, part: &Part) -> io::Result<&Folder> {
+    /// Where the versions of the part wait, by their temporary names. It must exist by now.
+    pub fn waiting_room(&self, part: &Part) -> io::Result<&Folder> {
         self.folder(part).ok_or(io::ErrorKind::NotFound.into())
     }
 
+    /// The folder that the part is in, and its name there. `NotFound` without the folder.
+    pub fn place<'a>(&'a self, part: &'a Part) -> io::Result<(Place<'a>, &'a str)> {
+        let top = self.waiting_room(part)?;
+        let path = self.location.path(part);
+        let Some((folders, name)) = path.rsplit_once('/') else {
+            return Ok((Place::Top(top), path));
+        };
+        Ok((Place::Below(descend(top, folders)?), name))
+    }
+
     pub fn file(&self, part: &Part) -> io::Result<File> {
-        self.folder_of(part)?
-            .file(self.location.file_name(part).as_bytes())
+        let (folder, name) = self.place(part)?;
+        folder.file(name.as_bytes())
+    }
+
+    /// The folders that `parts` need inside the save's own and that are not there, each
+    /// after the one it is in.
+    pub fn missing_folders<'a>(
+        &self,
+        parts: impl Iterator<Item = &'a Part>,
+    ) -> io::Result<Vec<String>> {
+        let mut missing = BTreeSet::new();
+        for folder in parts.flat_map(folders_of) {
+            let is_there = match &self.own {
+                Some(own) => match descend(own, folder) {
+                    Ok(_) => true,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                    Err(error) => return Err(error),
+                },
+                None => false,
+            };
+            if !is_there {
+                missing.insert(folder.to_owned());
+            }
+        }
+        Ok(missing.into_iter().collect())
+    }
+
+    pub fn make_folders(&self, disk: &Disk, folders: &[String]) -> io::Result<()> {
+        for path in folders {
+            let own = self.own.as_ref().ok_or(io::ErrorKind::NotFound)?;
+            let (parent, name) = split_folder(own, path)?;
+            disk.make_folder(&parent, name, true)?;
+            disk.sync(&parent)?;
+        }
+        Ok(())
+    }
+
+    /// The ones made for a version that did not come in. One with something in it stays.
+    pub fn remove_folders(&self, disk: &Disk, folders: &[String]) {
+        let Some(own) = &self.own else { return };
+        for path in folders.iter().rev() {
+            split_folder(own, path)
+                .and_then(|(parent, name)| disk.remove_empty_folder(&parent, name.as_bytes()))
+                .ok();
+        }
     }
 
     pub fn digest(&self, part: &Part) -> io::Result<Option<Digest>> {
@@ -156,6 +228,25 @@ impl Spot {
 
     pub fn sync(&self, disk: &Disk) -> io::Result<()> {
         self.folders().try_for_each(|folder| disk.sync(folder))
+    }
+
+    /// The same, with the folders inside where these parts are.
+    pub fn sync_with<'a>(
+        &self,
+        disk: &Disk,
+        parts: impl Iterator<Item = &'a Part>,
+    ) -> io::Result<()> {
+        let below: BTreeSet<_> = parts.filter_map(|part| folders_of(part).last()).collect();
+        for folder in below {
+            // Undoing may come before it was made.
+            let Some(own) = &self.own else { break };
+            match descend(own, folder) {
+                Ok(folder) => disk.sync(&folder)?,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.sync(disk)
     }
 
     /// Only safe while no replacement is under way in this game.
@@ -332,6 +423,48 @@ impl Spot {
     }
 }
 
+/// A folder already open, or one opened to get to a part.
+pub enum Place<'a> {
+    Top(&'a Folder),
+    Below(Folder),
+}
+
+impl std::ops::Deref for Place<'_> {
+    type Target = Folder;
+
+    fn deref(&self) -> &Folder {
+        match self {
+            Self::Top(folder) => folder,
+            Self::Below(folder) => folder,
+        }
+    }
+}
+
+/// Follows no link, as every step is taken by [`Folder::subfolder`].
+fn descend(top: &Folder, path: &str) -> io::Result<Folder> {
+    let mut names = path.split('/');
+    let first = names.next().ok_or(io::ErrorKind::InvalidInput)?;
+    names.try_fold(top.subfolder(first.as_bytes())?, |folder, name| {
+        folder.subfolder(name.as_bytes())
+    })
+}
+
+fn split_folder<'a>(own: &'a Folder, path: &'a str) -> io::Result<(Place<'a>, &'a str)> {
+    match path.rsplit_once('/') {
+        Some((parent, name)) => Ok((Place::Below(descend(own, parent)?), name)),
+        None => Ok((Place::Top(own), path)),
+    }
+}
+
+/// Every folder on the way to the part, the outer ones first.
+fn folders_of(part: &Part) -> impl Iterator<Item = &str> {
+    let path = match part {
+        Part::Inside(path) => path.as_str(),
+        Part::Map(_) | Part::Summary | Part::Main => "",
+    };
+    path.match_indices('/').map(|(end, _)| &path[..end])
+}
+
 /// A save with something left by a restore that did not end.
 pub struct Remains {
     pub spot: Spot,
@@ -344,25 +477,26 @@ pub struct Remains {
 /// What restores left in the folders of a game. What cannot be read is left out, as the
 /// list of saves says so.
 pub fn remains(root: &Path, game: Game) -> Vec<Remains> {
-    let kinds: &[SaveKind] = match game {
-        Game::Stardew => &[SaveKind::Farm],
-        Game::Terraria => &[SaveKind::Character, SaveKind::World],
-    };
     let mut found = Vec::new();
-    for kind in kinds {
-        if let Err(error) = find_remains(root, *kind, &mut found)
+    for saves in game.description().saves {
+        if let Err(error) = find_remains(root, game, saves, &mut found)
             && error.kind() != io::ErrorKind::NotFound
         {
-            log(&format!("leftovers of {kind:?}: {error}"));
+            log(&format!("leftovers of {} {}: {error}", game.id(), saves.id));
         }
     }
     found
 }
 
-fn find_remains(root: &Path, kind: SaveKind, found: &mut Vec<Remains>) -> io::Result<()> {
-    let shared = discovery::open_kind(root, kind)?;
+fn find_remains(
+    root: &Path,
+    game: Game,
+    saves: &'static Saves,
+    found: &mut Vec<Remains>,
+) -> io::Result<()> {
+    let shared = discovery::open_saves(root, game, saves)?;
     if let Some((journal, location)) = read_seal(&shared)
-        && location.kind == kind
+        && (location.game(), location.saves().id) == (game, saves.id)
     {
         found.push(Remains {
             spot: Spot::open(root, &location)?,
@@ -373,13 +507,17 @@ fn find_remains(root: &Path, kind: SaveKind, found: &mut Vec<Remains>) -> io::Re
     for name in shared.names()? {
         let Some(location) = String::from_utf8(name?)
             .ok()
-            .and_then(|name| Location::around(kind, &name))
+            .and_then(|name| Location::around(game, saves, &name))
         else {
             continue;
         };
         match remains_of(root, &location) {
             Ok(remains) => found.extend(remains),
-            Err(error) => log(&format!("leftovers of one {kind:?}: {error}")),
+            Err(error) => log(&format!(
+                "leftovers of one {} {}: {error}",
+                game.id(),
+                saves.id
+            )),
         }
     }
     Ok(())

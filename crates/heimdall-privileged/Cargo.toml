@@ -12,5 +12,8 @@ libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+heimdall-types = { workspace = true, features = ["invented"] }
+
 [lints]
 workspace = true

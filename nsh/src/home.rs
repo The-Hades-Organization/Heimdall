@@ -1,6 +1,6 @@
 //! Main screen: the games, their saves and the status panel at the bottom.
 
-use heimdall_types::{Game, Save, SaveKind};
+use heimdall_types::{Game, Save};
 use heimdall_view::text;
 use nsh_base::{button, collapsible};
 use nsh_core::LiveRegion;
@@ -446,11 +446,7 @@ fn save_row(ui: Ui, save: ReadSignal<Save>) -> impl IntoElement {
             "{name}, {kind}. {state}. {hint}"
         )))
     };
-    let kind = save.with_untracked(|save| match save.kind {
-        SaveKind::Farm => Icon::Farm,
-        SaveKind::Character => Icon::Character,
-        SaveKind::World => Icon::World,
-    });
+    let kind = save.with_untracked(|save| Icon::of_kind(save.kind));
     let support = view()
         .flex_row()
         .flex_wrap()

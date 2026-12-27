@@ -13,6 +13,12 @@ pub fn check(kind: SaveKind, main: Option<File>, summary: Option<File>) -> Resul
     match kind {
         SaveKind::Character => tolerate(character::read(&mut main)),
         SaveKind::World => tolerate(world::read(&mut main)),
+        // Nothing says more of a file that Heimdall does not read.
+        SaveKind::Plain => match main.metadata() {
+            Ok(metadata) if metadata.len() > 0 => Ok(()),
+            Ok(_) => Err(Warning::Incomplete),
+            Err(_) => Err(Warning::Unreadable),
+        },
         SaveKind::Farm => {
             let mut summary = summary.ok_or(Warning::Incomplete)?;
             tolerate(stardew::read_summary(&mut summary))?;

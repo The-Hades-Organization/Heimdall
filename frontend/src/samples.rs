@@ -319,7 +319,7 @@ pub async fn status() -> Result<Status, String> {
 fn icon(game: Game) -> String {
     let drawing = match game {
         Game::Stardew => FIELD,
-        Game::Terraria => LAYERS,
+        _ => LAYERS,
     };
     let drawing = String::from(js_sys::encode_uri_component(drawing));
     format!("data:image/svg+xml,{drawing}")

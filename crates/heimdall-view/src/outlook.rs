@@ -291,7 +291,7 @@ fn less_progress(comparison: &Comparison) -> &'static str {
     }
     match any_version(comparison).map(|save| save.kind) {
         Some(SaveKind::World) => "A versão que mudou foi salva menos vezes.",
-        Some(SaveKind::Farm | SaveKind::Character) | None => {
+        Some(SaveKind::Farm | SaveKind::Character | SaveKind::Plain) | None => {
             "A versão que mudou tem menos tempo jogado."
         }
     }
@@ -520,7 +520,8 @@ impl Outlook {
                 Conflict::BothChanged
                 | Conflict::NeverSynced
                 | Conflict::Unrecognized
-                | Conflict::WentBack,
+                | Conflict::WentBack
+                | Conflict::NoProgress,
             ) => question("Escolher versão"),
             Verdict::Ask(Conflict::DeletedHere) => question("Apagado neste celular"),
             Verdict::Ask(Conflict::DeletedThere) => question("Apagado no outro"),
@@ -537,6 +538,7 @@ impl Outlook {
                 ),
                 Obstacle::NoFolderHere => Badge::quiet("Falta o jogo neste celular"),
                 Obstacle::NoFolderThere => Badge::quiet("Falta o jogo no outro"),
+                Obstacle::OutdatedThere => Badge::quiet("Atualize o outro Heimdall"),
             },
         }
     }
@@ -829,6 +831,11 @@ impl Outlook {
                 "O Heimdall não reconhece a versão que mudou.".to_owned(),
                 PanelAction::CompareVersions,
             ),
+            Conflict::NoProgress => (
+                format!("Qual {name} vale?"),
+                "O Heimdall não sabe qual tem mais progresso.".to_owned(),
+                PanelAction::CompareVersions,
+            ),
             Conflict::DeletedHere => (
                 format!("Receber {name} de novo?"),
                 format!("Não está mais neste celular, só no {peer}."),
@@ -844,7 +851,8 @@ impl Outlook {
             Conflict::BothChanged
             | Conflict::NeverSynced
             | Conflict::Unrecognized
-            | Conflict::WentBack => "Escolher versão",
+            | Conflict::WentBack
+            | Conflict::NoProgress => "Escolher versão",
             Conflict::DeletedHere => "Receber de novo?",
             Conflict::DeletedThere => "Enviar de novo?",
         };
@@ -1012,13 +1020,17 @@ impl Outlook {
                 conflict @ (Conflict::BothChanged
                 | Conflict::NeverSynced
                 | Conflict::Unrecognized
-                | Conflict::WentBack),
+                | Conflict::WentBack
+                | Conflict::NoProgress),
             ) => {
                 let origin = match conflict {
                     Conflict::NeverSynced => "Estas versões nunca foram sincronizadas. ".into(),
                     Conflict::Unrecognized => {
                         "O Heimdall não reconhece a versão que mudou, e ela pode estar danificada. "
                             .into()
+                    }
+                    Conflict::NoProgress => {
+                        format!("O Heimdall não lê o progresso de {game}. ")
                     }
                     Conflict::WentBack if are_different_worlds(comparison) => {
                         format!("{} ", less_progress(comparison))
@@ -1092,6 +1104,9 @@ impl Outlook {
                     ),
                     Obstacle::NoFolderThere => format!(
                         "O {peer} ainda não tem a pasta de saves do {game}. Instale o jogo nele, abra uma vez e verifique de novo."
+                    ),
+                    Obstacle::OutdatedThere => format!(
+                        "O Heimdall do {peer} ainda não conhece {game}. Atualize o app nele e verifique de novo."
                     ),
                 },
                 Body::Facts,

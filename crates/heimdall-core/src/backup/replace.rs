@@ -114,11 +114,12 @@ impl Vault<'_> {
         }
         spot.sweep(disk)?;
         spot.put_seal(disk, journal)?;
+        spot.make_folders(disk, &journal.makes_inside)?;
         let now = (self.now)();
         for (index, Change { part, old, new }) in journal.changes.iter().enumerate() {
             let folder = match (old, new) {
                 (None, None) => continue,
-                _ => spot.folder_of(part)?,
+                _ => spot.waiting_room(part)?,
             };
             if let (Some(old), Some(_)) = (old, new) {
                 let file = spot.file(part)?;
@@ -166,15 +167,16 @@ impl Vault<'_> {
     fn swap(&self, spot: &Spot, journal: &Journal) -> io::Result<()> {
         let disk = &self.disk;
         for (index, Change { part, new, .. }) in journal.changes.iter().enumerate() {
-            let folder = spot.folder_of(part)?;
-            let name = spot.location.file_name(part);
+            let waiting = spot.waiting_room(part)?;
             if new.is_some() {
-                disk.rename(folder, &incoming(index), name)?;
+                let (folder, name) = spot.place(part)?;
+                disk.move_to(waiting, &incoming(index), &folder, name)?;
             } else {
-                disk.rename(folder, name, &outgoing(index))?;
+                let (folder, name) = spot.place(part)?;
+                disk.move_to(&folder, name, waiting, &outgoing(index))?;
             }
         }
-        spot.sync(disk)?;
+        spot.sync_with(disk, journal.parts())?;
         (disk.before)(Step::Check)?;
         for change in &journal.changes {
             if spot.digest(&change.part)? != change.new {
@@ -208,7 +210,7 @@ impl Vault<'_> {
         for (index, change) in &pending {
             let Some(old) = &change.old else { continue };
             let kept = spot
-                .folder_of(&change.part)?
+                .waiting_room(&change.part)?
                 .file(outgoing(*index).as_bytes())
                 .and_then(disk::digest)
                 .map_err(|error| {
@@ -221,15 +223,14 @@ impl Vault<'_> {
             }
         }
         for (index, Change { part, old, .. }) in pending {
-            let folder = spot.folder_of(part)?;
-            let name = spot.location.file_name(part);
+            let (folder, name) = spot.place(part)?;
             if old.is_some() {
-                disk.rename(folder, &outgoing(index), name)?;
+                disk.move_to(spot.waiting_room(part)?, &outgoing(index), &folder, name)?;
             } else {
-                disk.remove(folder, name.as_bytes())?;
+                disk.remove(&folder, name.as_bytes())?;
             }
         }
-        spot.sync(disk)?;
+        spot.sync_with(disk, journal.parts())?;
         for change in &journal.changes {
             if spot.digest(&change.part)? != change.old {
                 return Err(io::Error::other("the save does not match its old version"));
@@ -250,6 +251,9 @@ impl Vault<'_> {
         spot.sweep(&self.disk)?;
         // Back after a power cut, they would have no journal.
         spot.sync(&self.disk)?;
+        if end == End::Old {
+            spot.remove_folders(&self.disk, &journal.makes_inside);
+        }
         if end == End::Old && journal.makes_folder {
             // It stays if the game put something there.
             spot.remove_own_folder(&self.disk).ok();
@@ -435,6 +439,8 @@ fn plan(
     let makes_folder = changes.keys().any(|part| spot.lacks_folder_for(part))
         // Where the mark goes.
         || backup.in_pieces && spot.lacks_own_folder();
+    let coming = changes.iter().filter(|(_, (_, new))| new.is_some());
+    let makes_inside = spot.missing_folders(coming.map(|(part, _)| part))?;
     let changes = changes
         .into_iter()
         .map(|(part, (old, new))| Change { part, old, new })
@@ -442,6 +448,7 @@ fn plan(
     Ok(Journal::new(
         &spot.location,
         makes_folder,
+        makes_inside,
         changes,
         backup.in_pieces,
     ))

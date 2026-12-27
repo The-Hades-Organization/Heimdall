@@ -357,10 +357,7 @@ fn art(ui: Ui, game: Game, size: f32, corner: f32) -> View {
                 .object_fit(ResizeMode::Contain)
                 .into_element(),
             None => {
-                let stand_in = match game {
-                    Game::Stardew => Icon::Farm,
-                    Game::Terraria => Icon::Character,
-                };
+                let stand_in = Icon::of_game(game);
                 mark(ui.theme, stand_in, 14.0, INK).into_element()
             }
         }))

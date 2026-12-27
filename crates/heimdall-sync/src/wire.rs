@@ -6,12 +6,12 @@
 use std::collections::{BTreeSet, HashSet};
 
 use heimdall_types::{Catalog, Game, Save, Version};
-use serde::{Deserialize, Serialize};
+use serde::de::Error;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::ledger::{Record, Records};
 use crate::pack::{BLOCK, MAX_WORKED};
 use crate::secure::{Fault, Wire};
-use crate::view::game_of;
 
 /// Of the messages below. Phones with different ones do not sync.
 pub const VERSION: u32 = 3;
@@ -26,6 +26,8 @@ const MAX_FINGERPRINT: usize = 128;
 /// Of the numbers that JavaScript represents exactly.
 const MAX_NUMBER: u64 = (1 << 53) - 1;
 
+const MAX_GAME: usize = 64;
+
 const DIGEST: usize = 64;
 
 const MAX_FILES: usize = 4096;
@@ -33,13 +35,51 @@ const MAX_FILE_NAME: usize = 255;
 /// Far above any real save, which has at most tens of megabytes.
 const MAX_PARCEL: u64 = 512 * 1024 * 1024;
 
-/// Opens every connection, from both sides. Its shape can never change.
+/// Opens every connection, from both sides. Its shape can never change, but for fields
+/// that whoever does not know them ignores.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Hello {
     pub version: u32,
     pub name: String,
     /// Where it listens. Zero if it does not.
     pub port: u16,
+    /// Ids of the games that this phone knows. `None` for the first two alone, as said
+    /// by every version before there were others.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub games: Option<Vec<String>>,
+}
+
+impl Hello {
+    pub fn new(name: &str, port: u16) -> Self {
+        Self::with_games(name, port, &Game::ALL)
+    }
+
+    fn with_games(name: &str, port: u16, games: &[Game]) -> Self {
+        let ids = || games.iter().map(|game| game.id().to_owned()).collect();
+        Self {
+            version: VERSION,
+            name: clean_name(name),
+            port,
+            games: (games != Game::FIRST).then(ids),
+        }
+    }
+
+    /// A phone that does not know a game takes a message about it for a broken one, and
+    /// then nothing syncs. So no other phone hears of a game that it did not say it knows.
+    pub fn knows(&self, game: Game) -> bool {
+        match &self.games {
+            Some(games) => games.iter().any(|id| id == game.id()),
+            None => Game::FIRST.contains(&game),
+        }
+    }
+
+    /// Only what whoever said this can hear.
+    pub fn filter(&self, catalog: &mut Catalog, records: &mut Records) {
+        catalog.versions.retain(|v| self.knows(v.save.game));
+        catalog.complete.retain(|game| self.knows(*game));
+        catalog.unread.retain(|game| self.knows(*game));
+        records.retain(|id, _| Game::of_save(id).is_some_and(|game| self.knows(game)));
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -96,7 +136,9 @@ pub enum Answer {
     Granted,
     Busy,
     Catalog {
+        #[serde(deserialize_with = "known_catalog")]
         catalog: Catalog,
+        #[serde(deserialize_with = "known_records")]
         records: Records,
     },
     Ready {
@@ -148,6 +190,75 @@ pub enum Way {
     Delta,
 }
 
+/// Something about a game of a newer Heimdall, which is no reason to refuse the rest. One
+/// about a known game that does not make sense is.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Heard<T, F> {
+    Known(T),
+    Foreign(F),
+}
+
+#[derive(Deserialize)]
+struct ForeignVersion {
+    #[expect(dead_code)]
+    save: ForeignSave,
+}
+
+#[derive(Deserialize)]
+struct ForeignSave {
+    #[expect(dead_code)]
+    game: ForeignGame,
+}
+
+struct ForeignGame;
+
+impl<'de> Deserialize<'de> for ForeignGame {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        if is_foreign(&String::deserialize(deserializer)?) {
+            Ok(Self)
+        } else {
+            Err(D::Error::custom("not a game"))
+        }
+    }
+}
+
+fn is_foreign(game: &str) -> bool {
+    (1..=MAX_GAME).contains(&game.len())
+        && game.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        && Game::from_id(game).is_none()
+}
+
+fn known<T, F>(heard: Vec<Heard<T, F>>) -> Vec<T> {
+    let known = heard.into_iter().filter_map(|heard| match heard {
+        Heard::Known(known) => Some(known),
+        Heard::Foreign(_) => None,
+    });
+    known.collect()
+}
+
+fn known_catalog<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Catalog, D::Error> {
+    #[derive(Default, Deserialize)]
+    #[serde(default)]
+    struct Whole {
+        versions: Vec<Heard<Version, ForeignVersion>>,
+        complete: Vec<Heard<Game, ForeignGame>>,
+        unread: Vec<Heard<Game, ForeignGame>>,
+    }
+    let whole = Whole::deserialize(deserializer)?;
+    Ok(Catalog {
+        versions: known(whole.versions),
+        complete: known(whole.complete),
+        unread: known(whole.unread),
+    })
+}
+
+fn known_records<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Records, D::Error> {
+    let mut records = Records::deserialize(deserializer)?;
+    records.retain(|id, _| !id.split_once('/').is_some_and(|(game, _)| is_foreign(game)));
+    Ok(records)
+}
+
 /// One line without control characters.
 fn clean(text: &str, limit: usize) -> String {
     text.split(|c: char| c.is_control() || c.is_whitespace())
@@ -187,7 +298,7 @@ pub fn check_catalog(catalog: &Catalog) -> Wire<()> {
 
 fn is_valid_save(save: &Save) -> bool {
     is_save_id(&save.id)
-        && game_of(&save.id) == Some(save.game)
+        && Game::of_save(&save.id) == Some(save.game)
         && save.name.len() <= MAX_SAVE_NAME
         && save.saved_at.max(save.size) <= MAX_NUMBER
 }
@@ -287,7 +398,7 @@ pub fn is_plain_name(name: &str) -> bool {
 }
 
 fn is_save_id(id: &str) -> bool {
-    id.len() <= MAX_ID && !id.contains(char::is_control) && game_of(id).is_some()
+    id.len() <= MAX_ID && !id.contains(char::is_control) && Game::of_save(id).is_some()
 }
 
 fn is_fingerprint(fingerprint: &str) -> bool {
@@ -322,6 +433,77 @@ mod tests {
 
     fn part(way: Way, size: u64) -> Part {
         Part { way, size }
+    }
+
+    #[test]
+    fn the_first_games_are_said_as_before_and_others_only_to_who_knows_them() {
+        let first = Hello::with_games("Ana", 7, &Game::FIRST);
+        let json = serde_json::to_string(&first).unwrap();
+        assert_eq!(json, r#"{"version":3,"name":"Ana","port":7}"#);
+        let older: Hello = serde_json::from_str(&json).unwrap();
+        let newer = Hello::with_games("Bia", 7, &Game::ALL);
+        let json = serde_json::to_string(&newer).unwrap();
+        assert!(json.ends_with(r#""games":["stardew","terraria","invented"]}"#));
+        // The shape that 3.0.0 reads.
+        #[derive(Deserialize)]
+        struct Older {
+            version: u32,
+        }
+        assert_eq!(
+            serde_json::from_str::<Older>(&json).unwrap().version,
+            VERSION
+        );
+        for game in Game::FIRST {
+            assert!(older.knows(game) && newer.knows(game));
+        }
+        assert!(newer.knows(Game::Invented) && !older.knows(Game::Invented));
+    }
+
+    #[test]
+    fn games_of_a_newer_heimdall_are_ignored_and_nonsense_is_not() {
+        let version = |id: &str, game: &str, kind: &str| {
+            format!(
+                r#"{{"save":{{"id":"{id}","game":"{game}","kind":"{kind}","name":"x","savedAt":1,"size":1,"details":null,"warning":null}},"fingerprint":"aa"}}"#
+            )
+        };
+        let read = |versions: &[String], games: &str, records: &str| {
+            let versions = versions.join(",");
+            let json = format!(
+                r#"{{"Catalog":{{"catalog":{{"versions":[{versions}],"complete":{games},"unread":[]}},"records":{records}}}}}"#
+            );
+            match serde_json::from_str(&json) {
+                Ok(Answer::Catalog { catalog, records })
+                    if check_catalog(&catalog).is_ok() && check_records(&records).is_ok() =>
+                {
+                    Some((catalog, records))
+                }
+                _ => None,
+            }
+        };
+        let world = version("terraria/Worlds/a.wld", "terraria", "world");
+        let later = version("later/any/a", "later", "something");
+        let record = r#"{"fingerprint":"aa","round":1}"#;
+        let records = format!(r#"{{"later/any/a":{record},"terraria/Worlds/a.wld":{record}}}"#);
+        let games = r#"["later","terraria"]"#;
+        let (catalog, records) = read(&[later.clone(), world.clone()], games, &records).unwrap();
+        assert_eq!(catalog.versions.len(), 1);
+        assert_eq!(catalog.versions[0].save.game, Game::Terraria);
+        assert_eq!(catalog.complete, [Game::Terraria]);
+        assert_eq!(
+            records.keys().collect::<Vec<_>>(),
+            ["terraria/Worlds/a.wld"]
+        );
+
+        // A save of a known game may not vanish: this phone would take it for deleted.
+        for bad in [
+            version("terraria/Worlds/a.wld", "terraria", "something"),
+            version("terraria/Worlds/a.wld", "../x", "world"),
+            version("later/any/a", "terraria", "world"),
+        ] {
+            assert!(read(&[bad, world.clone()], games, "{}").is_none());
+        }
+        assert!(read(&[], r#"[7]"#, "{}").is_none());
+        assert!(read(&[], "[]", &format!(r#"{{"nonsense":{record}}}"#)).is_none());
     }
 
     #[test]

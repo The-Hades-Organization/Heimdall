@@ -19,6 +19,7 @@ sha2 = { version = "0.11", default-features = false }
 tokio = { version = "1.55", features = ["sync"] }
 
 [dev-dependencies]
+heimdall-types = { workspace = true, features = ["invented"] }
 tokio = { version = "1.55", features = ["macros", "rt"] }
 
 [lints]

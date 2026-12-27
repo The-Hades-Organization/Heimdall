@@ -48,6 +48,7 @@ pub fn of(location: &Location, files: &[StoredFile]) -> io::Result<String> {
     put(&location.id());
     for StoredFile { part, digest } in files {
         let (role, name) = match part {
+            Part::Inside(path) => ("file", path.as_str()),
             Part::Map(name) => ("map", name.as_str()),
             Part::Summary => ("summary", ""),
             Part::Main => ("main", ""),
