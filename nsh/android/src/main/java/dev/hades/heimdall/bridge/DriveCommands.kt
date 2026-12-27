@@ -37,6 +37,16 @@ internal class DriveCommands(private val context: Context) {
     /** The last token given, to be forgotten by Play services on the way out. */
     private var given: String? = null
 
+    /** Without the network. */
+    @Command
+    fun driveState(invoke: Invoke) = invoke.tell(
+        when {
+            !hasPlayServices() -> NO_SERVICES
+            isOn -> SIGNED_IN
+            else -> SIGNED_OUT
+        },
+    )
+
     /** `refused` is a token that Drive did not take, so that the same one does not come back. */
     @Command
     fun driveToken(invoke: Invoke) {
@@ -89,9 +99,9 @@ internal class DriveCommands(private val context: Context) {
     fun driveSignOut(invoke: Invoke) {
         isOn = false
         asksAccount = true
-        val token = given ?: return invoke.tell(NEEDS_PERSON)
+        val token = given ?: return invoke.resolve()
         given = null
-        forget(token) { invoke.tell(NEEDS_PERSON) }
+        forget(token) { invoke.resolve() }
     }
 
     private fun Invoke.signedIn(result: AuthorizationResult) {
@@ -146,6 +156,7 @@ internal class DriveCommands(private val context: Context) {
 
         // The same names are in `drive.rs`.
         const val SIGNED_IN = "signedIn"
+        const val SIGNED_OUT = "signedOut"
         const val NEEDS_PERSON = "needsPerson"
         const val REFUSED = "refused"
         const val NO_SERVICES = "noServices"

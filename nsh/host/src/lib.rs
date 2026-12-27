@@ -9,6 +9,7 @@
 
 mod arrivals;
 mod closing;
+mod drive;
 mod pairing;
 mod phone;
 mod reading;
@@ -24,6 +25,7 @@ mod tests_screens;
 mod tests_together;
 
 pub use arrivals::Arrivals;
+pub use drive::{Drive, DriveWork, Task};
 pub use pairing::{Code, Pairing};
 pub use phone::{Kotlin, Phone, Waiting};
 pub use reading::Reading;

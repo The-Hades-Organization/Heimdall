@@ -381,6 +381,22 @@ pub struct Colors {
     pub dark: BTreeMap<String, String>,
 }
 
+/// Why something with the Google Drive of the person did not work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DriveTrouble {
+    /// It was allowed before, and only the person can go on.
+    NeedsPerson,
+    /// The person closed the screen of Google, or did not allow.
+    Refused,
+    NoServices,
+    Offline,
+    /// Google does not know this package with this certificate.
+    NotSetUp,
+    /// Ready for the person to read.
+    Told(String),
+    Failed,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

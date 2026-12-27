@@ -32,6 +32,7 @@ use tokio::sync::{broadcast, watch};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::Reading;
+use crate::drive::DriveWork;
 use crate::screens::{ScreenWork, Screens};
 use crate::store::Store;
 pub use outside::{Cover, Keeper};
@@ -61,7 +62,7 @@ const ECHO: Duration = Duration::from_secs(2);
 const UNSEEN_RESULT_MS: u64 = 60_000;
 
 /// What the session asks of the engine.
-pub trait Work: Keeper + ScreenWork {
+pub trait Work: Keeper + ScreenWork + DriveWork {
     fn status(&self) -> impl Future<Output = Result<Status, String>> + Send;
     fn read_saves(&self) -> impl Future<Output = Result<Snapshot, String>> + Send;
     fn peer(&self) -> impl Future<Output = Result<Option<Peer>, String>> + Send;

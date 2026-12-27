@@ -10,6 +10,7 @@ use heimdall_view::closing::Closing;
 use heimdall_view::pairing::Unpairing;
 
 use crate::arrivals::Arrivals;
+use crate::drive::Drive;
 use crate::pairing::Pairing;
 use crate::setup::Setup;
 
@@ -93,6 +94,7 @@ pub struct Screens {
     pub unpairing: Option<Unpairing>,
     pub closing: Option<(Game, Closing)>,
     pub arrivals: Arrivals,
+    pub drive: Drive,
     /// Changing tabs or leaving makes an earlier answer about the pairing worthless.
     pub(crate) pairing_turn: u32,
     /// The pairing uses the connection, so nothing else may. A little longer than the

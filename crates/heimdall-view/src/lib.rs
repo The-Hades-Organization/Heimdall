@@ -10,6 +10,7 @@ pub mod arrivals;
 pub mod backups;
 pub mod closing;
 pub mod compare;
+pub mod drive;
 pub mod glance;
 pub mod icons;
 pub mod outlook;
