@@ -27,7 +27,48 @@ env:
   NDK: 29.0.14206865
 
 jobs:
+  # The screen drawn by GTK: faster than the APK, and it needs no phone.
+  screens:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: ${{ env.NSH }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: nsh-screens
+          cache-on-failure: true
+          cache-directories: nsh/.nsh/rust
+
+      # Roboto is the font of Android.
+      - name: GTK
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            clang libgtk-4-dev xvfb fonts-roboto-unhinted
+
+      - name: Every state, in light and dark
+        working-directory: nsh
+        run: |
+          mkdir -p screenshots
+          nsh test --target linux --headless --junit screenshots/tests.xml
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: heimdall-nsh-screens
+          path: nsh/screenshots/
+          retention-days: 14
+          if-no-files-found: ignore
+
   apk:
+    needs: screens
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
