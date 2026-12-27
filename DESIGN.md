@@ -108,6 +108,8 @@ Listas segmentadas: 20dp por fora, 4dp entre itens, 2dp de vão. Painel com 32dp
 | Parear | `ButtonGroup` conectado, QR sempre preto no branco |
 | Preparo | barra com um trecho por etapa (Opções do desenvolvedor, Depuração por Wi-Fi, Parear com código) e lista de passos; só o atual abre e tem botão. Esperando o código, a etapa 3 mostra a ilustração da notificação sobre a janela do Android e três passos curtos |
 | Backups, rodapé | uma nota diz onde ficam (Documentos/Heimdall) e que sobrevivem à desinstalação |
+| Atalhos e widgets | folha com o tile e, abaixo, os seis widgets em três conjuntos: "Um que se adapta", "Um para cada uso" e "Save por save". Cada um tem miniatura com saves de exemplo, nome igual ao da lista do Android, uma linha de apoio e "Adicionar" ("Adicionar outro" quando já há um). A miniatura é só visual; o TalkBack lê nome e apoio. A folha nunca esconde um widget: todos estão também na lista do Android |
+| Widgets | uma cor por estado, a mesma do painel, e a hora da comparação, quando já houve uma. Fonte a partir de 150%: some o ícone e o que é apoio; ficam o estado e a hora |
 | Fora do app | `TileService`, widget em `RemoteViews`, `Notification.ProgressStyle` com um segmento por save. O atalho abre o app, que compara e só copia sozinho se não houver pergunta. Sem "Parar": a cópia não é interrompida no meio |
 
 ### Celular pareado que não responde
