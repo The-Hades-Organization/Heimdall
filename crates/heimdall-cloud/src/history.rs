@@ -11,6 +11,9 @@ use serde::{Deserialize, Serialize};
 /// Older ones are forgotten.
 pub const MAX_KNOWN: usize = 500;
 
+/// The fingerprint of no save.
+const UNKNOWN: &str = "-";
+
 pub type Histories = BTreeMap<String, History>;
 
 /// Of one save on this phone, by fingerprints.
@@ -67,7 +70,9 @@ impl History {
                 return self.settle(pending);
             }
             // It may have been in place for a while.
-            put(&mut self.left, [pending.fingerprint]);
+            if pending.fingerprint != UNKNOWN {
+                put(&mut self.left, [pending.fingerprint]);
+            }
             if !pending.follows {
                 self.leave_all();
             }
@@ -101,6 +106,22 @@ impl History {
         if self.head.as_deref() == Some(fingerprint) {
             self.pending = None;
         }
+    }
+
+    /// Before a backup may take the place of this save. Whatever is found next came after
+    /// nothing, even if the person plays before anybody looks.
+    pub fn doubt(&mut self) {
+        self.pending = Some(Pending {
+            fingerprint: UNKNOWN.into(),
+            ancestors: Vec::new(),
+            follows: false,
+        });
+    }
+
+    /// After it, and after looking at what is in place.
+    pub fn trust(&mut self) {
+        self.pending
+            .take_if(|pending| pending.fingerprint == UNKNOWN);
     }
 
     fn settle(&mut self, pending: Pending) {
@@ -244,6 +265,23 @@ mod tests {
             };
             assert_eq!(history.relation("b", &[]), expected);
         }
+    }
+
+    #[test]
+    fn a_restore_is_above_nothing_even_if_nobody_saw_it() {
+        let mut history = after(&[Some("a"), Some("b")]);
+        history.doubt();
+        // Of before anything known here, or played after the backup came back.
+        history.observe(Some("c"));
+        history.trust();
+        assert_eq!(history.ancestors, texts(&[]));
+        assert_eq!(history.relation("b", &[]), Relation::Left);
+        // It failed, and nothing was replaced.
+        history.doubt();
+        history.observe(Some("c"));
+        history.trust();
+        history.observe(Some("d"));
+        assert_eq!(history.ancestors, texts(&["c"]));
     }
 
     /// The app died, and the save changed before anybody looked.

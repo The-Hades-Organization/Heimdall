@@ -5,6 +5,7 @@
 
 mod arrivals;
 mod courier;
+mod fetched;
 mod hex;
 mod inner;
 mod invitation;
@@ -34,6 +35,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use heimdall_cloud::{File, Histories, Package};
 use heimdall_types::{
     Arrival, Catalog, Choice, Copied, Invitation, LinkState, Parcel, Peer, Plan, Report, Restored,
 };
@@ -83,6 +85,13 @@ pub trait Phone: Send + Sync + 'static {
     /// Whether a received parcel is a whole `save_id`, before it gets anywhere near the
     /// games. A format that Heimdall does not know is no reason to refuse it.
     fn check(&self, save_id: &str, parcel_id: &str) -> impl Future<Output = Result<()>> + Send;
+    /// The same, for a parcel that nobody here saw being made. Gives the fingerprint that
+    /// it will have once in place, from its content.
+    fn identify(
+        &self,
+        save_id: &str,
+        parcel_id: &str,
+    ) -> impl Future<Output = Result<String>> + Send;
     /// Refused if the parcel carries a save other than `save_id`.
     fn install(
         &self,
@@ -209,7 +218,44 @@ impl<P: Phone> Link<P> {
         self.inner.sync(plan_id, choices).await
     }
 
-    /// Versions that the other phone left here, for the person to decide.
+    /// This phone, as the other ones know it.
+    pub fn me(&self) -> Peer {
+        self.inner.me()
+    }
+
+    /// The saves in place, and what each came after.
+    pub async fn histories(&self) -> Result<(Catalog, Histories)> {
+        self.inner.histories().await
+    }
+
+    /// To be called before anything but this connection replaces a save, such as a restored
+    /// backup. An error is no reason to stop it.
+    pub fn before_replacing(&self) -> Result<()> {
+        self.inner.doubt()
+    }
+
+    /// And once it is surely over, whatever became of it.
+    pub async fn after_replacing(&self) -> Result<()> {
+        self.inner.trust().await
+    }
+
+    /// Another phone has the version in place too, and knows more of what it came after.
+    pub fn learn(&self, save_id: &str, fingerprint: &str, ancestors: &[String]) -> Result<()> {
+        self.inner.learn_past(save_id, fingerprint, ancestors)
+    }
+
+    /// The files of the version in place, if it is still the one with `fingerprint`.
+    pub async fn take_out(&self, save_id: &str, fingerprint: &str) -> Result<Vec<File>> {
+        self.inner.take_out(save_id, fingerprint).await
+    }
+
+    /// A version that did not come from the paired phone. Checks it and leaves it waiting
+    /// among [`Self::arrivals`], in place of any other of the same save that came this way.
+    pub async fn keep_fetched(&self, package: Package) -> Result<Arrival> {
+        self.inner.keep_fetched(package).await
+    }
+
+    /// Versions that came from another phone, for the person to decide.
     pub async fn arrivals(&self) -> Result<Vec<Arrival>> {
         self.inner.arrivals().await
     }

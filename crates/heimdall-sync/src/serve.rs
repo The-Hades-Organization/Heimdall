@@ -340,12 +340,21 @@ impl<P: Phone> Session<P> {
             Err(Unreceived::Unverified) => return Ok(Err(messages::NOT_WHOLE.into())),
             Err(Unreceived::Failed(message)) => return Ok(Err(message)),
         }
+        let peer = self.peer.id.as_str();
+        let known = inner.with_ledger(peer, |ledger, _| {
+            Ok(ledger.records(peer).remove(&push.save_id))
+        });
+        // The rest is what the person chose over the one here.
+        let base = known.ok().flatten().map(|record| record.fingerprint);
+        let follows = push.expected.is_none() || base == push.expected;
         let install = Install {
-            peer: self.peer.id.clone(),
+            peer: Some(self.peer.id.clone()),
             save_id: push.save_id,
             expected: push.expected,
             record: push.record,
             is_common: true,
+            follows,
+            ancestors: Vec::new(),
             incoming,
         };
         let installed = inner.install(install, self.turn.clone()).await;

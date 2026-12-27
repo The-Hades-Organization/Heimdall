@@ -9,6 +9,7 @@ use heimdall_types::{Catalog, Direction, LinkState, Parcel, Peer};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
+use crate::fetched::Past;
 use crate::invitation::Invitations;
 use crate::lead::Planned;
 use crate::ledger::{Ledger, Record, Records};
@@ -90,6 +91,10 @@ pub struct Inner<P> {
     pub port: AtomicU16,
     paired: Mutex<Option<Paired>>,
     ledger: Mutex<Ledger>,
+    /// What the versions in place came after. See [`crate::fetched`].
+    pub past: Mutex<Past>,
+    /// What was brought by the person from elsewhere.
+    pub fetched: Ready,
     /// The other phone leads. This one may be waiting for its turn meanwhile.
     is_serving: Mutex<bool>,
 }
@@ -113,13 +118,18 @@ impl Installed {
 
 /// One save on its way in.
 pub struct Install {
-    pub peer: String,
+    /// The paired phone, when this says something of what both have.
+    pub peer: Option<String>,
     pub save_id: String,
     pub expected: Option<String>,
     pub record: Record,
     /// Whether it is fair to say that both phones had this version, and that whatever
     /// the other one has now came after it.
     pub is_common: bool,
+    /// Whether it surely came after the version in place.
+    pub follows: bool,
+    /// What else it came after.
+    pub ancestors: Vec<String>,
     pub incoming: Incoming,
 }
 
@@ -145,6 +155,8 @@ impl<P: Phone> Inner<P> {
             paired: Mutex::new(store.paired()?),
             ledger: Mutex::new(Ledger::open(&store)?),
             is_serving: Mutex::default(),
+            past: Mutex::new(Past::open(&store)?),
+            fetched: Ready::lasting(folders.private.join("fetched")),
             ready: Ready::new(folders.ready.clone()),
             arrived: Ready::lasting(folders.arrived.clone()),
             receiving: Arc::default(),
@@ -226,9 +238,12 @@ impl<P: Phone> Inner<P> {
     }
 
     pub async fn catalog(&self) -> Result<Catalog> {
-        timeout(self.limits.work, self.phone.catalog())
+        let mark = lock(&self.past).mark();
+        let catalog = timeout(self.limits.work, self.phone.catalog())
             .await
-            .unwrap_or_else(|_| Err(messages::TOO_SLOW.into()))
+            .unwrap_or_else(|_| Err(messages::TOO_SLOW.into()))?;
+        self.observe(&catalog, mark);
+        Ok(catalog)
     }
 
     /// Reads this phone's side, and closes the installs that were cut short.
@@ -302,7 +317,7 @@ impl<P: Phone> Inner<P> {
     }
 
     /// `ahead` is only good if the phone, asked for a copy, says that it would be the same.
-    async fn stage(
+    pub async fn stage(
         &self,
         save_id: &str,
         fingerprint: &str,
@@ -352,12 +367,19 @@ impl<P: Phone> Inner<P> {
             expected,
             record,
             is_common,
+            follows,
+            ancestors,
             incoming,
         } = install;
         let installing = Records::from([(save_id.clone(), record.clone())]);
-        if let Err(message) = self.with_ledger(&peer, |ledger, store| {
-            ledger.expect(store, &peer, &installing, is_common)
-        }) {
+        if let Some(peer) = &peer
+            && let Err(message) = self.with_ledger(peer, |ledger, store| {
+                ledger.expect(store, peer, &installing, is_common)
+            })
+        {
+            return Installed::failed(message);
+        }
+        if let Err(message) = self.expect(&save_id, &record.fingerprint, &ancestors, follows) {
             return Installed::failed(message);
         }
         let call = self
@@ -377,8 +399,10 @@ impl<P: Phone> Inner<P> {
             },
             Err(_) => Some(messages::UNCHECKED.into()),
         };
-        if failure.is_none() {
-            self.record(&peer, &save_id, &record);
+        if failure.is_none()
+            && let Some(peer) = &peer
+        {
+            self.record(peer, &save_id, &record);
         }
         Installed { failure, replaced }
     }

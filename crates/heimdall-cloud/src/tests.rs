@@ -159,6 +159,32 @@ async fn a_late_list_does_not_duplicate_nor_a_wiped_shelf_deceive() {
 }
 
 #[tokio::test]
+async fn a_version_without_its_content_is_sent_again() {
+    let place = Place::new();
+    let ana = place.mailbox("a");
+    let sent = package("a", "two", &[]);
+    send(&place, &ana, sent.clone()).await.unwrap();
+    place.folder.remove_all("content");
+    assert_eq!(send(&place, &ana, sent.clone()).await, Ok(Sent::Done));
+    let bia = place.mailbox("b");
+    let listing = bia.list(&place.shelf).await.unwrap();
+    assert_eq!((listing.versions.len(), listing.unread), (1, 1));
+    let id = &listing.versions[0].id;
+    assert_eq!(bia.fetch(&place.shelf, id).await, Ok(sent));
+}
+
+#[tokio::test]
+async fn a_look_that_fails_is_not_a_damaged_file() {
+    let place = Place::new();
+    let ana = place.mailbox("a");
+    send(&place, &ana, package("a", "x", &[])).await.unwrap();
+    let error = ShelfError::Other("server".into());
+    place.folder.fail_after(1, error.clone(), false);
+    let listing = place.mailbox("b").list(&place.shelf).await;
+    assert_eq!(listing, Err(MailError::Shelf(error)));
+}
+
+#[tokio::test]
 async fn two_phones_at_once_leave_two_versions() {
     let place = Place::new();
     let (ana, bia) = (place.mailbox("a"), place.mailbox("b"));

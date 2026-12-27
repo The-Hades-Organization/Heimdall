@@ -97,6 +97,16 @@ impl<H: Host> Phone for AndroidPhone<H> {
         })
     }
 
+    async fn identify(&self, save_id: &str, parcel_id: &str) -> Result<String> {
+        let (save_id, parcel_id) = (save_id.to_owned(), parcel_id.to_owned());
+        let identify = move || transfer::identify(Path::new(INBOX), &save_id, &parcel_id);
+        let found = self.engine.host.runtime().spawn_blocking(identify).await;
+        found.unwrap_or_else(|error| {
+            eprintln!("check of a save from elsewhere: {error}");
+            Err(UNCHECKED_PARCEL.into())
+        })
+    }
+
     async fn install(
         &self,
         save_id: &str,

@@ -87,6 +87,8 @@ struct State {
 struct Last {
     fingerprint: String,
     id: String,
+    content_id: String,
+    packed: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -212,10 +214,8 @@ impl Mailbox {
         {
             return Ok(manifest);
         }
-        let data = match shelf.get(&entry.id, MAX_MANIFEST).await {
-            Err(ShelfError::Other(_)) => return Err(MailError::Damaged),
-            data => data?,
-        };
+        // A failure says nothing of the file, which is small enough.
+        let data = shelf.get(&entry.id, MAX_MANIFEST).await?;
         let manifest = Some(&data).filter(|data| is_it(data));
         let manifest = manifest.and_then(|data| format::read(data, name));
         let manifest = manifest.ok_or(MailError::Damaged)?;
@@ -265,11 +265,14 @@ impl Mailbox {
             return Ok(false);
         }
         // The list may be late, or somebody deleted it.
-        match shelf.get(&noted.id, MAX_MANIFEST).await {
-            Ok(_) => Ok(true),
-            Err(ShelfError::NotFound) => Ok(false),
-            Err(error) => Err(error.into()),
+        for (id, limit) in [(&noted.id, MAX_MANIFEST), (&noted.content_id, noted.packed)] {
+            match shelf.get(id, limit).await {
+                Ok(_) => {}
+                Err(ShelfError::NotFound) => return Ok(false),
+                Err(error) => return Err(error.into()),
+            }
         }
+        Ok(true)
     }
 
     /// The content goes first, and the version only exists once the manifest is there. Cut
@@ -372,6 +375,8 @@ impl Mailbox {
         let last = Last {
             fingerprint: outgoing.fingerprint.clone(),
             id: outgoing.version_id.clone(),
+            content_id: outgoing.content_id.clone(),
+            packed: content.len() as u64,
         };
         state.saves.insert(outgoing.save_id.clone(), last);
         self.keep(&state)?;

@@ -146,7 +146,7 @@ struct Scanned {
 }
 
 impl<H: Host> Engine<H> {
-    async fn link(self: &Arc<Self>) -> Result<&Link<AndroidPhone<H>>> {
+    pub(crate) async fn link(self: &Arc<Self>) -> Result<&Link<AndroidPhone<H>>> {
         self.connection.link.get_or_try_init(|| open(self)).await
     }
 
@@ -262,6 +262,28 @@ impl<H: Host> Engine<H> {
         };
         lead.finish(&result);
         result
+    }
+
+    /// For the restored version not to pass for one that came after the one it replaces.
+    pub(crate) async fn before_restoring(self: &Arc<Self>) {
+        // Only on the disk, and no reason to keep a backup from coming back.
+        let noted = match self.link().await {
+            Ok(link) => link.before_replacing(),
+            Err(message) => Err(message),
+        };
+        if let Err(message) = noted {
+            eprintln!("history: {message}");
+        }
+    }
+
+    pub(crate) async fn after_restoring(self: &Arc<Self>) {
+        let noted = match self.link().await {
+            Ok(link) => link.after_replacing().await,
+            Err(message) => Err(message),
+        };
+        if let Err(message) = noted {
+            eprintln!("history: {message}");
+        }
     }
 
     /// What the other phone left here while its app was closed.

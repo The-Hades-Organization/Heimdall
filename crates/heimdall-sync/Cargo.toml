@@ -24,6 +24,7 @@ snow = { version = "0.10.3", default-features = false, features = [
 tokio = { version = "1.55", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 
 [dev-dependencies]
+heimdall-cloud = { workspace = true, features = ["testing"] }
 tokio = { version = "1.55", features = ["rt-multi-thread"] }
 
 [lints]
