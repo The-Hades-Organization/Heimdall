@@ -49,7 +49,12 @@ impl Walk {
             if self.entries > MAX_ENTRIES {
                 return Err(io::Error::other("too many files"));
             }
-            let name = String::from_utf8(name?).map_err(io::Error::other)?;
+            let name = name?;
+            // Hidden: never of the save.
+            if name.starts_with(b".") {
+                continue;
+            }
+            let name = String::from_utf8(name).map_err(io::Error::other)?;
             let path = format!("{above}{name}");
             // `None` when it was deleted meanwhile, which whoever copies notices.
             let Some(metadata) = folder.metadata(name.as_bytes())? else {

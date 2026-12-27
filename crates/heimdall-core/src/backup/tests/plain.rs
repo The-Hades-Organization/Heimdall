@@ -233,6 +233,14 @@ fn a_save_over_the_limits_or_with_a_link_is_never_copied() {
     symlink("/etc", phone.root.join(TOWNS).join("oak/link")).unwrap();
     refuse("link");
     fs::remove_file(phone.root.join(TOWNS).join("oak/link")).unwrap();
+    // Two names that are one on the disk of a phone.
+    let twin = format!("{TOWNS}/oak/LEVEL.dat");
+    phone.write(&twin, "x");
+    refuse("name");
+    fs::remove_file(phone.root.join(&twin)).unwrap();
+    // Hidden ones are of nobody, even a link.
+    symlink("/etc", phone.root.join(TOWNS).join("oak/.link")).unwrap();
+    assert!(phone.print(TOWN).is_some());
 
     // The folder of a file of the save turned into a link after the backup was made.
     phone.write_all(TOWNS, &OLD_TOWN);

@@ -265,12 +265,20 @@ pub fn inside_parts(
     let Some(own) = own else {
         return Ok(Vec::new());
     };
-    let files = inside::files(own, location.saves())?.into_iter();
-    // The main one has a role of its own.
-    Ok(files
-        .map(|(path, metadata)| (Part::Inside(path), metadata))
-        .filter(|(part, _)| location.allows(part))
-        .collect())
+    let mut files = inside::files(own, location.saves())?;
+    if location.is_in_own_folder(&Part::Main) {
+        // It has a role of its own.
+        files.remove(location.path(&Part::Main));
+    }
+    let parts = files.into_iter().map(|(path, metadata)| {
+        let part = Part::Inside(path);
+        if location.allows(&part) {
+            Ok((part, metadata))
+        } else {
+            Err(io::Error::other("a name that no backup takes"))
+        }
+    });
+    parts.collect()
 }
 
 fn read_label(folder: &Folder, name: &[u8], label: &str) -> Option<String> {
