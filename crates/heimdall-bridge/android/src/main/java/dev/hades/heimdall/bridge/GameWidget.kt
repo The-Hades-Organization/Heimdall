@@ -9,6 +9,8 @@ class GameWidget : HeimdallWidget() {
         val title: String,
         val name: String?,
         val fact: String?,
+        /** The moment in [title] or [fact], alone. Large letters have no room for more. */
+        val time: String? = null,
         val packageName: String?,
         val copy: CopyGlance? = null,
         /** There is no game to follow: the tap opens the choice. */
@@ -31,7 +33,12 @@ class GameWidget : HeimdallWidget() {
     private fun content(scene: Scene, id: Int): Content {
         val choice = Memory(scene.context).choice(id)
             ?: return Content(
-                Look.QUIET, "Escolher o jogo", "Toque para escolher", null, null, asksChoice = true,
+                Look.QUIET,
+                "Escolher o jogo",
+                "Toque para escolher",
+                null,
+                packageName = null,
+                asksChoice = true,
             )
         val game = scene.games.find { it.id == choice.id }
         if (game != null) return ofGame(scene, game)
@@ -42,7 +49,7 @@ class GameWidget : HeimdallWidget() {
                 "${choice.name} saiu daqui",
                 "Toque para escolher outro",
                 null,
-                null,
+                packageName = null,
                 asksChoice = true,
             )
         }
@@ -52,6 +59,7 @@ class GameWidget : HeimdallWidget() {
             if (hasList) "Nenhum save" else scene.short,
             choice.name,
             if (hasList) scene.compared else scene.seen,
+            scene.seenShort.takeIf { hasList && scene.compared != null },
             installed.second,
             spokenGame = choice.name,
         )
@@ -59,10 +67,16 @@ class GameWidget : HeimdallWidget() {
 
     private fun ofGame(scene: Scene, game: GlanceGame): Content {
         fun first(side: GlanceSide) = game.saves.filter { it.side == side }
-        fun content(look: Look, title: String, name: String?, fact: String?) =
-            Content(look, title, name, fact, game.packageName, spokenGame = game.name)
-
         val moment = scene.compared
+        val time = scene.seenShort.takeIf { moment != null }
+        fun content(
+            look: Look,
+            title: String,
+            name: String?,
+            fact: String?,
+            time: String? = null,
+        ) = Content(look, title, name, fact, time, game.packageName, spokenGame = game.name)
+
         val moving = game.saves.find { it.id == scene.copy?.saveId }
         if (scene.copy != null && moving != null) {
             return Content(
@@ -70,8 +84,8 @@ class GameWidget : HeimdallWidget() {
                 scene.copy.verb,
                 moving.name,
                 null,
-                game.packageName,
-                scene.copy,
+                packageName = game.packageName,
+                copy = scene.copy,
                 spokenGame = game.name,
             )
         }
@@ -87,6 +101,7 @@ class GameWidget : HeimdallWidget() {
                     "Escolher versão",
                     names(questions),
                     moment?.let { "Visto $it" },
+                    time,
                 )
             // The ones already copied still count until the copy ends.
             scene.copy != null && pending.isNotEmpty() ->
@@ -94,16 +109,16 @@ class GameWidget : HeimdallWidget() {
             pending.isNotEmpty() && scene.isStale -> {
                 val verb = if (there.isEmpty()) "enviar" else "receber"
                 val fact = joined("Faltava $verb", moment)
-                content(Look.QUIET, scene.short, names(pending), fact)
+                content(Look.QUIET, scene.short, names(pending), fact, time)
             }
             // Behind here, playing now is a mistake. Ahead, the copy can wait.
             there.isNotEmpty() -> {
                 val fact = there.first().there?.let { "$it no ${scene.counterpart}" }
-                content(Look.ACTION, "Falta receber", names(there), joined(fact, moment))
+                content(Look.ACTION, "Falta receber", names(there), joined(fact, moment), time)
             }
             here.isNotEmpty() -> {
                 val fact = here.first().here?.let { "$it aqui" }
-                content(Look.QUIET, "Falta enviar", names(here), joined(fact, moment))
+                content(Look.QUIET, "Falta enviar", names(here), joined(fact, moment), time)
             }
             unknown.isNotEmpty() ->
                 content(
@@ -112,12 +127,16 @@ class GameWidget : HeimdallWidget() {
                     names(unknown),
                     unknown.first().here?.let { "$it aqui" },
                 )
-            else -> content(
-                Look.QUIET,
-                "Igual ${moment.orEmpty()}".trim(),
-                names(game.saves),
-                "Mesma versão no ${scene.counterpart}",
-            )
+            else -> {
+                val fact = "Mesma versão no ${scene.counterpart}"
+                val same = names(game.saves)
+                // One line of large letters may cut the time, so it goes below.
+                if (scene.isLarge) {
+                    content(Look.QUIET, "Igual", same, joined(fact, moment), time)
+                } else {
+                    content(Look.QUIET, "Igual ${moment.orEmpty()}".trim(), same, fact)
+                }
+            }
         }
     }
 
@@ -147,7 +166,7 @@ class GameWidget : HeimdallWidget() {
         views.setTextViewText(R.id.heimdall_title, content.title)
         val hasName = !scene.isLarge || content.asksChoice
         views.setTextOrHide(R.id.heimdall_name, content.name.takeIf { hasName })
-        views.setTextOrHide(R.id.heimdall_fact, content.fact.takeIf { !scene.isLarge })
+        views.setTextOrHide(R.id.heimdall_fact, if (scene.isLarge) content.time else content.fact)
         for (text in listOf(R.id.heimdall_title, R.id.heimdall_name, R.id.heimdall_fact)) {
             views.paintText(scene, text, look.content)
         }

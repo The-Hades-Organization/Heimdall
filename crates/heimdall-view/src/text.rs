@@ -1,6 +1,8 @@
 //! Dates, numbers and save descriptions, in Portuguese.
 
-use heimdall_types::{Backup, Details, Difficulty, Save, SaveKind, Season, Warning, WorldMode};
+use heimdall_types::{
+    Backup, Details, Difficulty, Game, Save, SaveKind, Season, Warning, WorldMode,
+};
 
 /// An instant already converted to the device time zone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -147,6 +149,10 @@ pub fn backups(n: usize) -> String {
     } else {
         format!("{n} backups")
     }
+}
+
+pub fn close_label(game: Game) -> String {
+    format!("Fechar o {}", game.name())
 }
 
 fn season_day(day: u32, season: Season) -> String {

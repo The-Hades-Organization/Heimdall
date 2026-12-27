@@ -30,7 +30,7 @@ internal object PrivilegedSide {
     /** Folders where parcels wait, shared with the program. */
     fun createBoxes(context: Context) {
         val folder = requireMainUser(context)
-        for (name in listOf("outbox", "inbox")) {
+        for (name in listOf("outbox", "inbox", "ahead")) {
             val box = File(folder, name)
             // The program has another uid and none of this app's groups. Only the
             // two get this far: Android closes the parent folder to other apps.

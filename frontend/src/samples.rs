@@ -8,9 +8,9 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use heimdall_types::{
-    Access, Action, Backup, Details, Difficulty, FolderState, Game, GameSaves, InstalledGame,
-    RestoreFailure, Restored, SETUP_STEPS, Save, SaveKind, Season, Snapshot, Status, Warning,
-    WorldMode,
+    Access, Action, Ahead, Arrival, Backup, Comparison, Conflict, Details, Difficulty, Direction,
+    FolderState, Game, GameSaves, InstalledGame, Obstacle, RestoreFailure, Restored, SETUP_STEPS,
+    Save, SaveKind, Season, Snapshot, Status, Verdict, Warning, WorldMode,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -102,6 +102,59 @@ pub fn prepare() {
     }
 }
 
+/// The save and what went wrong with the last answer.
+pub fn arrival_failure() -> Option<(String, String)> {
+    let reason = match scene().as_str() {
+        "arrivals-failed" => "O jogo está aberto. Feche o jogo e tente de novo.",
+        "arrivals-changed" => {
+            "O save que seria substituído mudou depois da comparação. Nada foi alterado. Feche \
+             o jogo e sincronize de novo."
+        }
+        _ => return None,
+    };
+    Some(("cambuca".into(), reason.into()))
+}
+
+pub fn arrivals() -> Vec<Arrival> {
+    let arrival = |id: &str, verdict| {
+        let mut saves = snapshot().games.into_iter().flat_map(|game| game.saves);
+        let save = saves.find(|save| save.id == id)?;
+        Some(Arrival {
+            comparison: Comparison {
+                save_id: id.into(),
+                here: Some(save.clone()),
+                there: Some(save),
+                verdict,
+            },
+            fingerprint: "new".into(),
+            expected: Some("old".into()),
+        })
+    };
+    let both = Verdict::Ask(Conflict::BothChanged);
+    let verdicts = match scene().as_str() {
+        "arrivals" | "arrivals-failed" => [Verdict::Go(Direction::Receive), both],
+        // The save changed here after the person looked.
+        "arrivals-changed" => [both, Verdict::Blocked(Obstacle::NoFolderHere)],
+        _ => return Vec::new(),
+    };
+    [
+        arrival("cambuca", verdicts[0]),
+        arrival("ravena", verdicts[1]),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub fn works_ahead() -> Ahead {
+    let refused = scene() == "ahead-refused";
+    Ahead {
+        on: refused || scene() == "ahead-on",
+        sends: false,
+        refused,
+    }
+}
+
 /// Opens sheets and triggers changes after the first read.
 pub fn stage(app: App) {
     let sheet = |sheet| Some(Layer::Sheet(sheet));
@@ -116,6 +169,7 @@ pub fn stage(app: App) {
         "silent-help" => sheet(Sheet::HowToFix),
         "check-steps" | "check-steps-wifi" | "check-steps-forgotten" => Some(Layer::Setup),
         "backups-target" | "backups-target-collapsed" => Some(Layer::Backups(Some("vale".into()))),
+        "ahead" | "ahead-on" | "ahead-refused" => sheet(Sheet::Ahead),
         name if name.starts_with("shortcuts") => sheet(Sheet::Shortcuts),
         // The tap has to bring the list back.
         "sync-shortcut-running" => Some(Layer::Backups(None)),

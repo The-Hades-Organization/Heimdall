@@ -1,180 +1,154 @@
-//! Heimdall app: what the Leptos interface can ask of this phone.
+//! Heimdall app: gives the Leptos interface what `heimdall-engine` does on this phone.
 
-mod access;
-mod android;
-mod connection;
-mod copies;
-mod phone;
-mod presence;
-mod sentences;
-mod shortcuts;
+use std::path::PathBuf;
+use std::sync::Arc;
 
-use access::{Access, Failure};
-use android::{Pairing, ThisPhone};
-use connection::Connection;
 use heimdall_bridge::Bridge;
+use heimdall_engine::{Engine, Event, Host};
 use heimdall_types::{
-    Action, Backups, Colors, Game, Reply, Request, RestoreFailure, Restored, Snapshot, Status,
+    ARRIVAL_EVENT, Action, Ahead, Arrival, Backups, Choice, Colors, Copied, Game, Glance,
+    GlanceList, Invitation, LINK_EVENT, LinkState, Peer, Plan, Report, RestoreFailure, Restored,
+    SHORTCUT_EVENT, Shortcuts, Snapshot, Status, WidgetKind,
 };
+use serde::Serialize;
 use serde::de::DeserializeOwned;
-use tauri::{AppHandle, Manager, State, Wry};
+use tauri::plugin::TauriPlugin;
+use tauri::{AppHandle, Emitter, Manager, State, Window, WindowEvent, Wry};
+use tokio::runtime::Handle;
 
-const UNREADABLE_LIST: &str =
-    "O Heimdall não entendeu a resposta da leitura. Atualize o app e tente de novo.";
-const UNREADABLE_RESTORE: &str = "O Heimdall não entendeu a resposta da restauração e não sabe se \
-     ela terminou. Confira o save na lista antes de abrir o jogo.";
+type Result<T, E = String> = std::result::Result<T, E>;
+type Heimdall<'a> = State<'a, Arc<Engine<Tauri>>>;
 
-const UNREADABLE_ACCEPT: &str = "O Heimdall não entendeu a resposta e não sabe se terminou. \
-     Atualize a lista e confira se o aviso continua.";
+const NO_PRIVATE_FOLDER: &str = "O Heimdall não encontrou a própria pasta no celular. \
+     Feche o app, abra de novo e repita.";
 
-const UNREADABLE_CLOSE: &str = "O Heimdall não sabe se o jogo fechou.";
+struct Tauri(AppHandle);
 
-/// JSON of the `Reply` to a request, from the program with the shell uid.
-async fn ask(app: &AppHandle, request: &Request) -> Result<String, Failure> {
-    let phone = ThisPhone::new(app).map_err(Failure::NotStarted)?;
-    app.state::<Access>().ask(&phone, request).await
-}
+impl Host for Tauri {
+    fn private_folder(&self) -> Result<PathBuf> {
+        self.0.path().app_data_dir().map_err(|error| {
+            eprintln!("private folder: {error}");
+            NO_PRIVATE_FOLDER.into()
+        })
+    }
 
-/// Not being connected is an answer, not an error.
-#[tauri::command]
-async fn status(app: AppHandle, bridge: State<'_, Bridge<Wry>>) -> Result<Status, String> {
-    let mut status: Status = bridge.call("status", ()).await?;
-    let phone = match ThisPhone::new(&app) {
-        Ok(phone) => phone,
-        Err(reason) => {
-            eprintln!("status: {reason}");
-            return Ok(status);
+    fn package(&self) -> String {
+        self.0.config().identifier.clone()
+    }
+
+    fn runtime(&self) -> Handle {
+        tauri::async_runtime::handle().inner().clone()
+    }
+
+    async fn call<T: DeserializeOwned + Send>(
+        &self,
+        command: &str,
+        payload: impl Serialize + Send,
+    ) -> Result<T> {
+        let bridge = self.0.state::<Bridge<Wry>>();
+        Ok(bridge.call(command, payload).await?)
+    }
+
+    fn tell(&self, event: Event) {
+        // Whatever it misses here, it asks for when it comes back.
+        let told = match event {
+            Event::Link(state) => self.0.emit(LINK_EVENT, state),
+            Event::Arrival => self.0.emit(ARRIVAL_EVENT, ()),
+            Event::Shortcut => self.0.emit(SHORTCUT_EVENT, ()),
+        };
+        if let Err(error) = told {
+            eprintln!("the interface missed an event: {error}");
         }
+    }
+}
+
+/// A plugin, because it has to be there before the first window.
+fn engine() -> TauriPlugin<Wry> {
+    tauri::plugin::Builder::new("heimdall-engine")
+        .setup(|app, _| {
+            app.manage(Engine::new(Tauri(app.clone())));
+            Ok(())
+        })
+        .build()
+}
+
+#[cfg_attr(not(mobile), allow(unused_variables))] // Only phones suspend a window.
+fn on_window_event(window: &Window, event: &WindowEvent) {
+    #[cfg(mobile)]
+    match event {
+        WindowEvent::Suspended => window.state::<Arc<Engine<Tauri>>>().set_on_screen(false),
+        WindowEvent::Resumed => window.state::<Arc<Engine<Tauri>>>().set_on_screen(true),
+        _ => {}
+    }
+}
+
+/// Each command is the method of the engine with the same name.
+macro_rules! commands {
+    ($($name:ident($($argument:ident: $type:ty),*) -> $result:ty;)*) => {
+        $(
+            #[tauri::command]
+            async fn $name(engine: Heimdall<'_>, $($argument: $type),*) -> $result {
+                engine.$name($($argument),*).await
+            }
+        )*
     };
-    status.access.paired = true;
-    status.access.connected = app.state::<Access>().check(&phone).await;
-    if status.access.connected {
-        // It may have been turned on just now.
-        status.wireless_debugging = Some(true);
-        return Ok(status);
-    }
-    // The check may have turned it on too, and the reason shown depends on it.
-    let access = status.access;
-    let status: Status = bridge.call("status", ()).await?;
-    Ok(Status { access, ..status })
+}
+
+commands! {
+    status() -> Result<Status>;
+    prepare_pairing() -> Result<()>;
+    pair() -> Result<bool>;
+    read_saves() -> Result<Snapshot>;
+    backups() -> Result<Backups>;
+    restore(id: String) -> Result<Restored, RestoreFailure>;
+    accept(id: String) -> Result<(), RestoreFailure>;
+    close_game(game: Game) -> Result<()>;
+    colors() -> Result<Colors>;
+    perform(action: Action) -> Result<()>;
+    peer() -> Result<Option<Peer>>;
+    invite() -> Result<Invitation>;
+    wait_for_peer() -> Result<Peer>;
+    scan_invitation() -> Result<Option<Peer>>;
+    cancel_link() -> Result<()>;
+    forget_peer() -> Result<()>;
+    compare(may_ask: bool) -> Result<Plan>;
+    sync(plan_id: String, choices: Vec<Choice>) -> Result<Report>;
+    arrivals() -> Result<Vec<Arrival>>;
+    use_arrival(arrival: Arrival) -> Result<Copied>;
+    drop_arrival(save_id: String, fingerprint: String) -> Result<()>;
+    show_glance(glance: Glance) -> Result<()>;
+    shortcuts() -> Result<Shortcuts>;
+    add_tile() -> Result<bool>;
+    add_widget(kind: WidgetKind) -> Result<bool>;
+    take_shortcut() -> Result<bool>;
+    works_ahead() -> Result<Ahead>;
+    set_works_ahead(on: bool, sends: bool) -> Result<()>;
 }
 
 #[tauri::command]
-async fn read_saves(app: AppHandle) -> Result<Snapshot, String> {
-    parse_list(&ask(&app, &Request::ReadSaves).await?)
+fn link_state(engine: Heimdall<'_>) -> LinkState {
+    engine.link_state()
 }
 
 #[tauri::command]
-async fn backups(app: AppHandle) -> Result<Backups, String> {
-    parse_list(&ask(&app, &Request::Backups).await?)
-}
-
-#[tauri::command]
-async fn restore(app: AppHandle, id: String) -> Result<Restored, RestoreFailure> {
-    parse_restored(ask(&app, &Request::Restore { backup_id: id }).await)
-}
-
-/// The person says that a save left in pieces is good.
-#[tauri::command]
-async fn accept(app: AppHandle, id: String) -> Result<(), RestoreFailure> {
-    let answer = ask(&app, &Request::Accept { save_id: id }).await;
-    parse_change(answer, UNREADABLE_ACCEPT)
-}
-
-/// Only for a tap of the person who was told what may be lost: nothing else here asks
-/// for it.
-#[tauri::command]
-async fn close_game(app: AppHandle, game: Game) -> Result<(), String> {
-    parse_or(
-        &ask(&app, &Request::CloseGame { game }).await?,
-        UNREADABLE_CLOSE,
-    )
-}
-
-#[tauri::command]
-async fn colors(bridge: State<'_, Bridge<Wry>>) -> Result<Colors, String> {
-    Ok(bridge.call("colors", ()).await?)
-}
-
-#[tauri::command]
-async fn perform(bridge: State<'_, Bridge<Wry>>, action: Action) -> Result<(), String> {
-    let game = match action {
-        Action::OpenGameInfo(game) => Some(game),
-        Action::OpenAboutPhone | Action::OpenWirelessDebugging => None,
-    };
-    let payload = serde_json::json!({ "game": game });
-    Ok(bridge.call(action.command(), payload).await?)
-}
-
-fn parse_list<T: DeserializeOwned>(json: &str) -> Result<T, String> {
-    parse_or(json, UNREADABLE_LIST)
-}
-
-/// `unreadable` is what the person reads when the text is not a valid reply.
-fn parse_or<T: DeserializeOwned>(json: &str, unreadable: &str) -> Result<T, String> {
-    match parse_reply(json) {
-        Some(Reply::Ok(value)) => Ok(value),
-        Some(
-            Reply::Error(message)
-            | Reply::Unsure(message)
-            | Reply::GameOpen {
-                reason: message, ..
-            },
-        ) => Err(message),
-        None => Err(unreadable.into()),
-    }
-}
-
-fn parse_restored(json: Result<String, Failure>) -> Result<Restored, RestoreFailure> {
-    parse_change(json, UNREADABLE_RESTORE)
-}
-
-/// For what may change a save. `unreadable` is as in [`parse_or`].
-fn parse_change<T: DeserializeOwned>(
-    json: Result<String, Failure>,
-    unreadable: &str,
-) -> Result<T, RestoreFailure> {
-    let json = json.map_err(|failure| match failure {
-        Failure::NotStarted(message) => RestoreFailure::Unchanged(message),
-        Failure::Unsure(message) => RestoreFailure::Unsure(message),
-    })?;
-    match parse_reply(&json) {
-        Some(Reply::Ok(value)) => Ok(value),
-        Some(Reply::Error(message)) => Err(RestoreFailure::Unchanged(message)),
-        Some(Reply::Unsure(message)) => Err(RestoreFailure::Unsure(message)),
-        Some(Reply::GameOpen { game, reason }) => Err(RestoreFailure::GameOpen { game, reason }),
-        None => Err(RestoreFailure::Unsure(unreadable.into())),
-    }
-}
-
-/// `None` when the text is not a valid reply.
-fn parse_reply<T: DeserializeOwned>(json: &str) -> Option<Reply<T>> {
-    serde_json::from_str(json)
-        .inspect_err(|error| eprintln!("unreadable reply from the privileged program: {error}"))
-        .ok()
+fn keep_list(engine: Heimdall<'_>, list: GlanceList) {
+    engine.keep_list(list);
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(heimdall_bridge::init())
-        .manage(Connection::default())
-        .manage(Access::default())
-        .manage(phone::OpenHere::default())
-        .manage(Pairing::default())
-        .manage(shortcuts::Press::default())
-        .manage(shortcuts::LastList::default())
+        .plugin(engine())
         .setup(|app| {
-            tauri::async_runtime::spawn(connection::follow_the_screen(app.handle().clone()));
-            tauri::async_runtime::spawn(shortcuts::follow_the_copies(app.handle().clone()));
-            tauri::async_runtime::spawn(phone::keep_screen_on_while_copying(app.handle().clone()));
+            app.state::<Arc<Engine<Tauri>>>().start();
             Ok(())
         })
-        .on_window_event(connection::on_window_event)
+        .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             status,
-            android::prepare_pairing,
-            android::pair,
+            prepare_pairing,
+            pair,
             read_saves,
             backups,
             restore,
@@ -182,74 +156,27 @@ pub fn run() {
             close_game,
             colors,
             perform,
-            connection::link_state,
-            connection::peer,
-            connection::invite,
-            connection::wait_for_peer,
-            connection::scan_invitation,
-            connection::cancel_link,
-            connection::forget_peer,
-            connection::compare,
-            connection::sync,
-            shortcuts::show_glance,
-            shortcuts::keep_list,
-            shortcuts::shortcuts,
-            shortcuts::add_tile,
-            shortcuts::add_widget,
-            shortcuts::take_shortcut,
+            link_state,
+            peer,
+            invite,
+            wait_for_peer,
+            scan_invitation,
+            cancel_link,
+            forget_peer,
+            compare,
+            sync,
+            arrivals,
+            use_arrival,
+            drop_arrival,
+            show_glance,
+            keep_list,
+            shortcuts,
+            add_tile,
+            add_widget,
+            take_shortcut,
+            works_ahead,
+            set_works_ahead,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the app");
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn good_reply_becomes_the_value() {
-        let snapshot: Snapshot = parse_list(r#"{"ok":{"takenAt":7,"games":[]}}"#).unwrap();
-        assert_eq!(snapshot.taken_at, 7);
-        let restored = parse_restored(raw(r#"{"ok":{"replaced":"id"}}"#)).unwrap();
-        assert_eq!(restored.replaced.as_deref(), Some("id"));
-    }
-
-    fn raw(json: &str) -> Result<String, Failure> {
-        Ok(json.into())
-    }
-
-    #[test]
-    fn error_from_the_privileged_program_reaches_the_person() {
-        let reply = parse_list::<Backups>(r#"{"error":"reason"}"#);
-        assert_eq!(reply, Err("reason".into()));
-    }
-
-    #[test]
-    fn truncated_list_is_an_error() {
-        let reply = parse_list::<Backups>(r#"{"ok":{"backups":["#);
-        assert_eq!(reply, Err(UNREADABLE_LIST.into()));
-    }
-
-    #[test]
-    fn a_failed_restore_says_whether_the_save_may_have_changed() {
-        let unchanged = Err(RestoreFailure::Unchanged("reason".into()));
-        let unsure = |reason: &str| Err(RestoreFailure::Unsure(reason.into()));
-        for (reply, expected) in [
-            (raw(r#"{"error":"reason"}"#), unchanged.clone()),
-            (Err(Failure::NotStarted("reason".into())), unchanged),
-            (raw(r#"{"unsure":"reason"}"#), unsure("reason")),
-            (raw(r#"{"ok":{"replaced":"i"#), unsure(UNREADABLE_RESTORE)),
-            (Err(Failure::Unsure("reason".into())), unsure("reason")),
-        ] {
-            assert_eq!(parse_restored(reply), expected);
-        }
-    }
-
-    #[test]
-    fn an_accepted_save_has_nothing_to_tell() {
-        let parse = |json| parse_change::<()>(raw(json), UNREADABLE_ACCEPT);
-        assert_eq!(parse(r#"{"ok":null}"#), Ok(()));
-        let unsure = RestoreFailure::Unsure(UNREADABLE_ACCEPT.into());
-        assert_eq!(parse(r#"{"ok"#), Err(unsure));
-    }
 }

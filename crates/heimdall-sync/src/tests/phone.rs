@@ -23,6 +23,9 @@ pub const FARM: &str = "stardew/Saves/Sun_1";
 /// Larger than one frame.
 const FILLER: usize = 200_000;
 
+/// A save with this in it does not open.
+pub const CUT: &str = "cut-short";
+pub const UNREADABLE: &str = "the save does not open";
 pub const OTHER_SAVE: &str = "a parcel of another save";
 
 #[derive(Default)]
@@ -45,9 +48,16 @@ pub struct Android {
     /// The install leaves something other than what was sent.
     pub mixes_files: bool,
     pub has_small_files: bool,
+    /// A file that is empty in the save of the other phone.
+    pub has_map: bool,
     /// When set, each install takes a permit first.
     pub gate: Option<Arc<Semaphore>>,
-    parcels: u64,
+    /// How many times a save was copied to the outbox.
+    pub parcels: u64,
+    /// How many times the phone heard of something left here.
+    pub arrivals: u64,
+    /// How many received parcels were read.
+    pub checks: u64,
 }
 
 pub struct FakePhone {
@@ -67,7 +77,10 @@ pub struct Handset {
 }
 
 pub fn fingerprint(content: &str) -> String {
-    format!("print-{content}")
+    match content.len() {
+        0..100 => format!("print-{content}"),
+        _ => crate::pack::digest(content.as_bytes()),
+    }
 }
 
 impl Handset {
@@ -90,6 +103,8 @@ impl Handset {
             private: root.join("private"),
             outbox: root.join("outbox"),
             inbox: root.join("inbox"),
+            ready: root.join("ready"),
+            arrived: root.join("arrived"),
         };
         let (sender, states) = watch::channel(Vec::new());
         let phone = FakePhone {
@@ -230,12 +245,15 @@ impl Phone for FakePhone {
         })
     }
 
-    async fn stage(&self, save_id: &str) -> Result<Parcel> {
+    async fn stage(&self, save_id: &str, known: Option<&str>) -> Result<Option<Parcel>> {
         let mut android = lock(&self.android);
         if let Some(error) = &android.stage_error {
             return Err(error.clone());
         }
         let content = android.saves.get(save_id).ok_or("no such save")?.clone();
+        if known == Some(fingerprint(&content).as_str()) {
+            return Ok(None);
+        }
         android.parcels += 1;
         let id = android.parcels.to_string();
         let folder = parcel_folder(&self.outbox, &id).unwrap();
@@ -246,12 +264,26 @@ impl Phone for FakePhone {
         fs::write(folder.join("0"), &content).unwrap();
         let filler = if android.has_small_files { 10 } else { FILLER };
         fs::write(folder.join("1"), vec![7; filler]).unwrap();
-        fs::write(folder.join("2"), "").unwrap();
-        Ok(Parcel {
+        let map = if android.has_map { FILLER } else { 0 };
+        fs::write(folder.join("2"), vec![7; map]).unwrap();
+        Ok(Some(Parcel {
             id,
             fingerprint: fingerprint(&content),
             size: filler as u64,
-        })
+        }))
+    }
+
+    async fn check(&self, save_id: &str, parcel_id: &str) -> Result<()> {
+        lock(&self.android).checks += 1;
+        let folder = parcel_folder(&self.inbox, parcel_id).unwrap();
+        let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
+        if read("manifest.json") != save_id {
+            return Err(OTHER_SAVE.into());
+        }
+        if read("0").contains(CUT) {
+            return Err(UNREADABLE.into());
+        }
+        Ok(())
     }
 
     async fn install(
@@ -316,6 +348,10 @@ impl Phone for FakePhone {
 
     async fn addresses(&self) -> Result<Vec<IpAddr>> {
         Ok(vec![Ipv4Addr::LOCALHOST.into()])
+    }
+
+    fn arrived(&self) {
+        lock(&self.android).arrivals += 1;
     }
 
     fn show(&self, state: LinkState) {

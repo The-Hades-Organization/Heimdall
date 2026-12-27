@@ -24,21 +24,25 @@ macro_rules! kotlin {
 const PLUGIN: &str = kotlin!("BridgePlugin.kt");
 const SHARED_FOLDERS: &str = kotlin!("PrivilegedSide.kt");
 const WORKFLOW: &str = include_str!("../../../.github/workflows/apk.yml");
-const ADB: &str = include_str!("../../../src-tauri/src/android.rs");
-const APP: &str = include_str!("../../../src-tauri/src/lib.rs");
-const PHONE: &str = include_str!("../../../src-tauri/src/phone.rs");
-const CONNECTION: &str = include_str!("../../../src-tauri/src/connection.rs");
-const SHORTCUTS: &str = include_str!("../../../src-tauri/src/shortcuts.rs");
+const ADB: &str = include_str!("../../heimdall-engine/src/android.rs");
+const APP: &str = include_str!("../../heimdall-engine/src/commands.rs");
+const ENGINE: &str = include_str!("../../heimdall-engine/src/lib.rs");
+const PHONE: &str = include_str!("../../heimdall-engine/src/phone.rs");
+const CONNECTION: &str = include_str!("../../heimdall-engine/src/connection.rs");
+const SHORTCUTS: &str = include_str!("../../heimdall-engine/src/shortcuts.rs");
 const CAPABILITY: &str = include_str!("../../../src-tauri/capabilities/main.json");
 const APP_CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
 const BACKUP: &str = include_str!("../../heimdall-core/src/backup.rs");
 const TRANSFER: &str = include_str!("../../heimdall-core/src/transfer.rs");
+const JOB: &str = kotlin!("Background.kt");
+const WORK_AHEAD: &str = include_str!("../../heimdall-engine/src/background.rs");
+const APP_PACKAGE: &str = include_str!("../../../src-tauri/Cargo.toml");
 const SCAN: &str = kotlin!("ScanActivity.kt");
 const GLANCE: &str = kotlin!("Glance.kt");
 const WIDGETS: &str = kotlin!("Widgets.kt");
 const SCENE: &str = kotlin!("Scene.kt");
-const OUTLOOK: &str = include_str!("../../../frontend/src/outlook.rs");
-const SENTENCES: &str = include_str!("../../../src-tauri/src/sentences.rs");
+const OUTLOOK: &str = include_str!("../../heimdall-view/src/outlook.rs");
+const SENTENCES: &str = include_str!("../../heimdall-engine/src/sentences.rs");
 const GAMES: &str = kotlin!("InstalledGames.kt");
 const COLORS: &str = kotlin!("SystemColors.kt");
 
@@ -73,11 +77,15 @@ fn every_command_exists_in_the_plugin() {
         "addTile",
         "addWidget",
         "takeShortcut",
+        "worksAhead",
+        "setWorksAhead",
         "allowNotifications",
     ];
     for command in commands.iter().chain(&others) {
         let signature = format!("@Command\n    fun {command}(invoke: Invoke)");
         assert!(PLUGIN.contains(&signature), "missing {command}");
+        let listed = format!("`{command}`");
+        assert!(ENGINE.contains(&listed), "not in the contract: {command}");
     }
     let app = [APP, PHONE, CONNECTION, SHORTCUTS, ADB].concat();
     for command in others {
@@ -274,6 +282,7 @@ fn what_shows_outside_the_app_is_declared() {
     for permission in [
         "POST_NOTIFICATIONS",
         "WAKE_LOCK",
+        "RECEIVE_BOOT_COMPLETED",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_CONNECTED_DEVICE",
     ] {
@@ -285,6 +294,7 @@ fn what_shows_outside_the_app_is_declared() {
         "CopyService",
         "PairingService",
         "SyncTile",
+        "AheadJob",
         "ChoiceActivity",
         "SyncWidget",
         "SyncButtonWidget",
@@ -302,12 +312,29 @@ fn what_shows_outside_the_app_is_declared() {
 fn parcels_live_in_folders_the_app_creates() {
     let config: serde_json::Value = serde_json::from_str(APP_CONFIG).unwrap();
     let id = config["identifier"].as_str().unwrap();
-    for (constant, name) in [("OUTBOX", "outbox"), ("INBOX", "inbox")] {
+    for (constant, name) in [("OUTBOX", "outbox"), ("INBOX", "inbox"), ("AHEAD", "ahead")] {
         let folder =
             format!("const {constant}: &str = \"/sdcard/Android/data/{id}/files/{name}\";");
         assert!(TRANSFER.contains(&folder), "missing {folder}");
     }
-    assert!(SHARED_FOLDERS.contains(r#"listOf("outbox", "inbox")"#));
+    assert!(SHARED_FOLDERS.contains(r#"listOf("outbox", "inbox", "ahead")"#));
+}
+
+/// A wrong name here is only noticed by a phone, with the app closed.
+#[test]
+fn the_job_finds_the_library_and_its_functions() {
+    let library = "heimdall_app_lib";
+    assert!(APP_PACKAGE.contains(&format!("name = \"{library}\"")));
+    assert!(JOB.contains(&format!("System.loadLibrary(\"{library}\")")));
+    for function in ["isWorthwhile", "prepare", "stop"] {
+        assert!(JOB.contains(&format!("external fun {function}(")));
+        let native = format!("fn Java_dev_hades_heimdall_bridge_Native_{function}(");
+        assert!(WORK_AHEAD.contains(&native), "missing {native}");
+    }
+    for field in ["folder", "program", "port", "name", "sends"] {
+        assert!(JOB.contains(&format!(".put(\"{field}\", ")), "{field}");
+        assert!(WORK_AHEAD.contains(&format!("    {field}: ")), "{field}");
+    }
 }
 
 #[test]

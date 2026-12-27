@@ -10,6 +10,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 
+use crate::arrivals::Arrivals;
 use crate::backups::BackupsScreen;
 use crate::closing::{CloseGameDialog, Closing};
 use crate::home::Home;
@@ -36,6 +37,8 @@ const RETURN_WAIT: Duration = Duration::from_secs(3);
 const NOTICE_TIME: Duration = Duration::from_secs(6);
 /// Long enough to find the button with a screen reader.
 const UNDO_TIME: Duration = Duration::from_secs(20);
+/// How late the names of the days may be after midnight.
+const DAY_CHECK: Duration = Duration::from_secs(30);
 /// From here on the layout adapts to enlarged text.
 const LARGE_TEXT_SCALE: f64 = 1.3;
 
@@ -46,6 +49,7 @@ pub enum Sheet {
     HowToFix,
     HowToConnect,
     Shortcuts,
+    Ahead,
 }
 
 /// What was opened over the root screen; each one is a history entry.
@@ -83,6 +87,7 @@ pub struct Notice {
 #[derive(Clone, Copy)]
 pub struct App {
     pub link: Link,
+    pub arrivals: Arrivals,
     pub outlook: Memo<Option<Outlook>>,
     pub panel: Memo<Panel>,
     /// The last sentence sent to the tile, the widget and the notifications.
@@ -141,6 +146,7 @@ impl App {
         let failure = RwSignal::new(None);
         Self {
             link,
+            arrivals: Arrivals::new(),
             outlook,
             panel: Memo::new(move |_| current_panel(link, outlook, (status, snapshot, failure))),
             shown: StoredValue::new(None),
@@ -444,7 +450,11 @@ impl App {
             Layer::Setup => true,
             Layer::Sheet(Sheet::HowToFix) => true,
             Layer::Sheet(
-                Sheet::HowTo | Sheet::HowToConnect | Sheet::Shortcuts | Sheet::Save(_),
+                Sheet::HowTo
+                | Sheet::HowToConnect
+                | Sheet::Shortcuts
+                | Sheet::Ahead
+                | Sheet::Save(_),
             )
             | Layer::Backups(_)
             | Layer::Restore(_)
@@ -483,6 +493,15 @@ impl App {
         instant() - self.returned_at.get_value() < RETURN_MS
             && self.leads_to_comparison.get_value()
             && untrack(|| self.is_looking())
+    }
+
+    /// "Hoje" turns into "Ontem" at midnight, even with nothing else to read.
+    fn turn_day(self) {
+        let now = clock::now();
+        let day = |ms| clock::moment(ms).day_number();
+        if day(now) != self.now.with_untracked(|seen| day(*seen)) {
+            self.now.set(now);
+        }
     }
 
     fn on_return(self) {
@@ -994,9 +1013,13 @@ pub fn Root() -> impl IntoView {
             }
         }),
     ];
+    let midnight = set_interval_with_handle(move || app.turn_day(), DAY_CHECK).ok();
     on_cleanup(move || {
         for listener in listeners {
             listener.remove();
+        }
+        if let Some(midnight) = midnight {
+            midnight.clear();
         }
     });
 
@@ -1006,6 +1029,7 @@ pub fn Root() -> impl IntoView {
         spawn_local(bridge::apply_colors());
         app.on_return();
         app.watch_link();
+        app.watch_arrivals();
         app.watch_shortcuts();
         #[cfg(feature = "samples")]
         crate::samples::stage(app);

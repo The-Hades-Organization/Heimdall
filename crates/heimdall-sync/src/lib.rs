@@ -3,17 +3,22 @@
 //! Runs in the app's own process, without Tauri or Android: the phone comes in
 //! through [`Phone`], so two of them can talk to each other in a test.
 
+mod arrivals;
+mod courier;
 mod hex;
 mod inner;
 mod invitation;
 mod lead;
 mod ledger;
 mod messages;
+mod pack;
 mod pair;
 mod parcel;
 mod plan;
 mod qr;
+mod queue;
 mod reach;
+mod ready;
 mod secure;
 mod serve;
 mod store;
@@ -30,10 +35,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use heimdall_types::{
-    Catalog, Choice, Invitation, LinkState, Parcel, Peer, Plan, Report, Restored,
+    Arrival, Catalog, Choice, Copied, Invitation, LinkState, Parcel, Peer, Plan, Report, Restored,
 };
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
+
+pub use courier::{Courier, Delivered, Visit};
+pub use parcel::clear;
+pub use queue::{Queue, SETTLE};
+pub use ready::Ready;
 
 use inner::{Inner, Limits};
 use serve::Listener;
@@ -45,12 +55,34 @@ pub type Result<T> = std::result::Result<T, String>;
 /// give up earlier, because it knows better what went wrong.
 pub const CALL_LIMIT: Duration = Duration::from_secs(4 * 60);
 
+/// Of what is kept in each folder of [`Ready`], counting each save twice: as it is and
+/// compressed.
+pub const MAX_KEPT: u64 = 128 * 1024 * 1024;
+
 /// What the connection needs from the phone it runs on.
 pub trait Phone: Send + Sync + 'static {
     /// How this phone introduces itself.
     fn name(&self) -> String;
     fn catalog(&self) -> impl Future<Output = Result<Catalog>> + Send;
-    fn stage(&self, save_id: &str) -> impl Future<Output = Result<Parcel>> + Send;
+    /// Copies a save to the outbox. `None` only if the version in place is still `known`,
+    /// by every check that the copy would go through.
+    fn stage(
+        &self,
+        save_id: &str,
+        known: Option<&str>,
+    ) -> impl Future<Output = Result<Option<Parcel>>> + Send;
+    /// The same, of a save about to be replaced. Failing only makes the copy slower, so
+    /// the person does not hear of it.
+    fn stage_base(
+        &self,
+        save_id: &str,
+        known: Option<&str>,
+    ) -> impl Future<Output = Result<Option<Parcel>>> + Send {
+        self.stage(save_id, known)
+    }
+    /// Whether a received parcel is a whole `save_id`, before it gets anywhere near the
+    /// games. A format that Heimdall does not know is no reason to refuse it.
+    fn check(&self, save_id: &str, parcel_id: &str) -> impl Future<Output = Result<()>> + Send;
     /// Refused if the parcel carries a save other than `save_id`.
     fn install(
         &self,
@@ -65,6 +97,8 @@ pub trait Phone: Send + Sync + 'static {
     /// Addresses of this phone that the other one may reach.
     fn addresses(&self) -> impl Future<Output = Result<Vec<std::net::IpAddr>>> + Send;
     fn show(&self, state: LinkState);
+    /// The other phone left a version here: see [`Link::arrivals`].
+    fn arrived(&self) {}
 }
 
 /// Folders of the app. The parcels are shared with the privileged process.
@@ -73,6 +107,10 @@ pub struct Folders {
     pub private: PathBuf,
     pub outbox: PathBuf,
     pub inbox: PathBuf,
+    /// Private too: see [`Ready`].
+    pub ready: PathBuf,
+    /// Private: versions left by the other phone.
+    pub arrived: PathBuf,
 }
 
 /// Everything but [`Link::open`] must be called inside a Tokio runtime.
@@ -171,6 +209,20 @@ impl<P: Phone> Link<P> {
         self.inner.sync(plan_id, choices).await
     }
 
+    /// Versions that the other phone left here, for the person to decide.
+    pub async fn arrivals(&self) -> Result<Vec<Arrival>> {
+        self.inner.arrivals().await
+    }
+
+    /// Puts one in place. Only for when the person asks.
+    pub async fn use_arrival(&self, arrival: &Arrival) -> Result<Copied> {
+        self.inner.use_arrival(arrival).await
+    }
+
+    pub fn drop_arrival(&self, save_id: &str, fingerprint: &str) -> Result<()> {
+        self.inner.drop_arrival(save_id, fingerprint)
+    }
+
     async fn listen(&self) -> Result<u16> {
         let mut listener = self.listener.lock().await;
         if let Some(running) = listener.as_ref().filter(|running| running.is_running()) {
@@ -182,6 +234,14 @@ impl<P: Phone> Link<P> {
         *listener = Some(started);
         Ok(port)
     }
+}
+
+/// Whether the phone with this private folder has a pair, without opening the connection.
+pub fn is_paired(private: &Path) -> bool {
+    private.is_dir()
+        && store::Store::open(private.to_owned())
+            .and_then(|store| store.paired())
+            .is_ok_and(|paired| paired.is_some())
 }
 
 /// Where the parcel `id` lives. `None` if `id` is not a plain name.

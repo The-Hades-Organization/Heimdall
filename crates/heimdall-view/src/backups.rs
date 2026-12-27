@@ -1,11 +1,10 @@
 //! Arranges the backups by game and, within each game, by the day of the copy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use heimdall_types::{Backup, Game, Save, Snapshot};
+use heimdall_types::{Backup, FolderState, Game, Save, Snapshot};
 
-use super::find_save;
-use crate::text::{self, Moment};
+use crate::text::{self, Current, Moment};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameGroup {
@@ -26,7 +25,8 @@ pub struct Day {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub backup: Backup,
-    /// The current name of the save, with its kind when another one has the same name.
+    /// The current name of the save, with what tells it apart from others with the same
+    /// name: the kind and, if that is not enough, the file.
     pub title: String,
 }
 
@@ -73,27 +73,39 @@ fn titled(backups: Vec<&Backup>, snapshot: Option<&Snapshot>) -> Vec<Row> {
                 .unwrap_or(&backup.save)
         });
     }
-    let mut seen = BTreeSet::new();
-    let repeated: BTreeSet<&str> = saves
-        .values()
-        .map(|save| save.name.as_str())
-        .filter(|name| !seen.insert(*name))
+    let is_repeated = |save: &Save, by_kind: bool| {
+        let mut others = saves.values().filter(|other| other.id != save.id);
+        others.any(|other| other.name == save.name && (!by_kind || other.kind == save.kind))
+    };
+    let titles: BTreeMap<&str, String> = saves
+        .iter()
+        .map(|(id, save)| {
+            let mut title = save.name.clone();
+            if is_repeated(save, false) {
+                title = format!("{title}, {}", text::kind_label(save.kind));
+            }
+            if is_repeated(save, true) {
+                title = format!("{title} ({})", file_name(id));
+            }
+            (*id, title)
+        })
         .collect();
     backups
         .into_iter()
-        .map(|backup| {
-            let save = saves[backup.save.id.as_str()];
-            let title = if repeated.contains(save.name.as_str()) {
-                format!("{}, {}", save.name, text::kind_label(save.kind))
-            } else {
-                save.name.clone()
-            };
-            Row {
-                backup: backup.clone(),
-                title,
-            }
+        .map(|backup| Row {
+            backup: backup.clone(),
+            title: titles[backup.save.id.as_str()].clone(),
         })
         .collect()
+}
+
+/// Of the file or folder that the id ends with, without the extension of Terraria.
+fn file_name(id: &str) -> &str {
+    let name = id.rsplit('/').next().unwrap_or(id);
+    [".plr", ".wld"]
+        .into_iter()
+        .find_map(|extension| name.strip_suffix(extension))
+        .unwrap_or(name)
 }
 
 /// `rows` come with the newest first, so the copies without a date are the last.
@@ -124,9 +136,36 @@ pub fn newest_of<'a>(backups: &'a [Backup], save_id: &str) -> Option<&'a Backup>
         .max_by_key(|backup| backup.created_at)
 }
 
+pub fn find_save<'a>(snapshot: &'a Snapshot, id: &str) -> Option<&'a Save> {
+    snapshot
+        .games
+        .iter()
+        .flat_map(|game| &game.saves)
+        .find(|save| save.id == id)
+}
+
+/// Whether there is a version on the phone for the restore to replace.
+pub fn current(save: &Save, snapshot: Option<&Snapshot>, up_to_date: bool) -> Current {
+    let Some(snapshot) = snapshot else {
+        return Current::Unknown;
+    };
+    if find_save(snapshot, &save.id).is_some() {
+        return Current::Present;
+    }
+    let folder_failed = snapshot
+        .games
+        .iter()
+        .any(|game| game.game == save.game && game.folder == FolderState::Failed);
+    if up_to_date && !folder_failed {
+        Current::Gone
+    } else {
+        Current::Unknown
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{FolderState, GameSaves, SaveKind};
+    use heimdall_types::{GameSaves, SaveKind};
 
     use super::*;
 
@@ -358,6 +397,44 @@ mod tests {
     }
 
     #[test]
+    fn the_same_name_and_kind_carry_the_file() {
+        let backups = [
+            backup(
+                "4",
+                4,
+                save(Game::Terraria, "terraria/Players/Ana.plr", "Ana"),
+            ),
+            backup(
+                "3",
+                3,
+                save(Game::Terraria, "terraria/Players/Ana_2.plr", "Ana"),
+            ),
+            backup("2", 2, save(Game::Terraria, "w1", "Ana")),
+            backup(
+                "1",
+                1,
+                save(Game::Terraria, "terraria/Players/Bia.plr", "Bia"),
+            ),
+        ];
+        let titles: Vec<_> = groups(&backups, None, clock(0))
+            .into_iter()
+            .flat_map(|group| group.days)
+            .flat_map(|day| day.rows)
+            .map(|row| row.title)
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "Ana, personagem (Ana)",
+                "Ana, personagem (Ana_2)",
+                "Ana, mundo",
+                "Bia",
+            ]
+        );
+        assert_eq!(file_name("stardew/Saves/Ana_123"), "Ana_123");
+    }
+
+    #[test]
     fn who_comes_from_a_save_lands_on_its_newest_backup() {
         let backups = [
             backup("other", 9, save(Game::Terraria, "c2", "Bia")),
@@ -367,5 +444,55 @@ mod tests {
         ];
         assert_eq!(newest_of(&backups, "c1").unwrap().id, "new");
         assert_eq!(newest_of(&backups, "gone"), None);
+    }
+}
+
+#[cfg(test)]
+mod current_tests {
+    use heimdall_types::{GameSaves, SaveKind};
+
+    use super::*;
+
+    fn save(id: &str, name: &str) -> Save {
+        Save {
+            id: id.into(),
+            game: Game::Terraria,
+            kind: if id.starts_with('w') {
+                SaveKind::World
+            } else {
+                SaveKind::Character
+            },
+            name: name.into(),
+            saved_at: 1,
+            size: 1,
+            details: None,
+            warning: None,
+        }
+    }
+
+    fn snapshot(folder: FolderState, saves: Vec<Save>) -> Snapshot {
+        Snapshot {
+            taken_at: 1,
+            games: vec![GameSaves {
+                game: Game::Terraria,
+                folder,
+                interrupted: false,
+                interrupted_saves: Vec::new(),
+                saves,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_save_counts_as_gone_only_after_a_good_read() {
+        let missing = save("c1", "Ana");
+        let read = snapshot(FolderState::Read, vec![]);
+        let failed = snapshot(FolderState::Failed, vec![]);
+        let present = snapshot(FolderState::Read, vec![missing.clone()]);
+        assert_eq!(current(&missing, Some(&read), true), Current::Gone);
+        assert_eq!(current(&missing, Some(&read), false), Current::Unknown);
+        assert_eq!(current(&missing, Some(&failed), true), Current::Unknown);
+        assert_eq!(current(&missing, None, true), Current::Unknown);
+        assert_eq!(current(&missing, Some(&present), false), Current::Present);
     }
 }

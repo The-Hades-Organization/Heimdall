@@ -40,7 +40,6 @@ impl Default for Presence {
 }
 
 impl Presence {
-    #[cfg(any(mobile, test))]
     pub fn set_on_screen(&self, on_screen: bool) {
         self.0.send_modify(|state| state.on_screen = on_screen);
     }

@@ -112,6 +112,10 @@ impl Phone {
             .install(&self.inbox(), save_id, NAME, expected)
     }
 
+    fn check(&self, save_id: &str) -> Result<(), Refusal> {
+        super::super::parcel::check(&self.inbox(), save_id, NAME)
+    }
+
     fn fingerprint(&self, save_id: &str) -> Option<String> {
         transfer::catalog(&self.data)
             .versions
@@ -741,4 +745,79 @@ fn a_folder_that_cannot_be_read_is_not_taken_for_a_missing_one() {
     let catalog = crate::transfer::catalog(&phone.data);
     assert_eq!(catalog.unread, [Game::Terraria]);
     assert_eq!(catalog.complete, []);
+}
+
+/// The contents of the scenarios are of formats that the readers do not know, except for
+/// the ends that tell a whole file from a cut one.
+#[test]
+fn a_received_parcel_is_checked_without_touching_anything() {
+    for scenario in scenarios() {
+        let (phone, sender, expected) = scenario.received("check");
+        let received = phone.files(BOXES);
+        phone.check(scenario.save_id).unwrap();
+        assert_eq!(phone.files(BOXES), received);
+
+        let other = if scenario.save_id == WORLD {
+            FARM
+        } else {
+            WORLD
+        };
+        assert!(matches!(phone.check(other), Err(Refusal::OtherSave)));
+
+        // Another content of the same size, and then a file cut short.
+        let main = phone.inbox().join(NAME).join("0");
+        let content = fs::read(&main).unwrap();
+        let mut touched = content.clone();
+        touched[0] ^= 1;
+        for damaged in [&touched[..], &content[1..], b""] {
+            fs::write(&main, damaged).unwrap();
+            let refusal = phone.check(scenario.save_id).unwrap_err();
+            assert!(refusal.keeps_the_save(), "{refusal:?}");
+        }
+        fs::remove_file(&main).unwrap();
+        assert!(phone.check(scenario.save_id).is_err());
+
+        assert_eq!(phone.files(scenario.folder), scenario.old);
+        assert_eq!(phone.fingerprint(scenario.save_id), expected);
+        scenario.sync_again(&sender, &phone, scenario.name);
+    }
+}
+
+/// Every hash in it is right: only reading it tells.
+#[test]
+fn a_parcel_that_matches_and_does_not_open_is_refused() {
+    let sender = Phone::new("check-cut-sender");
+    sender.write(&format!("{FARMS}/Sun_1/Sun_1"), "<SaveGame>");
+    sender.write(&format!("{FARMS}/Sun_1/SaveGameInfo"), &farm_info("x"));
+    let id = sender.create(FARM);
+    let phone = Phone::new("check-cut");
+    phone.carry(&sender.store.join(id));
+    assert!(matches!(phone.check(FARM), Err(Refusal::DamagedParcel)));
+}
+
+#[test]
+fn a_version_is_still_there_only_by_the_rules_of_a_new_copy() {
+    for scenario in scenarios().into_iter().filter(|s| !s.old.is_empty()) {
+        let phone = Phone::new(&format!("parcel-still-{}", scenario.name));
+        scenario.put(&phone, &scenario.old);
+        let known = phone.stage(scenario.save_id).unwrap().fingerprint;
+        let vault = phone.vault(&never_fails);
+        let is_still = || vault.is_still(scenario.save_id, &known);
+        assert!(is_still().unwrap());
+
+        let package = crate::saves::location::Location::parse(scenario.save_id)
+            .unwrap()
+            .game()
+            .package();
+        phone.process(20, package);
+        assert!(matches!(
+            is_still(),
+            Err(Refusal::Failed(Failure::GameOpen(_)))
+        ));
+        fs::remove_dir_all(phone.root.join("proc/20")).unwrap();
+        assert!(is_still().unwrap());
+
+        scenario.put(&phone, &scenario.new);
+        assert!(!is_still().unwrap(), "{}", scenario.name);
+    }
 }

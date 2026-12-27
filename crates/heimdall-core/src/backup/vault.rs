@@ -653,7 +653,7 @@ pub fn find_copy(
     }))
 }
 
-fn verify(source: &Folder, manifest: &Manifest) -> Result<()> {
+pub fn verify(source: &Folder, manifest: &Manifest) -> Result<()> {
     for (index, file) in manifest.files.iter().enumerate() {
         let is_whole = source
             .file(index.to_string().as_bytes())

@@ -18,7 +18,7 @@ use heimdall_core::backup::Unadopted;
 pub use heimdall_core::log;
 use heimdall_core::{backup, closing, saves, transfer};
 use heimdall_types::{
-    Backups, Catalog, Game, Parcel, Reply, Request, RestoreFailure, Restored, Snapshot,
+    Backups, Catalog, Game, Parcel, Reply, Request, RestoreFailure, Restored, Snapshot, Survey,
 };
 use serde::Serialize;
 
@@ -42,6 +42,7 @@ pub struct Phone {
     store: PathBuf,
     inbox: PathBuf,
     outbox: PathBuf,
+    ahead: PathBuf,
     lock: String,
     lock_patience: Duration,
     /// Where earlier versions kept the backups.
@@ -60,6 +61,7 @@ impl Phone {
             store: backup::STORE.into(),
             inbox: transfer::INBOX.into(),
             outbox: transfer::OUTBOX.into(),
+            ahead: transfer::AHEAD.into(),
             lock: RESTORE_LOCK.into(),
             lock_patience: LOCK_PATIENCE,
             old_store: backup::OLD_STORE.into(),
@@ -76,6 +78,7 @@ impl Phone {
             store: folder.join("backups"),
             inbox: folder.join("inbox"),
             outbox: folder.join("outbox"),
+            ahead: folder.join("ahead"),
             lock: format!("heimdall-test-{name}"),
             lock_patience: LOCK_PAUSE * 10,
             old_store: folder.join("old"),
@@ -185,6 +188,10 @@ const INVALID_ID: &str = "Este backup não foi encontrado. Nada foi alterado. \
      Atualize a lista e escolha de novo.";
 const ALREADY_RUNNING: &str = "Outra cópia ou restauração ainda está em andamento. \
      Espere ela terminar e tente de novo.";
+const PREPARING: &str = "O Heimdall está preparando um save em segundo plano. Nada foi \
+     alterado. Espere um minuto e tente de novo.";
+/// Only for the log: nobody is waiting.
+const LEFT_HALFWAY: &str = "Uma restauração ficou pela metade.";
 const LOCK_FAILED: &str = "O Heimdall não conseguiu começar. \
      Tente de novo; se continuar, reinicie o celular.";
 
@@ -204,6 +211,11 @@ pub fn answer(phone: &Phone, argument: &[u8]) -> String {
         Request::Accept { save_id } => reply(&ACCEPT, || accept(phone, &save_id).into()),
         Request::Catalog => reply(&CATALOG, || catalog(phone).into()),
         Request::Stage { save_id } => reply(&STAGE, || stage(phone, &save_id).into()),
+        Request::StageUnless { save_id, known } => {
+            reply(&STAGE, || stage_unless(phone, &save_id, &known).into())
+        }
+        Request::Survey => reply(&CATALOG, || Reply::Ok(survey(phone))),
+        Request::Prepare { save_id } => reply(&STAGE, || prepare(phone, &save_id).into()),
         Request::Install {
             save_id,
             parcel_id,
@@ -233,7 +245,7 @@ fn read(phone: &Phone) -> Snapshot {
     let interrupted = match recover(phone, Duration::ZERO) {
         Ok(recovered) => recovered.interrupted,
         // One may be under way.
-        Err(Skipped::Refused(Refused::Taken)) => Vec::new(),
+        Err(Skipped::Refused(Refused::Taken | Refused::TakenAhead)) => Vec::new(),
         Err(Skipped::Refused(Refused::Failed) | Skipped::Panicked) => {
             backup::unsettled(&phone.saves, &[&phone.store, &phone.old_store])
         }
@@ -293,6 +305,26 @@ fn settled_catalog(phone: &Phone) -> Catalog {
 }
 
 fn stage(phone: &Phone, id: &str) -> Result<Parcel, RestoreFailure> {
+    once_settled(phone, id, || {
+        transfer::stage(&phone.saves, &phone.outbox, id)
+    })
+}
+
+fn stage_unless(phone: &Phone, id: &str, known: &str) -> Result<Option<Parcel>, RestoreFailure> {
+    once_settled(phone, id, || {
+        if transfer::is_still(&phone.saves, id, known)? {
+            return Ok(None);
+        }
+        transfer::stage(&phone.saves, &phone.outbox, id).map(Some)
+    })
+}
+
+/// To read one save for the other phone, alone with it and with nothing left halfway.
+fn once_settled<T>(
+    phone: &Phone,
+    id: &str,
+    work: impl FnOnce() -> Result<T, RestoreFailure>,
+) -> Result<T, RestoreFailure> {
     if !is_plausible(id) {
         return Err(RestoreFailure::Unchanged(INVALID_SAVE.into()));
     }
@@ -301,12 +333,48 @@ fn stage(phone: &Phone, id: &str) -> Result<Parcel, RestoreFailure> {
             .adopt()
             .map_err(|unadopted| RestoreFailure::Unchanged(unadopted.reason))?;
         backup::settle(&phone.saves, &phone.store, id)?;
-        transfer::stage(&phone.saves, &phone.outbox, id)
+        work()
     })
-    .map_err(|refused| match refused {
-        Refused::Taken => RestoreFailure::Unchanged(ALREADY_RUNNING.into()),
-        Refused::Failed => RestoreFailure::Unchanged(LOCK_FAILED.into()),
-    })?
+    .map_err(Refused::into_unchanged)?
+}
+
+/// Takes no lock, so that it never holds back what a person asked for.
+fn survey(phone: &Phone) -> Survey {
+    let mut busy = unsettled(phone);
+    busy.extend(transfer::open_games());
+    busy.sort_unstable();
+    busy.dedup();
+    Survey {
+        catalog: settled_catalog(phone),
+        busy,
+    }
+}
+
+/// Finishing or undoing a restore changes a save, which is not for work that nobody asked
+/// for. In doubt, a game is here.
+fn unsettled(phone: &Phone) -> Vec<Game> {
+    backup::unsettled(&phone.saves, &[&phone.store, &phone.old_store])
+}
+
+fn prepare(phone: &Phone, id: &str) -> Result<Parcel, RestoreFailure> {
+    if !is_plausible(id) {
+        return Err(RestoreFailure::Unchanged(INVALID_SAVE.into()));
+    }
+    let refuse_unsettled = || match unsettled(phone).is_empty() {
+        true => Ok(()),
+        false => Err(RestoreFailure::Unchanged(LEFT_HALFWAY.into())),
+    };
+    // Before taking the lock too, which would hide from the person what is halfway.
+    refuse_unsettled()?;
+    alone(&phone.lock, Duration::ZERO, || {
+        refuse_unsettled()?;
+        // Held inside the other, it tells whoever finds that one taken what is going on.
+        alone(&ahead_lock(&phone.lock), Duration::ZERO, || {
+            transfer::stage(&phone.saves, &phone.ahead, id)
+        })
+        .map_err(Refused::into_unchanged)?
+    })
+    .map_err(Refused::into_unchanged)?
 }
 
 fn install(
@@ -385,6 +453,7 @@ fn recover_first(phone: &Phone, panicked: &str) -> Result<Recovered, String> {
     match recover(phone, phone.lock_patience) {
         Ok(recovered) => Ok(recovered),
         Err(Skipped::Refused(Refused::Taken)) => Err(ALREADY_RUNNING.into()),
+        Err(Skipped::Refused(Refused::TakenAhead)) => Err(PREPARING.into()),
         Err(Skipped::Refused(Refused::Failed)) => Err(LOCK_FAILED.into()),
         Err(Skipped::Panicked) => Err(panicked.into()),
     }
@@ -407,16 +476,27 @@ fn is_plausible(id: &str) -> bool {
 #[derive(Debug, PartialEq)]
 enum Refused {
     Taken,
+    /// By work that nobody is waiting for and that replaces no save.
+    TakenAhead,
     Failed,
 }
 
 impl Refused {
+    /// For work that only reads the saves.
+    fn into_unchanged(self) -> RestoreFailure {
+        RestoreFailure::Unchanged(match self {
+            Self::Taken => ALREADY_RUNNING.into(),
+            Self::TakenAhead => PREPARING.into(),
+            Self::Failed => LOCK_FAILED.into(),
+        })
+    }
+
     /// For work that replaces a save.
     fn into_failure(self) -> RestoreFailure {
         match self {
             // The one under way may be of this same save.
             Self::Taken => RestoreFailure::Unsure(ALREADY_RUNNING.into()),
-            Self::Failed => RestoreFailure::Unchanged(LOCK_FAILED.into()),
+            Self::TakenAhead | Self::Failed => self.into_unchanged(),
         }
     }
 }
@@ -433,7 +513,11 @@ fn alone<T>(lock: &str, patience: Duration, work: impl FnOnce() -> T) -> Result<
             Ok(_held) => return Ok(work()),
             Err(error) if error.kind() == ErrorKind::AddrInUse => {
                 if Instant::now() >= deadline {
-                    return Err(Refused::Taken);
+                    return Err(if is_held(&ahead_lock(lock)) {
+                        Refused::TakenAhead
+                    } else {
+                        Refused::Taken
+                    });
                 }
                 sleep(LOCK_PAUSE);
             }
@@ -443,6 +527,16 @@ fn alone<T>(lock: &str, patience: Duration, work: impl FnOnce() -> T) -> Result<
             }
         }
     }
+}
+
+fn ahead_lock(lock: &str) -> String {
+    format!("{lock}-ahead")
+}
+
+fn is_held(lock: &str) -> bool {
+    let held =
+        SocketAddr::from_abstract_name(lock).and_then(|address| UnixListener::bind_addr(&address));
+    held.is_err_and(|error| error.kind() == ErrorKind::AddrInUse)
 }
 
 fn reply<T: Serialize>(
@@ -809,6 +903,103 @@ mod tests {
         assert!(!read(&phone.1).games[1].interrupted);
         assert_eq!(std::fs::read(players.join("ada.plr")).unwrap(), b"x");
         assert_eq!(backup::list(&phone.1.store).unwrap().backups.len(), 1);
+    }
+
+    const WORLD: &str = "terraria/Worlds/earth.wld";
+
+    impl TestPhone {
+        fn with_a_world(test: &str) -> (Self, PathBuf) {
+            let phone = Self::new(test);
+            let world = phone.game_folder("Worlds").join("earth.wld");
+            std::fs::write(&world, "first").unwrap();
+            (phone, world)
+        }
+
+        fn parcels(&self, folder: &Path) -> usize {
+            std::fs::read_dir(folder).map_or(0, Iterator::count)
+        }
+    }
+
+    fn known(phone: &Phone) -> String {
+        let versions = survey(phone).catalog.versions;
+        versions[0].fingerprint.clone().unwrap()
+    }
+
+    #[test]
+    fn a_version_still_in_place_is_not_copied_again() {
+        let (phone, world) = TestPhone::with_a_world("unless");
+        let one = known(&phone.1);
+        let request = |known: &str| Request::StageUnless {
+            save_id: WORLD.into(),
+            known: known.into(),
+        };
+        let reply = ask::<Option<Parcel>>(&phone.1, &request(&one));
+        assert_eq!(reply, Reply::Ok(None));
+        assert_eq!(phone.parcels(&phone.1.outbox), 0);
+
+        std::fs::write(&world, "second").unwrap();
+        let reply = ask::<Option<Parcel>>(&phone.1, &request(&one));
+        let Reply::Ok(Some(parcel)) = reply else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(parcel.fingerprint, known(&phone.1));
+        assert_ne!(parcel.fingerprint, one);
+
+        std::fs::remove_file(&world).unwrap();
+        let reply = ask::<Option<Parcel>>(&phone.1, &request(&one));
+        assert!(matches!(reply, Reply::Error(_)), "{reply:?}");
+    }
+
+    #[test]
+    fn what_is_made_ahead_leaves_the_outbox_alone() {
+        let (phone, _) = TestPhone::with_a_world("ahead");
+        let staged = stage(&phone.1, WORLD).unwrap();
+        let ahead = prepare(&phone.1, WORLD).unwrap();
+        assert_eq!(ahead.fingerprint, staged.fingerprint);
+        assert!(phone.1.outbox.join(&staged.id).exists());
+        assert!(phone.1.ahead.join(&ahead.id).exists());
+        stage(&phone.1, WORLD).unwrap();
+        assert!(phone.1.ahead.join(&ahead.id).exists());
+    }
+
+    #[test]
+    fn work_ahead_gives_way_to_any_other() {
+        let (phone, _) = TestPhone::with_a_world("gives-way");
+        let refused = alone(&phone.1.lock, Duration::ZERO, || prepare(&phone.1, WORLD));
+        let taken = RestoreFailure::Unchanged(ALREADY_RUNNING.into());
+        assert_eq!(refused.unwrap(), Err(taken));
+        // Looking takes no lock.
+        let seen = alone(&phone.1.lock, Duration::ZERO, || survey(&phone.1)).unwrap();
+        assert_eq!(seen.catalog.versions.len(), 1);
+        assert_eq!(phone.parcels(&phone.1.ahead), 0);
+    }
+
+    #[test]
+    fn a_restore_that_finds_work_ahead_changed_nothing() {
+        let phone = &TestPhone::new("restore-ahead").1;
+        let request = Request::Restore {
+            backup_id: "1".into(),
+        };
+        let refused = alone(&phone.lock, Duration::ZERO, || {
+            alone(&ahead_lock(&phone.lock), Duration::ZERO, || {
+                ask::<Restored>(phone, &request)
+            })
+        });
+        assert_eq!(refused, Ok(Ok(Reply::Error(PREPARING.into()))));
+    }
+
+    #[test]
+    fn work_ahead_never_settles_a_restore() {
+        let (phone, world) = TestPhone::with_a_world("unsettled");
+        for journal in ["{}", STUCK_RESTORE] {
+            std::fs::write(phone.journal(), journal).unwrap();
+            assert_eq!(survey(&phone.1).busy, [Game::Terraria]);
+            let halfway = RestoreFailure::Unchanged(LEFT_HALFWAY.into());
+            assert_eq!(prepare(&phone.1, WORLD), Err(halfway));
+            assert_eq!(std::fs::read_to_string(phone.journal()).unwrap(), journal);
+            assert_eq!(std::fs::read(&world).unwrap(), b"first");
+            assert_eq!(phone.parcels(&phone.1.ahead), 0);
+        }
     }
 
     #[test]

@@ -2,9 +2,8 @@
 
 use heimdall_types::{Action, FolderState, Game, GameSaves, SETUP_STEPS, Save, Snapshot, Status};
 
-use crate::closing::close_label;
 use crate::icons::Icon;
-use crate::text;
+use crate::text::{self, close_label};
 
 pub const NO_STATUS: &str = "O Android não respondeu";
 /// The same place has the same name on every button.

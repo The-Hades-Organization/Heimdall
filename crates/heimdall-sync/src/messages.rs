@@ -46,9 +46,14 @@ pub const NO_SOURCE: &str = "O celular de origem não tem esse save, ou não deu
      Escolha o outro sentido ou compare de novo.";
 pub const TOO_BIG: &str = "Este save é maior do que o Heimdall consegue copiar com segurança. Ele \
      ficou como estava.";
+pub const NO_ROOM: &str = "O outro celular já guarda versões demais à espera de resposta.";
+pub const NOT_NOW: &str = "Não dá para usar esta versão agora. Nada foi alterado.";
+pub const NO_LONGER_HERE: &str = "Esta versão não está mais guardada aqui. Compare os celulares.";
 pub const NO_SPACE: &str = "Falta espaço para receber o save. Libere espaço e sincronize de novo.";
 pub const NOT_RECEIVED: &str = "Não deu para guardar o save recebido. Nada foi alterado. Feche o \
      Heimdall, abra de novo e sincronize.";
+pub const NOT_WHOLE: &str = "O save não chegou inteiro, nem enviado por completo. Nada foi alterado: \
+     o save que já estava no celular continua como era. Sincronize de novo.";
 pub const NOT_SENT: &str = "Não deu para ler a cópia do save na hora de enviar. Nada foi alterado. \
      Sincronize de novo.";
 pub const DIFFERENT: &str = "O save foi copiado, mas não ficou igual ao do outro celular. Pode haver \

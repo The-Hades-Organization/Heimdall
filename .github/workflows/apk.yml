@@ -15,6 +15,7 @@ on:
       - crates/heimdall-types/**
       - crates/heimdall-privileged/**
       - crates/heimdall-sync/**
+      - crates/heimdall-engine/**
       - crates/heimdall-bridge/**
       - src-tauri/**
       - assets/icon/**
@@ -125,6 +126,11 @@ jobs:
           "$build_tools/aapt2" dump xmltree --file AndroidManifest.xml out/heimdall.apk > out/manifest.txt
           (cd out && sha256sum heimdall.apk | tee heimdall.apk.sha256)
 
+      - name: The APK carries the version of the workspace
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          grep -F "versionName='$version'" out/verification.txt
+
       - name: The phone can run the privileged program
         run: |
           grep -E ':extractNativeLibs\(0x[0-9a-f]+\)=true' out/manifest.txt
@@ -138,6 +144,18 @@ jobs:
           awk '$1 == "LOAD" { loads++; if ($NF != "0x4000") bad = 1 }
             / \.symtab / { bad = 1 }
             END { exit bad || !loads }' "$RUNNER_TEMP/elf.txt"
+
+      # Without them, the work with the app closed fails with nobody there to see it.
+      - name: Kotlin and Rust find each other
+        run: |
+          unzip -p out/heimdall.apk 'classes*.dex' > "$RUNNER_TEMP/classes"
+          grep -aq 'Ldev/hades/heimdall/bridge/Native;' "$RUNNER_TEMP/classes"
+          unzip -p out/heimdall.apk lib/arm64-v8a/libheimdall_app_lib.so > "$RUNNER_TEMP/library"
+          "$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" \
+            --dynamic --defined-only "$RUNNER_TEMP/library" > "$RUNNER_TEMP/symbols"
+          for function in isWorthwhile prepare stop; do
+            grep -q " T Java_dev_hades_heimdall_bridge_Native_$function\$" "$RUNNER_TEMP/symbols"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

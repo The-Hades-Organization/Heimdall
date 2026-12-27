@@ -12,13 +12,14 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
+use crate::arrivals::Declined;
 use crate::inner::{Inner, Install};
 use crate::ledger::Record;
 use crate::parcel::{Incoming, Unreceived};
 use crate::secure::{self, Connection, Fault, Purpose, Wire};
 use crate::turns::RemoteTurn;
 use crate::view::{Found, View};
-use crate::wire::{Answer, Ask, Push, check_push, check_records, is_record};
+use crate::wire::{Answer, Ask, Delivery, Push, check_push, check_records, is_record};
 use crate::{Phone, Result, messages};
 
 /// Connections at once, most of which must be strangers.
@@ -190,9 +191,14 @@ impl<P: Phone> Inner<P> {
             .ok_or(Fault::Garbled("introduction"))?;
         let peer = now.peer();
         self.learn(&peer, address);
-        let Ask::Begin = connection.receive().await? else {
-            return Err(Fault::Garbled("ask out of place"));
-        };
+        match connection.receive().await? {
+            Ask::Begin => {}
+            Ask::Deliver(delivery) => {
+                self.receive_deliveries(connection, &peer, delivery).await?;
+                return Ok(None);
+            }
+            _ => return Err(Fault::Garbled("ask out of place")),
+        }
 
         let number = self.turns.arrive();
         let is_senior = paired.key > self.identity.public;
@@ -212,6 +218,30 @@ impl<P: Phone> Inner<P> {
             _showing: Showing(self.clone()),
             turn: Arc::new(turn),
         }))
+    }
+
+    /// Without a turn, as they touch no save: a person syncing meanwhile does not wait.
+    async fn receive_deliveries(
+        self: &Arc<Self>,
+        mut connection: Connection,
+        peer: &Peer,
+        mut delivery: Delivery,
+    ) -> Wire<()> {
+        loop {
+            let taken = self.take_delivery(&mut connection, &peer.id, delivery);
+            let answer = match taken.await? {
+                Ok(()) => Answer::Done,
+                Err(Declined::Later(message)) => Answer::Later(message),
+                Err(Declined::Never(message)) => Answer::Refused(message),
+            };
+            connection.send(&answer).await?;
+            delivery = match connection.receive().await {
+                Ok(Ask::Deliver(next)) => next,
+                Ok(_) => return Err(Fault::Garbled("ask out of place")),
+                Err(Fault::Lost) => return Ok(()),
+                Err(fault) => return Err(fault),
+            };
+        }
     }
 }
 
@@ -257,7 +287,13 @@ impl<P: Phone> Session<P> {
                     }
                     self.give(inner, &view, &save_id, &record).await?
                 }
-                Ok(Ask::Begin | Ask::Ready | Ask::Received { .. }) => {
+                Ok(
+                    Ask::Begin
+                    | Ask::Ready { .. }
+                    | Ask::Again
+                    | Ask::Received { .. }
+                    | Ask::Deliver(_),
+                ) => {
                     return Err(Fault::Garbled("ask out of place"));
                 }
                 Err(Fault::Lost) => return Ok(()),
@@ -277,18 +313,31 @@ impl<P: Phone> Session<P> {
         if view.look_up(&push.save_id) != expected.map_or(Found::Nothing, Found::Exactly) {
             return Ok(Err(messages::CHANGED.into()));
         }
+        let bases = inner.bases(&push.save_id, expected, &push.files).await;
         let incoming = match Incoming::create(&inner.folders.inbox, push.files) {
             Ok(incoming) => incoming,
             Err(message) => return Ok(Err(message)),
         };
-        self.connection.send(&Answer::Ready).await?;
+        let connection = &mut self.connection;
+        let ready = Answer::Ready {
+            bases: bases.infos(),
+        };
+        connection.send(&ready).await?;
+        bases.send_marks(connection).await?;
         let names = (push.save_id.as_str(), push.name.as_str());
-        let received = inner
-            .receive_parcel(&mut self.connection, &incoming, names)
+        let mut received = inner
+            .receive_parcel(connection, &incoming, Some(bases), names)
             .await?;
+        if received == Err(Unreceived::Unverified) {
+            connection.send(&Answer::Again).await?;
+            received = inner
+                .receive_parcel(connection, &incoming, None, names)
+                .await?;
+        }
         match received {
             Ok(()) => {}
             Err(Unreceived::Aborted) => return Ok(Err(messages::NOT_SENT.into())),
+            Err(Unreceived::Unverified) => return Ok(Err(messages::NOT_WHOLE.into())),
             Err(Unreceived::Failed(message)) => return Ok(Err(message)),
         }
         let install = Install {
@@ -296,6 +345,7 @@ impl<P: Phone> Session<P> {
             save_id: push.save_id,
             expected: push.expected,
             record: push.record,
+            is_common: true,
             incoming,
         };
         let installed = inner.install(install, self.turn.clone()).await;
@@ -320,28 +370,36 @@ impl<P: Phone> Session<P> {
         let Some(version) = version else {
             return Ok(Err(messages::CHANGED.into()));
         };
-        let outgoing = match inner.stage(save_id, &record.fingerprint).await {
+        let outgoing = match inner.prepare(save_id, &record.fingerprint).await {
             Ok(outgoing) => outgoing,
             Err(message) => return Ok(Err(message)),
         };
         let files = outgoing.infos();
         self.connection.send(&Answer::Offer { files }).await?;
-        match self.connection.receive().await? {
-            Ask::Ready => {
-                let names = (save_id, version.save.name.as_str());
-                // The other phone hears about a failure and tells the person.
-                if let Err(message) = inner
-                    .send_parcel(&mut self.connection, outgoing, names)
-                    .await?
-                {
-                    eprintln!("{save_id}: {message}");
-                }
-            }
+        let connection = &mut self.connection;
+        // It may copy the version it has first.
+        let patience = inner.limits.patience();
+        let bases = match connection.receive_within(patience).await? {
+            Ask::Ready { bases } => bases,
             Ask::Received { installed: false } => return Ok(Ok(())),
             _ => return Err(Fault::Garbled("ask out of place")),
+        };
+        let names = (save_id, version.save.name.as_str());
+        let mut sent = inner
+            .send_parcel(connection, &outgoing, Some(&bases), names)
+            .await?;
+        let mut ask = connection.receive_within(patience).await?;
+        if matches!(ask, Ask::Again) {
+            sent = inner
+                .send_parcel(connection, &outgoing, None, names)
+                .await?;
+            ask = connection.receive_within(patience).await?;
         }
-        let patience = inner.limits.patience();
-        match self.connection.receive_within(patience).await? {
+        // The other phone hears about a failure and tells the person.
+        if let Err(message) = sent {
+            eprintln!("{save_id}: {message}");
+        }
+        match ask {
             Ask::Received { installed } => {
                 if installed {
                     inner.record(&self.peer.id, save_id, record);

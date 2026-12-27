@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "frontend", "src-tauri"]
 
 [workspace.package]
-version = "1.2.1"
+version = "1.5.0"
 edition = "2024"
 license = "MIT"
 publish = false
@@ -12,6 +12,8 @@ publish = false
 heimdall-types = { path = "crates/heimdall-types" }
 heimdall-core = { path = "crates/heimdall-core" }
 heimdall-sync = { path = "crates/heimdall-sync" }
+heimdall-engine = { path = "crates/heimdall-engine" }
+heimdall-view = { path = "crates/heimdall-view" }
 heimdall-adb = { path = "crates/heimdall-adb" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -26,6 +28,10 @@ incremental = false
 
 # Tests generate RSA keys, which takes seconds without optimization.
 [profile.dev.package.num-bigint-dig]
+opt-level = 3
+
+# Tests compress megabytes.
+[profile.dev.package.miniz_oxide]
 opt-level = 3
 
 [profile.release]

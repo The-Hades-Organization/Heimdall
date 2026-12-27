@@ -37,6 +37,15 @@ pub struct Parcel {
     pub size: u64,
 }
 
+/// The saves as they are, for work with nobody waiting for it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Survey {
+    pub catalog: Catalog,
+    /// Games to stay away from: open, maybe open, or with a restore left halfway.
+    pub busy: Vec<Game>,
+}
+
 /// The other phone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,6 +136,22 @@ pub struct Plan {
     #[serde(default)]
     pub unread_there: Vec<Game>,
 }
+
+/// A version that the other phone left on this one, for the person to decide.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Arrival {
+    /// What arrived is `there`. The verdict is to receive it, a question, or why it
+    /// cannot be used now.
+    pub comparison: Comparison,
+    /// Of what arrived.
+    pub fingerprint: String,
+    /// Of what this phone had when compared.
+    pub expected: Option<String>,
+}
+
+/// Name of the Tauri event that says that there is a new [`Arrival`].
+pub const ARRIVAL_EVENT: &str = "arrival";
 
 /// The answer to one `Verdict::Ask`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

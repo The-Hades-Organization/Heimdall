@@ -1,23 +1,24 @@
 //! What the listening and the leading sides share.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use heimdall_types::{Catalog, Direction, LinkState, Peer};
+use heimdall_types::{Catalog, Direction, LinkState, Parcel, Peer};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
 use crate::invitation::Invitations;
 use crate::lead::Planned;
 use crate::ledger::{Ledger, Record, Records};
-use crate::parcel::{Incoming, Outgoing};
+use crate::parcel::{Bases, Incoming, Outgoing, Staged, Unreceived, in_background};
+use crate::ready::Ready;
 use crate::secure::{Connection, Wire};
 use crate::store::{Identity, Paired, Store, id_of};
 use crate::turns::Turns;
 use crate::view::{Found, View};
-use crate::wire::{Hello, VERSION, clean_name};
+use crate::wire::{Base, FileInfo, Hello, VERSION, clean_name};
 use crate::{CALL_LIMIT, Folders, Phone, Result, messages, qr};
 
 /// Addresses remembered for the paired phone.
@@ -35,6 +36,10 @@ pub struct Limits {
     pub reply: Duration,
     /// For one call to the privileged process, which may copy a whole save.
     pub work: Duration,
+    /// For this process to read a received save as a whole.
+    pub check: Duration,
+    /// For everything that a version left here takes to come.
+    pub delivery: Duration,
     /// For a sync that is already going on.
     pub turn: Duration,
 }
@@ -47,22 +52,33 @@ impl Default for Limits {
             connect: Duration::from_secs(5),
             reply: Duration::from_secs(20),
             work: CALL_LIMIT,
+            check: Duration::from_secs(60),
+            delivery: Duration::from_secs(3 * 60),
             turn: Duration::from_secs(2 * 60),
         }
     }
 }
 
 impl Limits {
-    /// For the other phone to do its part of a copy: an install, the check
-    /// after it, and the answer.
+    /// For the other phone to do its part of a copy: the check of what arrived, an
+    /// install, the reading after it, and the answer.
     pub fn patience(&self) -> Duration {
-        2 * self.work + self.reply
+        self.check + 2 * self.work + self.reply
     }
 }
 
 pub struct Inner<P> {
     pub phone: P,
     pub folders: Folders,
+    ready: Ready,
+    /// What the other phone left here. See [`crate::arrivals`].
+    pub arrived: Ready,
+    /// Held for as long as a version takes to come.
+    pub receiving: Arc<tokio::sync::Mutex<()>>,
+    /// Held to read or change the list of what waits, never while waiting for anyone.
+    pub waiting: Mutex<()>,
+    /// Counts the changes of pair.
+    pub pairings: AtomicU64,
     pub limits: Limits,
     pub identity: Identity,
     pub store: Store,
@@ -101,6 +117,9 @@ pub struct Install {
     pub save_id: String,
     pub expected: Option<String>,
     pub record: Record,
+    /// Whether it is fair to say that both phones had this version, and that whatever
+    /// the other one has now came after it.
+    pub is_common: bool,
     pub incoming: Incoming,
 }
 
@@ -126,6 +145,11 @@ impl<P: Phone> Inner<P> {
             paired: Mutex::new(store.paired()?),
             ledger: Mutex::new(Ledger::open(&store)?),
             is_serving: Mutex::default(),
+            ready: Ready::new(folders.ready.clone()),
+            arrived: Ready::lasting(folders.arrived.clone()),
+            receiving: Arc::default(),
+            waiting: Mutex::default(),
+            pairings: AtomicU64::new(0),
             folders,
             store,
         })
@@ -139,7 +163,10 @@ impl<P: Phone> Inner<P> {
         let mut paired = lock(&self.paired);
         self.store.save_paired(new.as_ref())?;
         *paired = new;
+        drop(paired);
+        self.pairings.fetch_add(1, Ordering::Relaxed);
         *lock(&self.plan) = None;
+        self.forget_arrivals();
         Ok(())
     }
 
@@ -238,14 +265,62 @@ impl<P: Phone> Inner<P> {
         }
     }
 
-    /// Copies a save to the outbox, if it is still the one with `fingerprint`.
-    pub async fn stage(&self, save_id: &str, fingerprint: &str) -> Result<Outgoing> {
-        let parcel = timeout(self.limits.work, self.phone.stage(save_id))
+    /// Copies a save to the outbox and gets it ready to go, if it is still the one with
+    /// `fingerprint`.
+    pub async fn prepare(&self, save_id: &str, fingerprint: &str) -> Result<Outgoing> {
+        let ahead = self.made_ahead(save_id, fingerprint).await;
+        let known = ahead.is_some().then_some(fingerprint);
+        let copy = self.phone.stage(save_id, known);
+        Outgoing::prepare(self.stage(save_id, fingerprint, ahead, copy).await?).await
+    }
+
+    /// The version in place, for the other phone to send only what changed. Asks the
+    /// privileged process for a copy, so only when that can make a difference: without
+    /// it, the save still comes, compressed.
+    pub async fn bases(&self, save_id: &str, expected: Option<&str>, files: &[FileInfo]) -> Bases {
+        let Some(fingerprint) = expected.filter(|_| Bases::pay_off(files)) else {
+            return Bases::default();
+        };
+        let ahead = self.made_ahead(save_id, fingerprint).await;
+        let known = ahead.is_some().then_some(fingerprint);
+        let copy = self.phone.stage_base(save_id, known);
+        let bases = match self.stage(save_id, fingerprint, ahead, copy).await {
+            Ok(staged) => Bases::of(staged, files).await,
+            Err(message) => Err(message),
+        };
+        bases.unwrap_or_else(|message| {
+            eprintln!("{save_id}: no base for a delta: {message}");
+            Bases::default()
+        })
+    }
+
+    async fn made_ahead(&self, save_id: &str, fingerprint: &str) -> Option<Staged> {
+        let ready = self.ready.clone();
+        let (save_id, fingerprint) = (save_id.to_owned(), fingerprint.to_owned());
+        let find = move || Ok(ready.find(&save_id, &fingerprint));
+        in_background(find).await.ok()?.map(Staged::made_ahead)
+    }
+
+    /// `ahead` is only good if the phone, asked for a copy, says that it would be the same.
+    async fn stage(
+        &self,
+        save_id: &str,
+        fingerprint: &str,
+        ahead: Option<Staged>,
+        copy: impl Future<Output = Result<Option<Parcel>>>,
+    ) -> Result<Staged> {
+        let parcel = timeout(self.limits.work, copy)
             .await
             .unwrap_or_else(|_| Err(messages::TOO_SLOW.into()))?;
-        let outgoing = Outgoing::open(&self.folders.outbox, &parcel.id).await?;
+        let Some(parcel) = parcel else {
+            return ahead.ok_or_else(|| messages::NOT_SENT.into());
+        };
+        if ahead.is_some() {
+            self.ready.forget(save_id);
+        }
+        let staged = Staged::open(&self.folders.outbox, &parcel.id).await?;
         if parcel.fingerprint == fingerprint {
-            Ok(outgoing)
+            Ok(staged)
         } else {
             Err(messages::CHANGED.into())
         }
@@ -276,11 +351,12 @@ impl<P: Phone> Inner<P> {
             save_id,
             expected,
             record,
+            is_common,
             incoming,
         } = install;
         let installing = Records::from([(save_id.clone(), record.clone())]);
         if let Err(message) = self.with_ledger(&peer, |ledger, store| {
-            ledger.expect(store, &peer, &installing)
+            ledger.expect(store, &peer, &installing, is_common)
         }) {
             return Installed::failed(message);
         }
@@ -365,25 +441,47 @@ impl<P: Phone> Inner<P> {
         }
     }
 
+    /// The error `Unverified` is for asking for all of it again. Without `bases`, it
+    /// already is the second time, and has to come as it is.
     pub async fn receive_parcel(
         &self,
         connection: &mut Connection,
         incoming: &Incoming,
+        bases: Option<Bases>,
         (save_id, name): (&str, &str),
-    ) -> Wire<std::result::Result<(), crate::parcel::Unreceived>> {
+    ) -> Wire<std::result::Result<(), Unreceived>> {
+        let may_ask_again = bases.is_some();
         let progress = self.progress(save_id, name, Direction::Receive, incoming.total());
-        incoming.receive(connection, progress).await
+        let received = incoming.receive(connection, bases, progress).await?;
+        if received.is_err() {
+            return Ok(received);
+        }
+        let Ok(checked) = timeout(self.limits.check, self.phone.check(save_id, &incoming.id)).await
+        else {
+            return Ok(Err(Unreceived::Failed(messages::TOO_SLOW.into())));
+        };
+        Ok(checked.map_err(|message| {
+            // Every file is the one announced, so most likely it is like this on the other
+            // phone too. The save is worth being sure of it.
+            if may_ask_again {
+                eprintln!("{save_id} does not look whole, asking for all of it: {message}");
+                Unreceived::Unverified
+            } else {
+                Unreceived::Failed(message)
+            }
+        }))
     }
 
+    /// Without `bases`, everything goes as it is.
     pub async fn send_parcel(
         &self,
         connection: &mut Connection,
-        outgoing: Outgoing,
+        outgoing: &Outgoing,
+        bases: Option<&[Base]>,
         (save_id, name): (&str, &str),
     ) -> Wire<Result<()>> {
-        let total = outgoing.infos().iter().map(|file| file.size).sum();
-        let progress = self.progress(save_id, name, Direction::Send, total);
-        outgoing.send(connection, progress).await
+        let progress = self.progress(save_id, name, Direction::Send, outgoing.total());
+        outgoing.send(connection, bases, progress).await
     }
 }
 

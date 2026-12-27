@@ -1,10 +1,13 @@
 //! Whole phones talking over the loopback, with only Android and the saves
 //! replaced.
 
+mod arrivals;
 mod cuts;
 mod hostile;
+mod packing;
 mod pairing;
 mod phone;
+mod ready;
 mod syncing;
 
 use heimdall_types::{Comparison, Plan, Verdict};
@@ -33,6 +36,18 @@ fn verdict(plan: &Plan) -> Verdict {
         panic!("one save expected: {plan:?}");
     };
     *verdict
+}
+
+/// Letters without a pattern, always the same for the same `seed`.
+pub fn noise(seed: u64, length: usize) -> Vec<u8> {
+    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        b'a' + ((state >> 32) % 26) as u8
+    };
+    (0..length).map(|_| next()).collect()
 }
 
 fn limits() -> Limits {

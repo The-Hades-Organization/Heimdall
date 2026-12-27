@@ -108,6 +108,10 @@ Listas segmentadas: 20dp por fora, 4dp entre itens, 2dp de vão. Painel com 32dp
 | Parear | `ButtonGroup` conectado, QR sempre preto no branco |
 | Preparo | barra com um trecho por etapa (Opções do desenvolvedor, Depuração por Wi-Fi, Parear com código) e lista de passos; só o atual abre e tem botão. Esperando o código, a etapa 3 mostra a ilustração da notificação sobre a janela do Android e três passos curtos |
 | Backups, rodapé | uma nota diz onde ficam (Documentos/Heimdall) e que sobrevivem à desinstalação |
+| Atalhos e widgets | folha com o tile e, abaixo, os seis widgets em três conjuntos: "Um que se adapta", "Um para cada uso" e "Save por save". Cada um tem miniatura com saves de exemplo, nome igual ao da lista do Android, uma linha de apoio e "Adicionar" ("Adicionar outro" quando já há um). A miniatura é só visual; o TalkBack lê nome e apoio. A folha nunca esconde um widget: todos estão também na lista do Android |
+| Com o app fechado | folha aberta pelo menu, com um interruptor (`Switch`) por permissão e uma frase de apoio. O segundo, "Mandar para o outro celular", só aparece com o primeiro ligado e diz que tenta de vez em quando e que o Heimdall precisa estar aberto lá. A frase do primeiro é a que diz que o app só prepara, liga a Depuração por Wi-Fi e a deixa ligada. Se o Android recusou, um aviso em `tertiaryContainer`, com ícone, diz o motivo e o que fazer. Desligado por padrão. A linha inteira é o alvo |
+| Versão que chegou | nota no alto da tela inicial, uma por save: o que chegou e de quem, o que acontece se usar e dois botões de texto, "Usar esta versão" e "Descartar". Nada é trocado sem o toque. Uma falha aparece em `errorContainer`, com ícone, acima do apoio, que continua dizendo o que acontece se usar. Se a versão não pode ser usada agora, a nota diz por quê e só oferece "Descartar" |
+| Widgets | uma cor por estado, a mesma do painel, e a hora da comparação, quando já houve uma. Fonte a partir de 150%: some o ícone e o que é apoio; ficam o estado e a hora |
 | Fora do app | `TileService`, widget em `RemoteViews`, `Notification.ProgressStyle` com um segmento por save. O atalho abre o app, que compara e só copia sozinho se não houver pergunta. Sem "Parar": a cópia não é interrompida no meio |
 
 ### Celular pareado que não responde
@@ -143,6 +147,7 @@ Material Symbols Rounded, peso 500. Uma ação tem sempre o mesmo ícone.
 | Como fazer, como resolver | `help` |
 | Parear | `qr_code_2` |
 | Adicionar atalho | `add` |
+| Com o app fechado | `schedule` |
 | Parear com código | `key` |
 
 Botão principal sempre tem texto. Ícone sozinho só na barra superior, com rótulo. Cancelar, Negar, snackbar e ações de notificação ficam só com texto; o Android não mostra ícone nas ações de notificação.

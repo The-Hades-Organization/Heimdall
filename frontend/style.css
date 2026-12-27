@@ -328,6 +328,16 @@ dd {
   border-radius: 20px;
 }
 
+.arrivals {
+  overflow: hidden;
+  margin-bottom: 12px;
+  border-radius: 20px;
+}
+
+.arrivals .item.note {
+  padding-left: 24px;
+}
+
 .game + .game {
   margin-top: 12px;
 }
@@ -1606,11 +1616,72 @@ dd {
   color: var(--on-surface-variant);
 }
 
+.switch {
+  position: relative;
+  flex: none;
+  width: 52px;
+  height: 32px;
+  border: 2px solid var(--on-surface-variant);
+  border-radius: 16px;
+  background: var(--surface-container-highest);
+}
+
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--on-surface-variant);
+  transition: transform 200ms, background-color 200ms;
+}
+
+[aria-checked="true"] > .switch {
+  border-color: var(--primary);
+  background: var(--primary);
+}
+
+[aria-checked="true"] > .switch::after {
+  background: var(--on-primary);
+  transform: translateX(20px) scale(1.5);
+}
+
 .answer {
   max-width: 60ch;
   padding: 0 16px 16px;
   color: var(--on-surface-variant);
   overflow-wrap: anywhere;
+}
+
+.caution {
+  display: flex;
+  gap: 12px;
+  max-width: 60ch;
+  padding: 12px 16px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.caution .icon {
+  flex: none;
+}
+
+.caution > span {
+  min-width: 0;
+}
+
+.caution.to-solve {
+  margin: 0 16px 16px;
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+}
+
+.item.note .caution.failed {
+  margin: 8px 0;
+  background: var(--error-container);
+  color: var(--on-error-container);
 }
 
 .widgets-title {

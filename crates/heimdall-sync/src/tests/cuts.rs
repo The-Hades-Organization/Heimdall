@@ -14,16 +14,16 @@ use super::phone::{Handset, WORLD};
 use super::{synced_pair, verdict};
 
 /// Passes bytes along until `budget` ends, and then drops every connection.
-struct Wire {
-    address: SocketAddr,
-    budget: Arc<AtomicU64>,
+pub struct Wire {
+    pub address: SocketAddr,
+    pub budget: Arc<AtomicU64>,
     task: JoinHandle<()>,
 }
 
-const ENDLESS: u64 = u64::MAX / 2;
+pub const ENDLESS: u64 = u64::MAX / 2;
 
 impl Wire {
-    async fn to(target: SocketAddr, budget: u64) -> Self {
+    pub async fn to(target: SocketAddr, budget: u64) -> Self {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let budget = Arc::new(AtomicU64::new(budget));

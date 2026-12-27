@@ -35,9 +35,6 @@ private const val CAMERA = "camera"
 private const val LOCAL_NETWORK = "localNetwork"
 private const val NOTIFICATIONS = "notifications"
 
-/** The first version that asks the person before an app talks to other devices. */
-private const val ANDROID_17 = 37
-
 private const val CAMERA_DENIED =
     "Sem a câmera, o Heimdall não lê o código. Tente de novo e permita o acesso. " +
         "Se o pedido não aparecer, permita a câmera nas Configurações, em Apps, Heimdall, Permissões."
@@ -85,6 +82,7 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
         // Opening the app may be over before Tauri creates this.
         val state = (activity as? AppCompatActivity)?.lifecycle?.currentState
         if (state?.isAtLeast(Lifecycle.State.STARTED) == true) Surfaces.onAppVisible(context)
+        AheadJob.keepScheduled(context)
     }
 
     override fun onWebViewHistoryChanged(webView: WebView) {
@@ -369,6 +367,30 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun worksAhead(invoke: Invoke) = attempt(invoke) {
+        val memory = Memory(context)
+        if (memory.refusedAhead && WirelessDebugging.isOn(context) == true) {
+            memory.refusedAhead = false
+        }
+        invoke.resolve(
+            JSObject()
+                .put("on", memory.worksAhead)
+                .put("sends", memory.sendsAhead)
+                .put("refused", memory.refusedAhead),
+        )
+    }
+
+    @Command
+    fun setWorksAhead(invoke: Invoke) = attempt(invoke) {
+        val memory = Memory(context)
+        memory.worksAhead = invoke.getArgs().getBoolean("on")
+        memory.sendsAhead = invoke.getArgs().getBoolean("sends")
+        memory.refusedAhead = false
+        AheadJob.keepScheduled(context)
+        invoke.resolve()
+    }
+
+    @Command
     fun takeShortcut(invoke: Invoke) = attempt(invoke) {
         invoke.resolve(JSObject().put("pressed", ShortcutActivity.takePress()))
     }
@@ -398,8 +420,7 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     private fun isGranted(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-    private fun localNetworkAllowed(): Boolean =
-        Build.VERSION.SDK_INT < ANDROID_17 || isGranted(Manifest.permission.ACCESS_LOCAL_NETWORK)
+    private fun localNetworkAllowed(): Boolean = localNetworkAllowed(context)
 
     private fun requireLocalNetwork() {
         if (!localNetworkAllowed()) throw ReadableFailure(NETWORK_DENIED)

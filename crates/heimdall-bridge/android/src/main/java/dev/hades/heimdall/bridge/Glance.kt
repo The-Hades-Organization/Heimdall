@@ -188,6 +188,21 @@ internal class Memory(context: Context) {
         get() = preferences.getBoolean(ASKED, false)
         set(value) = preferences.edit().putBoolean(ASKED, value).apply()
 
+    /** The person lets Heimdall work with the app closed. */
+    var worksAhead: Boolean
+        get() = preferences.getBoolean(AHEAD, false)
+        set(value) = preferences.edit().putBoolean(AHEAD, value).apply()
+
+    /** It also leaves new versions on the other phone. */
+    var sendsAhead: Boolean
+        get() = preferences.getBoolean(SENDS_AHEAD, false)
+        set(value) = preferences.edit().putBoolean(SENDS_AHEAD, value).apply()
+
+    /** Android did not let that work turn on Wireless debugging. */
+    var refusedAhead: Boolean
+        get() = preferences.getBoolean(REFUSED_AHEAD, false)
+        set(value) = preferences.edit().putBoolean(REFUSED_AHEAD, value).apply()
+
     /** What the person chose for the widget with this id. */
     fun choice(widget: Int): Choice? {
         val id = preferences.getString("$CHOICE_ID$widget", null) ?: return null
@@ -210,6 +225,9 @@ internal class Memory(context: Context) {
         const val CHOICE_NAME = "choice-name-"
         const val GLANCE = "glance"
         const val TILE = "tile"
+        const val AHEAD = "works-ahead"
+        const val SENDS_AHEAD = "sends-ahead"
+        const val REFUSED_AHEAD = "refused-ahead"
         const val ASKED = "asked-notifications"
     }
 }
