@@ -1,5 +1,6 @@
 // Puts the screen in each made-up state, as the owner does from "Mais opções", and saves
-// a picture of it. Runs on GTK: `nsh test --target linux --headless`.
+// a picture of it. Runs on GTK: `nsh test App.test.tsx --target
+// linux --headless`, or without `--target` for the same checks and no pictures.
 
 import { expect, open, test } from "nsh/test";
 
@@ -16,6 +17,15 @@ const start = (options: Options = {}) =>
     safeArea: { top: 24, bottom: 24 },
     ...options,
   });
+
+/** Only a real platform draws: without one, the tests check everything else. */
+async function picture(app: App, name: string) {
+  try {
+    await app.screenshot(`screenshots/${name}`);
+  } catch (error) {
+    if ((error as { code?: string }).code !== "ERR_NSH_TEST_UNSUPPORTED") throw error;
+  }
+}
 
 /** The line of the list, its file name and the title that the panel must have. */
 const STATES = [
@@ -55,7 +65,7 @@ for (const theme of THEMES) {
     const wrong: string[] = [];
     for (const [line, file, expected] of STATES) {
       await show(app, line);
-      await app.screenshot(`screenshots/${file}-${theme}.png`);
+      await picture(app, `${file}-${theme}.png`);
       if (!title(app).startsWith(expected)) wrong.push(`${line}: ${title(app)}`);
     }
     expect(wrong).toEqual([]);
@@ -64,27 +74,27 @@ for (const theme of THEMES) {
   test(`sheets and dialog, ${theme}`, async () => {
     const app = await start({ colorScheme: theme });
     await app.press("text:Ravena");
-    await app.screenshot(`screenshots/sheet-sides-${theme}.png`);
+    await picture(app, `sheet-sides-${theme}.png`);
     await app.press("label:Fechar");
 
     await show(app, "Escolher versão");
     await app.press("text:Comparar versões");
-    await app.screenshot(`screenshots/sheet-choice-${theme}.png`);
+    await picture(app, `sheet-choice-${theme}.png`);
     await app.press("role:radio >> nth=0");
-    await app.screenshot(`screenshots/sheet-picked-${theme}.png`);
+    await picture(app, `sheet-picked-${theme}.png`);
     await app.press("text:Manter a deste celular");
     expect(title(app)).toBe("3 saves para sincronizar");
 
     await show(app, "Jogo aberto");
     await app.press("text:Fechar o Terraria");
-    await app.screenshot(`screenshots/dialog-${theme}.png`);
+    await picture(app, `dialog-${theme}.png`);
     await app.press("text:Cancelar");
 
     await show(app, "Peças");
-    await app.screenshot(`screenshots/pieces-${theme}.png`);
+    await picture(app, `pieces-${theme}.png`);
     await app.press("text:Mostrar um aviso");
     await app.waitFor("text:Desfazer");
-    await app.screenshot(`screenshots/snackbar-${theme}.png`);
+    await picture(app, `snackbar-${theme}.png`);
   }, LONG);
 }
 
@@ -92,16 +102,16 @@ test("a group closes into its summary", async () => {
   const app = await start();
   await app.press("text:Terraria");
   expect(app.texts()).not.toContain("Ravena");
-  await app.screenshot("screenshots/collapsed.png");
+  await picture(app, "collapsed.png");
 }, LONG);
 
 test("a copy goes to its end", async () => {
   const app = await start({ reducedMotion: false });
   await app.press("text:Sincronizar");
   await app.waitFor("text:Enviando Ravena");
-  await app.screenshot("screenshots/copying-moving.png");
+  await picture(app, "copying-moving.png");
   await app.waitFor("text:Tudo igual nos dois", { timeout: 15_000 });
-  await app.screenshot("screenshots/done-moving.png");
+  await picture(app, "done-moving.png");
 }, LONG);
 
 test("back closes a sheet", async () => {
@@ -115,18 +125,18 @@ test("back closes a sheet", async () => {
 for (const fontScale of [1.3, 2]) {
   test(`text at ${fontScale * 100}%`, async () => {
     const app = await start({ fontScale });
-    await app.screenshot(`screenshots/font-${fontScale}.png`);
+    await picture(app, `font-${fontScale}.png`);
     await show(app, "Escolher versão");
     await app.press("text:Comparar versões");
-    await app.screenshot(`screenshots/font-${fontScale}-sheet.png`);
+    await picture(app, `font-${fontScale}-sheet.png`);
   }, LONG);
 }
 
 test("wide and short windows", async () => {
   const wide = await start({ width: 900, height: 420 });
-  await wide.screenshot("screenshots/wide.png");
+  await picture(wide, "wide.png");
   const narrow = await start({ width: 320, height: 640 });
-  await narrow.screenshot("screenshots/narrow.png");
+  await picture(narrow, "narrow.png");
 }, LONG);
 
 test("every button has a name and 48 points", async () => {

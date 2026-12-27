@@ -31,6 +31,9 @@ jobs:
   screens:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_OPT_LEVEL: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,11 +43,14 @@ jobs:
         with:
           version: ${{ env.NSH }}
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The host takes longer than one run to compile, so what is done is always kept.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          shared-key: nsh-screens
-          cache-on-failure: true
-          cache-directories: nsh/.nsh/rust
+          path: &built |
+            ~/.cargo/registry
+            nsh/.nsh
+          key: nsh-screens-${{ github.run_id }}
+          restore-keys: nsh-screens-
 
       # Roboto is the font of Android.
       - name: GTK
@@ -53,11 +59,27 @@ jobs:
           sudo apt-get install -yq --no-install-recommends \
             clang libgtk-4-dev xvfb fonts-roboto-unhinted
 
-      - name: Every state, in light and dark
+      # Without a picture: the texts, the buttons and the layout.
+      - name: Logic
         working-directory: nsh
         run: |
           mkdir -p screenshots
-          nsh test --target linux --headless --junit screenshots/tests.xml
+          timeout 14m nsh test App.test.tsx --junit screenshots/logic.xml
+
+      - name: Every state, in light and dark
+        if: always()
+        working-directory: nsh
+        run: timeout 9m nsh test App.test.tsx --target linux --headless --junit screenshots/tests.xml
+
+      - name: Where the build is
+        if: always()
+        run: du -xh -d3 nsh/.nsh ~/.nsh ~/.cache 2>/dev/null | sort -h | tail -25
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always()
+        with:
+          path: *built
+          key: nsh-screens-${{ github.run_id }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -68,7 +90,6 @@ jobs:
           if-no-files-found: ignore
 
   apk:
-    needs: screens
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
