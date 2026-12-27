@@ -15,7 +15,7 @@ use crate::pieces::{
     Face, Look, bottom_sheet, main_button, state_layer, step_progress, switch_line, text_button,
 };
 use crate::samples::{self, Scene};
-use crate::theme::{Type, words};
+use crate::theme::{Theme, Type, words};
 use crate::ui::Ui;
 
 const SEARCH_TIME: Duration = Duration::from_millis(1_200);

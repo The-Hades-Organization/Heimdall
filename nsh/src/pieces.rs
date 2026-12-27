@@ -426,7 +426,8 @@ pub fn step_progress(
         .children((0..SETUP_STEPS).map(segment))
 }
 
-/// The same, with a line that explains it, for what somebody else decides.
+/// A setting that takes effect at once, for what somebody else decides: the whole row is the
+/// target. `support` explains it.
 pub fn switch_line(
     theme: Theme,
     label: &'static str,
