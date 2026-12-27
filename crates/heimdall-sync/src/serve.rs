@@ -12,6 +12,7 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::timeout;
 
+use crate::arrivals::Declined;
 use crate::inner::{Inner, Install};
 use crate::ledger::Record;
 use crate::parcel::{Incoming, Unreceived};
@@ -228,7 +229,11 @@ impl<P: Phone> Inner<P> {
     ) -> Wire<()> {
         loop {
             let taken = self.take_delivery(&mut connection, &peer.id, delivery);
-            let answer = taken.await?.map_or_else(Answer::Refused, |()| Answer::Done);
+            let answer = match taken.await? {
+                Ok(()) => Answer::Done,
+                Err(Declined::Later(message)) => Answer::Later(message),
+                Err(Declined::Never(message)) => Answer::Refused(message),
+            };
             connection.send(&answer).await?;
             delivery = match connection.receive().await {
                 Ok(Ask::Deliver(next)) => next,
@@ -340,6 +345,7 @@ impl<P: Phone> Session<P> {
             save_id: push.save_id,
             expected: push.expected,
             record: push.record,
+            is_common: true,
             incoming,
         };
         let installed = inner.install(install, self.turn.clone()).await;

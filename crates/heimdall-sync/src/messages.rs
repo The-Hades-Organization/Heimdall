@@ -47,6 +47,7 @@ pub const NO_SOURCE: &str = "O celular de origem não tem esse save, ou não deu
 pub const TOO_BIG: &str = "Este save é maior do que o Heimdall consegue copiar com segurança. Ele \
      ficou como estava.";
 pub const NO_ROOM: &str = "O outro celular já guarda versões demais à espera de resposta.";
+pub const NOT_NOW: &str = "Não dá para usar esta versão agora. Nada foi alterado.";
 pub const NO_LONGER_HERE: &str = "Esta versão não está mais guardada aqui. Compare os celulares.";
 pub const NO_SPACE: &str = "Falta espaço para receber o save. Libere espaço e sincronize de novo.";
 pub const NOT_RECEIVED: &str = "Não deu para guardar o save recebido. Nada foi alterado. Feche o \

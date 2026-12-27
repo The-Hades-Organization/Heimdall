@@ -2,6 +2,7 @@
 
 use std::time::Duration;
 
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -10,7 +11,7 @@ use super::{limits, synced_pair};
 use crate::inner::Limits;
 use crate::ledger::{Record, Records};
 use crate::messages;
-use crate::secure::{self, Connection, Fault, MAX_CHUNK, Purpose};
+use crate::secure::{self, Connection, Fault, MAX_CHUNK, Purpose, Wire};
 use crate::wire::{Answer, Ask, Delivery, FileInfo, Hello, Part, Push, VERSION, Way};
 
 const LIMIT: Duration = Duration::from_secs(20);
@@ -204,6 +205,104 @@ async fn a_delivery_that_makes_no_sense_or_has_no_end_is_not_kept() {
     bia.settle().await;
     assert!(bia.link.arrivals().await.unwrap().is_empty());
     assert_unharmed(&ana, &bia).await;
+}
+
+const LATE: [(&str, &str); 2] = [("manifest.json", WORLD), ("0", "late")];
+
+async fn finish_delivery(mut connection: Connection) -> Wire<Answer> {
+    let parts = LATE.map(|(_, content)| Part {
+        way: Way::Whole,
+        size: content.len() as u64,
+    });
+    connection.send(&parts).await?;
+    for (_, content) in LATE {
+        connection.send_data(content.as_bytes()).await?;
+    }
+    connection.receive().await
+}
+
+/// Starts to leave a version on Bia's phone, and stops before the files.
+async fn begin_delivery(ana: &Handset, bia: &Handset) -> Connection {
+    let versions = ana.link.inner.catalog().await.unwrap().versions;
+    let mut version = versions[0].clone();
+    version.fingerprint = Some(fingerprint("late"));
+    let mut connection = arrive(ana, bia).await;
+    let files = LATE.map(|(name, content)| FileInfo {
+        digest: crate::hex::encode(&Sha256::digest(content)),
+        ..file(name, content.len() as u64)
+    });
+    let (record, files) = (None, files.into());
+    let delivery = Delivery {
+        version,
+        record,
+        files,
+    };
+    connection.send(&Ask::Deliver(delivery)).await.unwrap();
+    let answer = connection.receive::<Answer>().await.unwrap();
+    assert!(matches!(answer, Answer::Ready { .. }), "{answer:?}");
+    connection
+}
+
+#[tokio::test]
+async fn a_slow_delivery_holds_nobody() {
+    let (ana, bia) = synced_pair().await;
+    let slow = begin_delivery(&ana, &bia).await;
+    let quick = Duration::from_secs(5);
+    let listed = tokio::time::timeout(quick, bia.link.arrivals()).await;
+    assert_eq!(listed.unwrap().unwrap(), []);
+    bia.play(WORLD, "two");
+    let synced = tokio::time::timeout(quick, async {
+        let plan = ana.link.compare().await.unwrap();
+        ana.link.sync(&plan.id, &[]).await.unwrap()
+    });
+    assert_eq!(synced.await.unwrap().copied[0].failure, None);
+    assert_eq!(ana.save(WORLD).as_deref(), Some("two"));
+
+    // Nobody knows if it came before or after what was just decided.
+    let answer = finish_delivery(slow).await;
+    assert!(!matches!(answer, Ok(Answer::Done)), "{answer:?}");
+    assert_eq!(bia.link.arrivals().await.unwrap(), []);
+}
+
+/// So that the refusals above are for the reason they say.
+#[tokio::test]
+async fn an_honest_delivery_by_the_same_means_is_kept() {
+    let (ana, bia) = synced_pair().await;
+    let answer = finish_delivery(begin_delivery(&ana, &bia).await).await;
+    assert!(matches!(answer, Ok(Answer::Done)), "{answer:?}");
+    assert_eq!(bia.link.arrivals().await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_delivery_has_a_time_limit() {
+    let short = Limits {
+        delivery: Duration::from_millis(200),
+        ..limits()
+    };
+    let (ana, bia) = (Handset::new("Ana"), Handset::with_limits("Bia", short));
+    ana.play(WORLD, "one");
+    ana.pair_with(&bia).await;
+    let slow = begin_delivery(&ana, &bia).await;
+    assert_hung_up(slow).await;
+    assert!(bia.link.arrivals().await.unwrap().is_empty());
+    assert!(bia.has_no_parcels());
+}
+
+#[tokio::test]
+async fn unpairing_during_a_delivery_leaves_nothing() {
+    let (ana, bia) = synced_pair().await;
+    let inner = bia.link.inner.clone();
+    let slow = begin_delivery(&ana, &bia).await;
+    // Even if the same phone is paired again meanwhile.
+    let paired = inner.paired();
+    inner.set_paired(None).unwrap();
+    inner.set_paired(paired).unwrap();
+    let answer = finish_delivery(slow).await;
+    assert!(!matches!(answer, Ok(Answer::Done)), "{answer:?}");
+    bia.settle().await;
+    assert!(bia.link.arrivals().await.unwrap().is_empty());
+    let left = std::fs::read_dir(bia.root.join("arrived"));
+    assert_eq!(left.map_or(0, Iterator::count), 0);
 }
 
 #[tokio::test]

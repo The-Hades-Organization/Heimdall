@@ -38,6 +38,8 @@ pub enum Delivered {
     Done,
     /// The other phone does not want it, and would not later.
     Refused(String),
+    /// The other phone could not keep it now.
+    Later(String),
     /// This phone no longer has the copy.
     NotReady,
 }
@@ -147,6 +149,7 @@ impl Visit<'_> {
 fn ended(answer: Answer) -> Wire<Delivered> {
     match answer {
         Answer::Done => Ok(Delivered::Done),
+        Answer::Later(message) => Ok(Delivered::Later(clean_message(&message))),
         Answer::Refused(message) => Ok(Delivered::Refused(clean_message(&message))),
         _ => Err(Fault::Garbled("answer to a delivery")),
     }

@@ -141,7 +141,8 @@ pub struct Plan {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Arrival {
-    /// What arrived is `there`. The verdict is to receive it or a question.
+    /// What arrived is `there`. The verdict is to receive it, a question, or why it
+    /// cannot be used now.
     pub comparison: Comparison,
     /// Of what arrived.
     pub fingerprint: String,

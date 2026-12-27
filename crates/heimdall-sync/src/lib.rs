@@ -219,8 +219,8 @@ impl<P: Phone> Link<P> {
         self.inner.use_arrival(arrival).await
     }
 
-    pub async fn drop_arrival(&self, save_id: &str, fingerprint: &str) -> Result<()> {
-        self.inner.drop_arrival(save_id, fingerprint).await
+    pub fn drop_arrival(&self, save_id: &str, fingerprint: &str) -> Result<()> {
+        self.inner.drop_arrival(save_id, fingerprint)
     }
 
     async fn listen(&self) -> Result<u16> {

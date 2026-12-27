@@ -167,10 +167,16 @@ async fn send(
     if versions.is_empty() {
         return Ok(());
     }
+    let mut is_put_off = false;
     let delivered = saves.deliver(&versions, |id, delivered| {
         match delivered {
             Delivered::Done => done.sent += 1,
             Delivered::Refused(reason) => done.failures.push(format!("{id}: {reason}")),
+            Delivered::Later(reason) => {
+                done.failures.push(format!("{id}, later: {reason}"));
+                is_put_off = true;
+                return Ok(());
+            }
             // It is made again in the next run.
             Delivered::NotReady => return Ok(()),
         }
@@ -179,6 +185,7 @@ async fn send(
         saves.save_queue(queue)
     });
     match delivered.await {
+        Ok(()) if is_put_off => queue.missed(saves.now()),
         Ok(()) => queue.met(),
         Err(error) => {
             done.failures.push(error);
@@ -470,6 +477,8 @@ mod tests {
         /// What both phones had the last time.
         synced: RefCell<Vec<String>>,
         is_away: Cell<bool>,
+        /// The other phone has no room.
+        is_full: Cell<bool>,
         /// The connection falls after this many.
         falls_after: Cell<Option<usize>>,
         delivered: RefCell<Vec<String>>,
@@ -566,6 +575,10 @@ mod tests {
                 }
                 let print = version.fingerprint.clone().unwrap();
                 assert!(self.holds(&version.save.id, &print));
+                if self.is_full.get() {
+                    on_end(&version.save.id, Delivered::Later("full".into()))?;
+                    continue;
+                }
                 self.delivered.borrow_mut().push(print);
                 on_end(&version.save.id, Delivered::Done)?;
             }
@@ -634,6 +647,20 @@ mod tests {
         let mut delivered = fake.delivered.borrow().clone();
         delivered.sort_unstable();
         assert_eq!(delivered, ["a-3", "b-2"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_the_other_phone_has_no_room_for_goes_later() {
+        let fake = Fake::with(vec![version("a", 1, 5)]);
+        run_and_send(&fake).await;
+        fake.is_full.set(true);
+        change(&fake, 0, version("a", 2, 5));
+        assert_eq!(run_and_send(&fake).await.failures, ["a, later: full"]);
+        assert_eq!(run_and_send(&fake).await.failures, ["a, later: full"]);
+        fake.is_full.set(false);
+        // With the same waits as for a phone that is away.
+        assert_eq!(run_and_send(&fake).await.sent, 0);
+        assert_eq!(run_and_send(&fake).await.sent, 1);
     }
 
     #[tokio::test(start_paused = true)]

@@ -92,10 +92,10 @@ async fn what_the_person_refuses_does_not_come_back() {
     let (_ana, bia) = delivered().await;
     let arrival = only_arrival(&bia).await;
     // A tap on what is no longer the newest does nothing to it.
-    bia.link.drop_arrival(WORLD, "print-zero").await.unwrap();
+    bia.link.drop_arrival(WORLD, "print-zero").unwrap();
     only_arrival(&bia).await;
     let dropped = bia.link.drop_arrival(WORLD, &arrival.fingerprint);
-    dropped.await.unwrap();
+    dropped.unwrap();
     assert!(bia.link.arrivals().await.unwrap().is_empty());
     assert!(bia.link.use_arrival(&arrival).await.is_err());
     assert_eq!(bia.save(WORLD).as_deref(), Some("one"));
@@ -135,7 +135,7 @@ async fn a_version_that_does_not_open_is_not_kept() {
     ana.play(WORLD, CUT);
     prepare(&ana).await;
     let left = leave(&ana).await;
-    assert!(matches!(left, Ok(Delivered::Refused(_))), "{left:?}");
+    assert!(matches!(left, Ok(Delivered::Later(_))), "{left:?}");
     assert!(bia.link.arrivals().await.unwrap().is_empty());
     assert!(bia.has_no_parcels());
 }
@@ -213,4 +213,85 @@ async fn a_version_refused_in_a_conflict_is_not_offered() {
     sync(&ana, &bia, Direction::Receive).await;
     assert_eq!(ana.save(WORLD).as_deref(), Some("mine"));
     assert_eq!(bia.link.arrivals().await.unwrap(), []);
+}
+
+/// After the person chose what came over what was here, the next comparison has nothing
+/// to go by until both have the same again.
+#[tokio::test]
+async fn a_choice_made_here_alone_overwrites_nobody_later() {
+    for (plays, content) in [("Ana", "three"), ("Bia", "four")] {
+        let (ana, bia) = delivered().await;
+        bia.play(WORLD, "mine");
+        let arrival = only_arrival(&bia).await;
+        let copied = bia.link.use_arrival(&arrival).await.unwrap();
+        assert_eq!(copied.failure, None);
+        ana.link.resume().await.unwrap();
+        ana.only_knows(bia.address());
+        let player = if plays == "Ana" { &ana } else { &bia };
+        player.play(WORLD, content);
+        let plan = ana.link.compare().await.unwrap();
+        let verdict = super::verdict(&plan);
+        assert_eq!(verdict, Verdict::Ask(Conflict::BothChanged), "{plays}");
+    }
+
+    let (ana, bia) = delivered().await;
+    bia.play(WORLD, "mine");
+    let arrival = only_arrival(&bia).await;
+    bia.link.use_arrival(&arrival).await.unwrap();
+    ana.link.resume().await.unwrap();
+    ana.only_knows(bia.address());
+    let plan = ana.link.compare().await.unwrap();
+    assert_eq!(super::verdict(&plan), Verdict::Same);
+    ana.play(WORLD, "three");
+    let plan = ana.link.compare().await.unwrap();
+    assert_eq!(super::verdict(&plan), Verdict::Go(Direction::Send));
+}
+
+/// The one who sent it lost what it knew of the last sync.
+#[tokio::test]
+async fn a_version_of_unknown_origin_is_a_question() {
+    let (ana, bia) = synced_pair().await;
+    ana.play(WORLD, "two");
+    prepare(&ana).await;
+    ana.link.pause().await.await.unwrap();
+    std::fs::remove_file(ana.root.join("private/synced.json")).unwrap();
+    assert_eq!(leave(&ana).await, Ok(Delivered::Done));
+    let arrival = only_arrival(&bia).await;
+    let verdict = arrival.comparison.verdict;
+    assert_eq!(verdict, Verdict::Ask(Conflict::NeverSynced));
+}
+
+#[tokio::test]
+async fn a_version_that_cannot_be_used_can_still_be_discarded() {
+    let (_ana, bia) = delivered().await;
+    bia.delete(WORLD);
+    bia.with(|android| android.missing = vec![heimdall_types::Game::Terraria]);
+    let arrival = only_arrival(&bia).await;
+    assert!(matches!(arrival.comparison.verdict, Verdict::Blocked(_)));
+    assert!(bia.link.use_arrival(&arrival).await.is_err());
+    only_arrival(&bia).await;
+    bia.link.drop_arrival(WORLD, &arrival.fingerprint).unwrap();
+    assert!(bia.link.arrivals().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn what_waits_outlives_an_update_of_the_app() {
+    let (_ana, bia) = delivered().await;
+    let folder = std::fs::read_dir(bia.root.join("arrived")).unwrap();
+    let mut changed = 0;
+    for save in folder {
+        for file in std::fs::read_dir(save.unwrap().path()).unwrap() {
+            let path = file.unwrap().path();
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let now = concat!("\"", env!("CARGO_PKG_VERSION"), "\"");
+            if text.contains(now) {
+                std::fs::write(path, text.replace(now, "\"0.0.1\"")).unwrap();
+                changed += 1;
+            }
+        }
+    }
+    assert_eq!(changed, 1);
+    let arrival = only_arrival(&bia).await;
+    bia.link.use_arrival(&arrival).await.unwrap();
+    assert_eq!(bia.save(WORLD).as_deref(), Some("two"));
 }

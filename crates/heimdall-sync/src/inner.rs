@@ -1,7 +1,7 @@
 //! What the listening and the leading sides share.
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -38,6 +38,8 @@ pub struct Limits {
     pub work: Duration,
     /// For this process to read a received save as a whole.
     pub check: Duration,
+    /// For everything that a version left here takes to come.
+    pub delivery: Duration,
     /// For a sync that is already going on.
     pub turn: Duration,
 }
@@ -51,6 +53,7 @@ impl Default for Limits {
             reply: Duration::from_secs(20),
             work: CALL_LIMIT,
             check: Duration::from_secs(60),
+            delivery: Duration::from_secs(3 * 60),
             turn: Duration::from_secs(2 * 60),
         }
     }
@@ -70,7 +73,12 @@ pub struct Inner<P> {
     ready: Ready,
     /// What the other phone left here. See [`crate::arrivals`].
     pub arrived: Ready,
-    pub delivering: Arc<tokio::sync::Mutex<()>>,
+    /// Held for as long as a version takes to come.
+    pub receiving: Arc<tokio::sync::Mutex<()>>,
+    /// Held to read or change the list of what waits, never while waiting for anyone.
+    pub waiting: Mutex<()>,
+    /// Counts the changes of pair.
+    pub pairings: AtomicU64,
     pub limits: Limits,
     pub identity: Identity,
     pub store: Store,
@@ -109,6 +117,9 @@ pub struct Install {
     pub save_id: String,
     pub expected: Option<String>,
     pub record: Record,
+    /// Whether it is fair to say that both phones had this version, and that whatever
+    /// the other one has now came after it.
+    pub is_common: bool,
     pub incoming: Incoming,
 }
 
@@ -135,8 +146,10 @@ impl<P: Phone> Inner<P> {
             ledger: Mutex::new(Ledger::open(&store)?),
             is_serving: Mutex::default(),
             ready: Ready::new(folders.ready.clone()),
-            arrived: Ready::new(folders.arrived.clone()),
-            delivering: Arc::default(),
+            arrived: Ready::lasting(folders.arrived.clone()),
+            receiving: Arc::default(),
+            waiting: Mutex::default(),
+            pairings: AtomicU64::new(0),
             folders,
             store,
         })
@@ -151,6 +164,7 @@ impl<P: Phone> Inner<P> {
         self.store.save_paired(new.as_ref())?;
         *paired = new;
         drop(paired);
+        self.pairings.fetch_add(1, Ordering::Relaxed);
         *lock(&self.plan) = None;
         self.forget_arrivals();
         Ok(())
@@ -337,11 +351,12 @@ impl<P: Phone> Inner<P> {
             save_id,
             expected,
             record,
+            is_common,
             incoming,
         } = install;
         let installing = Records::from([(save_id.clone(), record.clone())]);
         if let Err(message) = self.with_ledger(&peer, |ledger, store| {
-            ledger.expect(store, &peer, &installing)
+            ledger.expect(store, &peer, &installing, is_common)
         }) {
             return Installed::failed(message);
         }

@@ -110,6 +110,8 @@ pub enum Answer {
     Done,
     /// The reason, for the person to read.
     Refused(String),
+    /// Only for a delivery: refused, and may work another time.
+    Later(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -278,5 +278,5 @@ pub async fn drop_arrival(
     fingerprint: String,
 ) -> Result<()> {
     let link = connection.link(&app).await?;
-    link.drop_arrival(&save_id, &fingerprint).await
+    link.drop_arrival(&save_id, &fingerprint)
 }

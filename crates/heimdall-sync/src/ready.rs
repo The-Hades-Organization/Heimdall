@@ -23,7 +23,11 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The folder where they are. Only one at a time may add to it; anyone may read it.
 #[derive(Clone, Debug)]
-pub struct Ready(PathBuf);
+pub struct Ready {
+    folder: PathBuf,
+    /// Copies of another version of the app are good too.
+    is_lasting: bool,
+}
 
 /// Written last, so that a folder without it is no copy.
 #[derive(Serialize, Deserialize)]
@@ -56,24 +60,35 @@ pub struct Worked {
 
 impl Ready {
     pub fn new(folder: PathBuf) -> Self {
-        Self(folder)
+        Self {
+            folder,
+            is_lasting: false,
+        }
+    }
+
+    /// For what cannot be made again, and is checked again before it is used.
+    pub fn lasting(folder: PathBuf) -> Self {
+        Self {
+            folder,
+            is_lasting: true,
+        }
     }
 
     fn folder_of(&self, save_id: &str) -> PathBuf {
         let name = hex::encode(&Sha256::digest(save_id.as_bytes())[..16]);
-        self.0.join(name)
+        self.folder.join(name)
     }
 
     /// Whether this version was kept. Does not read the files.
     pub fn holds(&self, save_id: &str, fingerprint: &str) -> bool {
-        read_note(&self.folder_of(save_id), save_id)
+        self.read_note(save_id)
             .is_ok_and(|note| note.fingerprint == fingerprint)
     }
 
     /// Bytes that all of it takes.
     pub fn size(&self) -> u64 {
         let list = |folder: &Path| fs::read_dir(folder).into_iter().flatten().flatten();
-        let files = list(&self.0).flat_map(|entry| list(&entry.path()));
+        let files = list(&self.folder).flat_map(|entry| list(&entry.path()));
         let sizes = files.filter_map(|file| Some(file.metadata().ok()?.len()));
         sizes.sum()
     }
@@ -81,7 +96,7 @@ impl Ready {
     /// Keeps the parcel in `parcel`, already checked, in place of any other version of the
     /// save. The parcel stays where it is.
     pub fn keep(&self, parcel: &Path, save_id: &str, fingerprint: &str) -> io::Result<()> {
-        let draft = self.0.join(DRAFT);
+        let draft = self.folder.join(DRAFT);
         remove(&draft)?;
         let result = fill(&draft, parcel, save_id, fingerprint).and_then(|()| {
             let folder = self.folder_of(save_id);
@@ -97,14 +112,14 @@ impl Ready {
     /// Deletes every save that `is_wanted` refuses, and what was cut short. Goes on after
     /// a failure, which the next call finds again.
     pub fn retain(&self, is_wanted: impl Fn(&str) -> bool) -> io::Result<()> {
-        let entries = match fs::read_dir(&self.0) {
+        let entries = match fs::read_dir(&self.folder) {
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
             entries => entries?,
         };
         let mut result = Ok(());
         for entry in entries {
             let folder = entry?.path();
-            let is_kept = load_note(&folder).is_ok_and(|note| {
+            let is_kept = self.load_note(&folder).is_ok_and(|note| {
                 self.folder_of(&note.save_id) == folder && is_wanted(&note.save_id)
             });
             if !is_kept {
@@ -117,7 +132,7 @@ impl Ready {
     /// The files of this version, whole and as they were kept.
     pub(crate) fn find(&self, save_id: &str, fingerprint: &str) -> Option<Vec<Stored>> {
         let folder = self.folder_of(save_id);
-        let note = read_note(&folder, save_id).ok()?;
+        let note = self.read_note(save_id).ok()?;
         if note.fingerprint != fingerprint {
             return None;
         }
@@ -131,6 +146,24 @@ impl Ready {
                 self.forget(save_id);
                 None
             }
+        }
+    }
+
+    fn load_note(&self, folder: &Path) -> io::Result<Note> {
+        let note: Note = serde_json::from_slice(&fs::read(folder.join(NOTE))?)?;
+        if self.is_lasting || note.version == VERSION {
+            Ok(note)
+        } else {
+            Err(io::Error::other("of another version of the app"))
+        }
+    }
+
+    fn read_note(&self, save_id: &str) -> io::Result<Note> {
+        let note = self.load_note(&self.folder_of(save_id))?;
+        if note.save_id == save_id {
+            Ok(note)
+        } else {
+            Err(io::Error::other("of another save"))
         }
     }
 
@@ -183,24 +216,6 @@ fn fill(draft: &Path, parcel: &Path, save_id: &str, fingerprint: &str) -> io::Re
     };
     // Nothing is flushed to the disk: what a power cut loses does not match its digest.
     fs::write(draft.join(NOTE), serde_json::to_vec(&note)?)
-}
-
-fn load_note(folder: &Path) -> io::Result<Note> {
-    let note: Note = serde_json::from_slice(&fs::read(folder.join(NOTE))?)?;
-    if note.version == VERSION {
-        Ok(note)
-    } else {
-        Err(io::Error::other("of another version of the app"))
-    }
-}
-
-fn read_note(folder: &Path, save_id: &str) -> io::Result<Note> {
-    let note = load_note(folder)?;
-    if note.save_id == save_id {
-        Ok(note)
-    } else {
-        Err(io::Error::other("of another save"))
-    }
 }
 
 fn open(folder: &Path, index: usize, noted: NotedFile) -> io::Result<Stored> {

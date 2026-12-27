@@ -14,6 +14,11 @@ use crate::view::{Found, View};
 
 const FILE: &str = "synced.json";
 
+/// The fingerprint of no save. In a record, it says that a person chose a version over
+/// another on this phone alone: until both have the same again, any difference is a
+/// question, whatever older records the other phone has.
+const NOTHING_IN_COMMON: &str = "-";
+
 pub type Records = BTreeMap<String, Record>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +35,9 @@ struct Content {
     records: Records,
     /// Installs under way, which a dying app may not get to record.
     pending: Records,
+    /// Those that say nothing of what the other phone has.
+    #[serde(default)]
+    unrelated: BTreeSet<String>,
 }
 
 pub struct Ledger {
@@ -56,14 +64,18 @@ impl Ledger {
     pub fn settle(&mut self, store: &Store, peer: &str, view: &View) -> Result<()> {
         self.change(store, peer, |content| {
             let records = &mut content.records;
+            let unrelated = &mut content.unrelated;
             content.pending.retain(|save_id, pending| {
                 match view.look_up(save_id) {
                     Found::Unknown => return true,
                     Found::Exactly(now) if now == pending.fingerprint => {
-                        advance(records, save_id, pending.clone());
+                        let record = finish(unrelated, save_id, pending.clone());
+                        advance(records, save_id, record);
                     }
                     // Not installed, or changed since: then only the person knows.
-                    Found::Exactly(_) | Found::Nothing => {}
+                    Found::Exactly(_) | Found::Nothing => {
+                        unrelated.remove(save_id);
+                    }
                 }
                 false
             });
@@ -71,8 +83,21 @@ impl Ledger {
     }
 
     /// To be called before each install.
-    pub fn expect(&mut self, store: &Store, peer: &str, installing: &Records) -> Result<()> {
+    pub fn expect(
+        &mut self,
+        store: &Store,
+        peer: &str,
+        installing: &Records,
+        is_common: bool,
+    ) -> Result<()> {
         self.change(store, peer, |content| {
+            for save_id in installing.keys() {
+                if is_common {
+                    content.unrelated.remove(save_id);
+                } else {
+                    content.unrelated.insert(save_id.clone());
+                }
+            }
             content.pending.extend(installing.clone());
         })
     }
@@ -81,10 +106,12 @@ impl Ledger {
     pub fn record(&mut self, store: &Store, peer: &str, synced: &Records) -> Result<()> {
         self.change(store, peer, |content| {
             for (save_id, record) in synced {
-                if content.pending.get(save_id) == Some(record) {
+                let mut record = record.clone();
+                if content.pending.get(save_id) == Some(&record) {
                     content.pending.remove(save_id);
+                    record = finish(&mut content.unrelated, save_id, record);
                 }
-                advance(&mut content.records, save_id, record.clone());
+                advance(&mut content.records, save_id, record);
             }
         })
     }
@@ -116,6 +143,18 @@ impl Ledger {
             self.content = content;
         }
         Ok(())
+    }
+}
+
+/// What to write down once the install that brought `record` is over.
+fn finish(unrelated: &mut BTreeSet<String>, save_id: &str, record: Record) -> Record {
+    if unrelated.remove(save_id) {
+        Record {
+            fingerprint: NOTHING_IN_COMMON.into(),
+            ..record
+        }
+    } else {
+        record
     }
 }
 
@@ -188,5 +227,23 @@ mod tests {
     fn a_contradiction_says_nothing() {
         let merged = merge(&records(&[("a", "x", 3)]), &records(&[("a", "y", 3)]));
         assert_eq!(merged, Records::new());
+    }
+
+    /// The app may die between the install and its record.
+    #[test]
+    fn a_choice_made_alone_stays_so_when_cut_short() {
+        let mut content = Content {
+            pending: records(&[("a", "chosen", 4), ("b", "common", 4)]),
+            unrelated: BTreeSet::from(["a".into()]),
+            ..Content::default()
+        };
+        let records = &mut content.records;
+        for (save_id, record) in content.pending {
+            let record = finish(&mut content.unrelated, &save_id, record);
+            advance(records, &save_id, record);
+        }
+        assert_eq!(content.records["a"], record(NOTHING_IN_COMMON, 4));
+        assert_eq!(content.records["b"], record("common", 4));
+        assert!(content.unrelated.is_empty());
     }
 }
