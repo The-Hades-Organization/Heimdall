@@ -176,8 +176,8 @@ async fn a_phone_without_a_pair_has_nowhere_to_go() {
     let (ana, _bia) = synced_pair().await;
     let courier = Courier::open(&ana.root.join("private"), "Ana");
     let courier = courier.unwrap().unwrap();
-    assert!(courier.is_synced(WORLD, "print-one"));
-    assert!(!courier.is_synced(WORLD, "print-two") && !courier.is_synced(FARM, "print-one"));
+    assert!(courier.is_known(WORLD, "print-one"));
+    assert!(!courier.is_known(WORLD, "print-two") && !courier.is_known(FARM, "print-one"));
 }
 
 /// Everything decided, with this answer to the only question, if there is one.
@@ -294,4 +294,44 @@ async fn what_waits_outlives_an_update_of_the_app() {
     let arrival = only_arrival(&bia).await;
     bia.link.use_arrival(&arrival).await.unwrap();
     assert_eq!(bia.save(WORLD).as_deref(), Some("two"));
+}
+
+/// What came from the other phone is no news to it, also before the install is recorded.
+#[tokio::test]
+async fn a_version_that_was_chosen_does_not_go_back_to_who_left_it() {
+    let (_ana, bia) = delivered().await;
+    bia.play(WORLD, "mine");
+    let arrival = only_arrival(&bia).await;
+    let courier = || Courier::open(&bia.root.join("private"), "Bia").unwrap();
+    assert!(!courier().unwrap().is_known(WORLD, "print-two"));
+    bia.link.use_arrival(&arrival).await.unwrap();
+    assert!(courier().unwrap().is_known(WORLD, "print-two"));
+    assert!(!courier().unwrap().is_known(WORLD, "print-mine"));
+}
+
+/// The app died after an install and before its record, and a newer version came before
+/// the next sync closed it.
+#[tokio::test]
+async fn closing_an_install_cut_short_does_not_lose_what_came_after() {
+    let (ana, bia) = delivered().await;
+    let arrival = only_arrival(&bia).await;
+    bia.link.use_arrival(&arrival).await.unwrap();
+    let file = bia.root.join("private/synced.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let mut ledger: serde_json::Value = serde_json::from_str(&text).unwrap();
+    ledger["pending"] = ledger["records"].clone();
+    ledger["records"][WORLD] = serde_json::json!({ "fingerprint": "print-one", "round": 1 });
+    std::fs::write(&file, ledger.to_string()).unwrap();
+    let bia = bia.restart().await;
+    ana.only_knows(bia.address());
+
+    ana.play(WORLD, "three");
+    prepare(&ana).await;
+    assert_eq!(leave(&ana).await, Ok(Delivered::Done));
+    let inner = &bia.link.inner;
+    let peer = inner.paired().unwrap().peer().id;
+    inner.take_stock(&peer).await.unwrap();
+    let arrival = only_arrival(&bia).await;
+    assert_eq!(arrival.fingerprint, "print-three");
+    assert!(matches!(arrival.comparison.verdict, Verdict::Ask(_)));
 }

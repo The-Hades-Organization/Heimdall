@@ -323,7 +323,7 @@ impl Saves for ThisPhone<'_> {
     }
 
     fn is_news(&self, save_id: &str, fingerprint: &str) -> bool {
-        !self.courier.is_synced(save_id, fingerprint)
+        !self.courier.is_known(save_id, fingerprint)
     }
 
     async fn deliver(

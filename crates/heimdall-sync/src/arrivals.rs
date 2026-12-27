@@ -41,6 +41,10 @@ struct Left {
     /// about this save, and what waits is from before.
     #[serde(default)]
     known: Option<Record>,
+    /// What `known` becomes if an install cut short before it came turns out done, which
+    /// decides nothing about it.
+    #[serde(default)]
+    closing: Option<Record>,
 }
 
 /// Why a version was not kept, for the other phone.
@@ -54,6 +58,11 @@ impl Left {
     /// What it takes, as it is and compressed.
     fn room(&self) -> u64 {
         2 * self.size
+    }
+
+    /// Whether no sync decided about the save since it came.
+    fn is_current(&self, known: Option<&Record>) -> bool {
+        known == self.known.as_ref() || (known.is_some() && known == self.closing.as_ref())
     }
 
     /// Whether the sender knew of the last time that both had the same: if this phone
@@ -124,7 +133,11 @@ impl<P: Phone> Inner<P> {
         let Ok(one) = one.await else {
             return Ok(Err(Declined::Later(messages::BUSY.into())));
         };
-        let known = match self.record_of(peer, &save_id) {
+        let known = self.with_ledger(peer, |ledger, _| {
+            let known = ledger.records(peer).remove(&save_id);
+            Ok((known, ledger.closing(peer, &save_id)))
+        });
+        let (known, closing) = match known {
             Ok(known) => known,
             Err(message) => return Ok(Err(Declined::Later(message))),
         };
@@ -134,6 +147,7 @@ impl<P: Phone> Inner<P> {
             size: files.iter().map(|file| file.size).sum(),
             record,
             known,
+            closing,
         };
         if left.room() > MAX_KEPT {
             return Ok(Err(Declined::Never(messages::TOO_BIG.into())));
@@ -203,7 +217,7 @@ impl<P: Phone> Inner<P> {
         if self.pairings.load(Ordering::Relaxed) != pairing {
             return Err(messages::NOT_PAIRED.into());
         }
-        if self.record_of(peer, &save_id)? != left.known {
+        if !left.is_current(self.record_of(peer, &save_id)?.as_ref()) {
             return Err(messages::CHANGED.into());
         }
         let mut waiting = self.waiting(peer)?;
@@ -280,7 +294,7 @@ impl<P: Phone> Inner<P> {
                 continue;
             };
             let known = mine.get(&comparison.save_id);
-            if known != left.known.as_ref() || comparison.verdict == Verdict::Same {
+            if !left.is_current(known) || comparison.verdict == Verdict::Same {
                 old.push((comparison.save_id, left.fingerprint.clone()));
                 continue;
             }
@@ -348,7 +362,7 @@ impl<P: Phone> Inner<P> {
         });
         let turn = turn.await.map_err(|_| messages::BUSY)?;
         let known = self.record_of(&peer, save_id)?;
-        if known != left.known {
+        if !left.is_current(known.as_ref()) {
             // A sync decided about it in the meantime.
             return Err(messages::NO_LONGER_HERE.into());
         }

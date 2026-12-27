@@ -8,7 +8,7 @@ use heimdall_types::Version;
 
 use crate::Result;
 use crate::inner::Limits;
-use crate::ledger::{Ledger, Records};
+use crate::ledger::Ledger;
 use crate::parcel::{Outgoing, Staged, in_background};
 use crate::reach::{Target, introduce, reach};
 use crate::ready::Ready;
@@ -20,7 +20,7 @@ use crate::wire::{Answer, Ask, Delivery, Hello, VERSION, clean_message, clean_na
 pub struct Courier {
     identity: Identity,
     paired: Paired,
-    records: Records,
+    ledger: Ledger,
     limits: Limits,
     name: String,
 }
@@ -54,11 +54,11 @@ impl Courier {
         let Some(paired) = store.paired()? else {
             return Ok(None);
         };
-        let records = Ledger::open(&store)?.records(&paired.peer().id);
+        let ledger = Ledger::open(&store)?;
         Ok(Some(Self {
             identity: store.identity()?,
             paired,
-            records,
+            ledger,
             limits: Limits::default(),
             name: clean_name(name),
         }))
@@ -68,11 +68,13 @@ impl Courier {
         self.paired.peer().id
     }
 
-    /// Whether both phones had this version the last time they met.
-    pub fn is_synced(&self, save_id: &str, fingerprint: &str) -> bool {
-        self.records
-            .get(save_id)
-            .is_some_and(|record| record.fingerprint == fingerprint)
+    /// Whether the other phone had this version: both did the last time they met, or it
+    /// came from there.
+    pub fn is_known(&self, save_id: &str, fingerprint: &str) -> bool {
+        let peer = self.peer();
+        let record = self.ledger.records(&peer).remove(save_id);
+        record.is_some_and(|record| record.fingerprint == fingerprint)
+            || self.ledger.came(&peer, save_id) == Some(fingerprint)
     }
 
     /// Only where it was last seen, which each sync renews. Fails while the app of the
@@ -120,9 +122,13 @@ impl Visit<'_> {
         let Ok(outgoing) = Outgoing::prepare(Staged::made_ahead(files)).await else {
             return Ok(Delivered::NotReady);
         };
+        let courier = self.courier;
         let delivery = Delivery {
             version: version.clone(),
-            record: self.courier.records.get(&version.save.id).cloned(),
+            record: courier
+                .ledger
+                .records(&courier.peer())
+                .remove(&version.save.id),
             files: outgoing.infos(),
         };
         let connection = &mut self.connection;

@@ -38,6 +38,9 @@ struct Content {
     /// Those that say nothing of what the other phone has.
     #[serde(default)]
     unrelated: BTreeSet<String>,
+    /// Versions that came from the other phone and are not in `records`, by save.
+    #[serde(default)]
+    came: BTreeMap<String, String>,
 }
 
 pub struct Ledger {
@@ -59,26 +62,46 @@ impl Ledger {
         }
     }
 
+    /// What the record of this save becomes if the install under way turns out done.
+    pub fn closing(&self, peer: &str, save_id: &str) -> Option<Record> {
+        let pending = self.content.pending.get(save_id);
+        let record = pending.filter(|_| self.content.peer == peer)?.clone();
+        Some(if self.content.unrelated.contains(save_id) {
+            Record {
+                fingerprint: NOTHING_IN_COMMON.into(),
+                ..record
+            }
+        } else {
+            record
+        })
+    }
+
+    /// The version of this save that came last from the other phone, even if nobody knows
+    /// yet whether its install finished. `None` once a sync recorded another.
+    pub fn came(&self, peer: &str, save_id: &str) -> Option<&str> {
+        let content = Some(&self.content).filter(|content| content.peer == peer)?;
+        let pending = content.pending.get(save_id);
+        let pending = pending.map(|record| record.fingerprint.as_str());
+        pending.or_else(|| content.came.get(save_id).map(String::as_str))
+    }
+
     /// Finds out from what is in place whether each install that was cut short
     /// had finished.
     pub fn settle(&mut self, store: &Store, peer: &str, view: &View) -> Result<()> {
         self.change(store, peer, |content| {
-            let records = &mut content.records;
-            let unrelated = &mut content.unrelated;
-            content.pending.retain(|save_id, pending| {
-                match view.look_up(save_id) {
-                    Found::Unknown => return true,
+            for (save_id, pending) in content.pending.clone() {
+                match view.look_up(&save_id) {
+                    Found::Unknown => continue,
                     Found::Exactly(now) if now == pending.fingerprint => {
-                        let record = finish(unrelated, save_id, pending.clone());
-                        advance(records, save_id, record);
+                        content.finish(&save_id, pending);
                     }
                     // Not installed, or changed since: then only the person knows.
                     Found::Exactly(_) | Found::Nothing => {
-                        unrelated.remove(save_id);
+                        content.unrelated.remove(&save_id);
                     }
                 }
-                false
-            });
+                content.pending.remove(&save_id);
+            }
         })
     }
 
@@ -106,12 +129,13 @@ impl Ledger {
     pub fn record(&mut self, store: &Store, peer: &str, synced: &Records) -> Result<()> {
         self.change(store, peer, |content| {
             for (save_id, record) in synced {
-                let mut record = record.clone();
-                if content.pending.get(save_id) == Some(&record) {
+                if content.pending.get(save_id) == Some(record) {
                     content.pending.remove(save_id);
-                    record = finish(&mut content.unrelated, save_id, record);
+                    content.finish(save_id, record.clone());
+                } else {
+                    content.came.remove(save_id);
+                    advance(&mut content.records, save_id, record.clone());
                 }
-                advance(&mut content.records, save_id, record);
             }
         })
     }
@@ -120,6 +144,7 @@ impl Ledger {
     pub fn drop(&mut self, store: &Store, peer: &str, gone: &BTreeSet<String>) -> Result<()> {
         self.change(store, peer, |content| {
             content.records.retain(|save_id, _| !gone.contains(save_id));
+            content.came.retain(|save_id, _| !gone.contains(save_id));
         })
     }
 
@@ -146,15 +171,16 @@ impl Ledger {
     }
 }
 
-/// What to write down once the install that brought `record` is over.
-fn finish(unrelated: &mut BTreeSet<String>, save_id: &str, record: Record) -> Record {
-    if unrelated.remove(save_id) {
-        Record {
-            fingerprint: NOTHING_IN_COMMON.into(),
-            ..record
+impl Content {
+    /// Writes down that the install that brought `record` is over.
+    fn finish(&mut self, save_id: &str, record: Record) {
+        self.came.remove(save_id);
+        let mut record = record;
+        if self.unrelated.remove(save_id) {
+            let came = std::mem::replace(&mut record.fingerprint, NOTHING_IN_COMMON.into());
+            self.came.insert(save_id.into(), came);
         }
-    } else {
-        record
+        advance(&mut self.records, save_id, record);
     }
 }
 
@@ -237,13 +263,15 @@ mod tests {
             unrelated: BTreeSet::from(["a".into()]),
             ..Content::default()
         };
-        let records = &mut content.records;
-        for (save_id, record) in content.pending {
-            let record = finish(&mut content.unrelated, &save_id, record);
-            advance(records, &save_id, record);
+        for (save_id, record) in content.pending.clone() {
+            content.finish(&save_id, record);
         }
         assert_eq!(content.records["a"], record(NOTHING_IN_COMMON, 4));
         assert_eq!(content.records["b"], record("common", 4));
         assert!(content.unrelated.is_empty());
+        assert_eq!(
+            content.came,
+            BTreeMap::from([("a".into(), "chosen".into())])
+        );
     }
 }
