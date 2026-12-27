@@ -62,7 +62,8 @@ internal class DriveCommands(private val context: Context) {
             val result = if (task.isSuccessful) task.result else null
             when {
                 result == null -> invoke.tell(reason(task.exception))
-                result.hasResolution() -> invoke.tell(NEEDS_PERSON)
+                // The person may have signed out meanwhile.
+                result.hasResolution() || !isOn -> invoke.tell(NEEDS_PERSON)
                 else -> invoke.signedIn(result)
             }
         }

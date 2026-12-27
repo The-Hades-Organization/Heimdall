@@ -10,7 +10,7 @@ use heimdall_drive::{DriveShelf, Token, Tokens};
 use heimdall_types::DriveTrouble;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
 use heimdall_engine::Host;
 
@@ -57,6 +57,9 @@ impl Answer {
 /// A token lasts an hour, and Play services give the same one again until near its end.
 const FRESH: Duration = Duration::from_secs(5 * 60);
 
+/// For what waits for the network and not for a person.
+const NO_SCREEN_LIMIT: Duration = Duration::from_secs(30);
+
 /// The calls to Kotlin, for the screen and for whoever moves the files.
 pub struct GoogleAccount<H> {
     host: H,
@@ -102,7 +105,9 @@ impl<H: Host> GoogleAccount<H> {
     /// Never puts anything on the screen. `refused` is a token that Drive did not take, so
     /// that the same one does not come back.
     async fn fetch(&self, refused: &str) -> Result<Token, DriveTrouble> {
-        self.ask("driveToken", json!({ "refused": refused })).await
+        let answer = self.ask("driveToken", json!({ "refused": refused }));
+        let answer = timeout(NO_SCREEN_LIMIT, answer).await;
+        answer.unwrap_or(Err(DriveTrouble::Offline))
     }
 
     /// Waits for the person on the screen of Google.
