@@ -4,6 +4,7 @@ mod adopt;
 mod leftovers;
 mod parcel;
 mod shared_store;
+mod unchanged;
 mod unlock;
 
 use std::cell::Cell;

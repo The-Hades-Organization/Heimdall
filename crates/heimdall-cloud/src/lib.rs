@@ -16,6 +16,8 @@ mod mailbox;
 mod shelf;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_unchanged;
 
 #[cfg(any(test, feature = "testing"))]
 pub use folder::FolderShelf;
