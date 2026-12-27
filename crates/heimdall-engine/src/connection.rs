@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::pin::pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use heimdall_core::transfer::{AHEAD, INBOX, OUTBOX};
@@ -11,7 +11,7 @@ use heimdall_sync::{Folders, Link};
 use heimdall_types::{Arrival, Choice, Copied, Invitation, LinkState, Peer, Plan, Report};
 use serde::Deserialize;
 use tokio::sync::{OnceCell, watch};
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use crate::copies::Copies;
 use crate::phone::AndroidPhone;
@@ -20,6 +20,10 @@ use crate::sentences::Queue;
 use crate::{Engine, Host, background, shortcuts};
 
 type Result<T> = std::result::Result<T, String>;
+
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// In the private folder.
 pub const LINK_FOLDER: &str = "link";
@@ -42,6 +46,8 @@ pub struct Connection<H: Host> {
     given_up: watch::Sender<u32>,
     /// One restore at a time, up to the look at what it left.
     restoring: Arc<tokio::sync::Mutex<()>>,
+    /// Since when a restore may still be going on without anybody waiting for it.
+    unsure_restore: Mutex<Option<Instant>>,
 }
 
 impl<H: Host> Default for Connection<H> {
@@ -54,6 +60,7 @@ impl<H: Host> Default for Connection<H> {
             plan: Mutex::default(),
             given_up: watch::Sender::default(),
             restoring: Arc::default(),
+            unsure_restore: Mutex::default(),
         }
     }
 }
@@ -93,12 +100,12 @@ impl<H: Host> Connection<H> {
     }
 
     fn keep_plan(&self, plan: Plan) {
-        *self.plan.lock().unwrap_or_else(PoisonError::into_inner) = Some(plan);
+        *lock(&self.plan) = Some(plan);
     }
 
     /// Empty for a plan that is no longer the last one, which the connection refuses.
     fn queue(&self, plan_id: &str, choices: &[Choice]) -> Queue {
-        let plan = self.plan.lock().unwrap_or_else(PoisonError::into_inner);
+        let plan = lock(&self.plan);
         plan.as_ref()
             .filter(|plan| plan.id == plan_id)
             .map_or_else(Queue::default, |plan| Queue::new(plan, choices))
@@ -294,7 +301,18 @@ impl<H: Host> Engine<H> {
         forgotten
     }
 
+    pub(crate) fn unsure_restore(&self) -> Option<Instant> {
+        *lock(&self.connection.unsure_restore)
+    }
+
+    /// Until [`Self::after_restoring`], what is known of the saves stays in doubt.
+    pub(crate) fn doubt_restore(&self) {
+        *lock(&self.connection.unsure_restore) = Some(Instant::now());
+    }
+
     pub(crate) async fn after_restoring(self: &Arc<Self>) {
+        // First, because what follows asks the program too.
+        lock(&self.connection.unsure_restore).take();
         let noted = match self.link().await {
             Ok(link) => link.after_replacing().await,
             Err(message) => {

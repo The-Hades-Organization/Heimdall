@@ -2,13 +2,15 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use heimdall_core::transfer::AHEAD;
 use heimdall_types::{
     Action, Ahead, Backups, Colors, Game, Reply, Request, RestoreFailure, Restored, Snapshot,
     Status,
 };
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
+use tokio::time::Instant;
 
 use crate::access::Failure;
 use crate::android::ThisPhone;
@@ -25,13 +27,49 @@ const UNREADABLE_ACCEPT: &str = "O Heimdall não entendeu a resposta e não sabe
 const NOT_NOTED: &str = "O Heimdall não conseguiu gravar os próprios dados, então não restaurou \
      nada.";
 
+/// After losing touch with a restore, how long it may still take to begin: the program waits
+/// a few seconds for its turn.
+const LATE_START: Duration = Duration::from_secs(15);
+
 const UNREADABLE_CLOSE: &str = "O Heimdall não sabe se o jogo fechou.";
 
 impl<H: Host> Engine<H> {
     /// JSON of the `Reply` to a request, from the program with the shell uid.
     pub(crate) async fn ask(self: &Arc<Self>, request: &Request) -> Result<String, Failure> {
         let phone = ThisPhone::new(self).map_err(Failure::NotStarted)?;
-        self.access.ask(&phone, request).await
+        let asked = Instant::now();
+        let answer = self.access.ask(&phone, request).await;
+        self.hear(request, asked, &answer);
+        answer
+    }
+
+    /// A restore that nobody saw the end of surely is over once the program does what it
+    /// only does alone.
+    pub(crate) fn hear(
+        self: &Arc<Self>,
+        request: &Request,
+        asked: Instant,
+        answer: &Result<String, Failure>,
+    ) {
+        let Some(unsure) = self.unsure_restore() else {
+            return;
+        };
+        let is_alone = matches!(request, Request::Catalog | Request::Backups);
+        let is_ok = || {
+            let reply = answer.as_ref().ok().and_then(|json| parse_reply(json));
+            matches!(reply, Some(Reply::Ok(IgnoredAny)))
+        };
+        if is_alone && asked >= unsure + LATE_START && is_ok() {
+            let engine = self.clone();
+            // Whoever asked does not wait for it.
+            self.host.runtime().spawn(async move {
+                let _turn = engine.restore_turn().await;
+                // Another restore may have come first, and it is about that one now.
+                if engine.unsure_restore() == Some(unsure) {
+                    engine.after_restoring().await;
+                }
+            });
+        }
     }
 
     /// Not being connected is an answer, not an error.
@@ -77,11 +115,19 @@ impl<H: Host> Engine<H> {
             let answer = engine.ask(&request).await;
             let reply = answer.as_ref().ok().and_then(|json| parse_reply(json));
             // Or the program may still be at it.
-            let is_over = matches!(
-                reply,
-                Some(Reply::<Restored>::Ok(_) | Reply::Error(_) | Reply::GameOpen { .. })
-            ) || matches!(answer, Err(Failure::NotStarted(_)));
-            if is_over {
+            let is_over = match reply {
+                Some(Reply::<Restored>::Ok(_)) => true,
+                // This one is, and an earlier one may not be.
+                Some(Reply::Error(_) | Reply::GameOpen { .. }) => engine.unsure_restore().is_none(),
+                Some(Reply::Unsure(_)) => false,
+                None => {
+                    let is_over = matches!(answer, Err(Failure::NotStarted(_)));
+                    is_over && engine.unsure_restore().is_none()
+                }
+            };
+            if !is_over {
+                engine.doubt_restore();
+            } else {
                 let engine = engine.clone();
                 let runtime = engine.host.runtime();
                 // The person does not wait for it.

@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 use heimdall_cloud::{File, Histories, History, MAX_CONTENT, Package, Relation};
+use heimdall_types::games::kind_of;
 use heimdall_types::{
-    Arrival, Catalog, Conflict, Copied, Direction, Game, Peer, Survey, Verdict, Version,
+    Arrival, Catalog, Conflict, Copied, Direction, Game, Peer, SaveKind, Survey, Verdict, Version,
 };
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
@@ -76,6 +77,20 @@ pub fn forget_past(private: &Path) -> Result<()> {
     })
 }
 
+/// Whether a save made again in the same place always shows in the details, even after it
+/// went further than the old one. A character has nothing of its own but the name, and the
+/// cities that come with TheoTown have the same id in every install. Of those, a version
+/// seen in passing may be all that tells: skipping it would make the new one look like
+/// what the old one became.
+fn tells_a_new_one(save_id: &str) -> bool {
+    match kind_of(save_id) {
+        Some(SaveKind::Farm | SaveKind::World) => true,
+        // Nothing of a plain one is ever compared.
+        Some(SaveKind::Plain) => true,
+        Some(SaveKind::Character | SaveKind::Region) | None => false,
+    }
+}
+
 /// The histories, and what changed since each reading of the saves began.
 pub struct Past {
     histories: Histories,
@@ -123,21 +138,26 @@ impl Past {
         // What is seen now may be replaced in a moment, also when nothing was known of it.
         let is_restoring = lock(&RESTORING).contains(store.folder());
         let view = View::new(catalog.clone());
+        // One that is as it came with the game is nothing of the person, and what they play
+        // from there does not come after what was here.
+        let is_gone = |save_id: &str| view.version(save_id).is_none() || view.is_untouched(save_id);
         let known = self.histories.keys().cloned();
         let listed = catalog.versions.iter();
         let mut save_ids: Vec<_> = listed.map(|version| version.save.id.clone()).collect();
-        save_ids.extend(known.filter(|save_id| view.version(save_id).is_none()));
+        save_ids.extend(known.filter(|save_id| is_gone(save_id)));
         save_ids.retain(|save_id| {
             view.look_up(save_id) != Found::Unknown
                 && self.changed.get(save_id).is_none_or(|at| *at <= mark)
         });
         self.change(store, &save_ids, |save_id, history| {
             let now = match view.look_up(save_id) {
+                Found::Exactly(_) if view.is_untouched(save_id) => None,
                 Found::Exactly(now) => Some(now),
                 Found::Nothing => None,
                 Found::Unknown => return,
             };
-            if Game::of_save(save_id).is_some_and(|game| open.contains(&game)) {
+            let is_open = Game::of_save(save_id).is_some_and(|game| open.contains(&game));
+            if is_open && tells_a_new_one(save_id) {
                 history.observe_open(now);
             } else {
                 history.observe(now);

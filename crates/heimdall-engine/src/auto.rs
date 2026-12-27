@@ -365,7 +365,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     use heimdall_cloud::{FolderShelf, Listing};
-    use heimdall_types::{Catalog, Game, Save, SaveKind};
+    use heimdall_types::{Catalog, City, Details, Game, Save, SaveKind};
 
     use super::*;
 
@@ -378,6 +378,8 @@ mod tests {
         folder: Arc<FolderShelf>,
         content: RefCell<String>,
         is_open: Cell<bool>,
+        /// As it came with the game.
+        is_untouched: Cell<bool>,
         takes: Cell<usize>,
         refusal: RefCell<Option<Refusal>>,
     }
@@ -391,6 +393,7 @@ mod tests {
                 folder: Arc::new(FolderShelf::new(root.join("shelf"))),
                 content: RefCell::new("1".into()),
                 is_open: Cell::new(false),
+                is_untouched: Cell::new(false),
                 takes: Cell::new(0),
                 save: Save {
                     id: WORLD.into(),
@@ -441,24 +444,47 @@ mod tests {
 
     impl Saves for Fake {
         async fn survey(&self) -> Result<Survey> {
-            let details = heimdall_types::Details::World {
-                seed: "seed".into(),
-                width: 1,
-                height: 1,
-                mode: None,
-                times_saved: self.content.borrow().parse().unwrap(),
+            let progress = self.content.borrow().parse().unwrap();
+            let details = match self.save.kind {
+                SaveKind::World => Some(Details::World {
+                    seed: "seed".into(),
+                    width: 1,
+                    height: 1,
+                    mode: None,
+                    times_saved: u32::try_from(progress).unwrap(),
+                }),
+                SaveKind::Character => Some(Details::Character {
+                    difficulty: None,
+                    played_ms: progress,
+                }),
+                SaveKind::Region => {
+                    let city = City {
+                        id: "c".into(),
+                        name: "Porto".into(),
+                        inhabitants: 1,
+                        times_saved: progress,
+                        played: progress,
+                    };
+                    Some(Details::Region {
+                        region: "r".into(),
+                        cities: [("7_4.city".into(), city)].into(),
+                    })
+                }
+                _ => None,
             };
-            let has_progress = self.save.kind.has_progress();
             let version = Version {
                 save: Save {
-                    details: has_progress.then_some(details),
+                    details,
                     ..self.save.clone()
                 },
                 fingerprint: Some(self.content.borrow().clone()),
             };
+            let (untouched, versions) =
+                [version].into_iter().partition(|_| self.is_untouched.get());
             Ok(Survey {
                 catalog: Catalog {
-                    versions: vec![version],
+                    versions,
+                    untouched,
                     complete: vec![self.save.game],
                     ..Catalog::default()
                 },
@@ -551,6 +577,38 @@ mod tests {
         let versions = fake.listing().await.versions;
         let prints: Vec<_> = versions.iter().map(|v| v.fingerprint.as_str()).collect();
         assert_eq!(prints, ["30", "40", "50"]);
+    }
+
+    /// It went further than the old one before it was ever sent, and only a look with the
+    /// game open tells that it is not what the old one became.
+    #[tokio::test(start_paused = true)]
+    async fn one_made_again_and_seen_with_the_game_open_keeps_the_old_one() {
+        let character = (
+            "terraria/Players/ana.plr",
+            Game::Terraria,
+            SaveKind::Character,
+        );
+        let region = ("theotown/regions/default", Game::Theotown, SaveKind::Region);
+        for (saved, is_untouched) in [(character, false), (region, false), (region, true)] {
+            let mut fake = Fake::new("made-again");
+            (fake.save.id, fake.save.game, fake.save.kind) = (saved.0.into(), saved.1, saved.2);
+            assert_eq!(play_and_run(&fake, "50").await.sent, 1);
+            fake.is_open.set(true);
+            fake.is_untouched.set(is_untouched);
+            fake.play("1");
+            assert_eq!(fake.run().await, Done::default());
+            fake.is_open.set(false);
+            fake.is_untouched.set(false);
+            for content in ["60", "70", "80", "90"] {
+                assert_eq!(play_and_run(&fake, content).await.sent, 1);
+            }
+            let versions = fake.listing().await.versions;
+            let prints: Vec<_> = versions.iter().map(|v| v.fingerprint.as_str()).collect();
+            // Of the new one, those that are old still leave.
+            assert_eq!(prints, ["50", "70", "80", "90"], "{saved:?}");
+            let is_told = versions[1].ancestors.contains(&"50".to_owned());
+            assert_eq!(is_told, !is_untouched);
+        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -8,8 +8,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use heimdall_cloud::{Account, AccountState, FolderShelf, Shelf, ShelfError, Work};
+use heimdall_sync::Lineage;
 use heimdall_types::{
-    Action, Catalog, CloudState, Direction, Game, GlanceList, LinkState, Save, SaveKind, Version,
+    Action, Catalog, CloudState, Direction, Game, GlanceList, LinkState, Request, Save, SaveKind,
+    Survey, Version,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -19,6 +21,7 @@ use tokio::runtime::Handle;
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 
+use crate::access::Failure;
 use crate::android::key_store;
 use crate::cloud::to_send;
 use crate::{Engine, Event, Host};
@@ -216,6 +219,98 @@ async fn a_damaged_identity_does_not_keep_backups_from_coming_back() {
     let reason = engine.before_restoring().await.unwrap_err();
     assert!(reason.contains("os error"), "{reason}");
     fs::remove_dir_all(&engine.host.folder).unwrap();
+}
+
+/// What was known goes on being in doubt after a restore that nobody saw the end of, and
+/// only until the program shows that it is over.
+#[tokio::test]
+async fn the_doubt_of_a_lost_restore_ends_with_a_later_request() {
+    let engine = engine("lost-restore");
+    let ok = Ok(r#"{"ok":{"anything":[]}}"#.to_owned());
+    let taken = Ok(r#"{"error":"another one"}"#.to_owned());
+    let lost = Err(Failure::Unsure("?".into()));
+    engine.before_restoring().await.unwrap();
+    engine.doubt_restore();
+    let lineage = Lineage::open(&engine.host.folder.join("link")).unwrap();
+    let is_followed = |times: u32| {
+        let see = |content: u32| {
+            let survey = world_as(&format!("print{content}"));
+            let mark = lineage.mark();
+            let histories = lineage.observe(&survey, mark).unwrap();
+            histories.values().next().unwrap().ancestors().len()
+        };
+        see(times * 2);
+        see(times * 2 + 1) > 0
+    };
+    assert!(!is_followed(1));
+
+    let since = engine.unsure_restore().unwrap();
+    let later = since + Duration::from_secs(60);
+    for (request, asked, answer) in [
+        // It may not have begun yet.
+        (Request::Catalog, since, &ok),
+        (Request::Catalog, later, &taken),
+        (Request::Backups, later, &lost),
+        // Answered even in the middle of a restore.
+        (Request::ReadSaves, later, &ok),
+        (Request::Survey, later, &ok),
+    ] {
+        engine.hear(&request, asked, answer);
+        sleep(Duration::from_millis(50)).await;
+        assert_eq!(engine.unsure_restore(), Some(since), "{request:?}");
+    }
+    assert!(!is_followed(2));
+
+    // Another restore that did not begin says nothing of the first.
+    engine.restore("7".into()).await.unwrap_err();
+    assert!(engine.unsure_restore().is_some());
+    assert!(!is_followed(3));
+
+    // Not while another one goes on.
+    let turn = engine.restore_turn().await;
+    let since = engine.unsure_restore().unwrap();
+    let later = since + Duration::from_secs(60);
+    engine.hear(&Request::Backups, later, &ok);
+    sleep(Duration::from_millis(50)).await;
+    assert_eq!(engine.unsure_restore(), Some(since));
+    drop(turn);
+    let ended = async {
+        // The first of the two is the one that is in place.
+        let mut times = 4;
+        while !is_followed(times) {
+            times += 1;
+            sleep(Duration::from_millis(20)).await;
+        }
+    };
+    let limit = Duration::from_secs(30);
+    assert!(timeout(limit, ended).await.is_ok());
+    assert_eq!(engine.unsure_restore(), None);
+    drop(lineage);
+    fs::remove_dir_all(&engine.host.folder).unwrap();
+}
+
+fn world_as(fingerprint: &str) -> Survey {
+    let save = Save {
+        id: "terraria/Worlds/earth.wld".into(),
+        game: Game::Terraria,
+        kind: SaveKind::World,
+        name: "Earth".into(),
+        saved_at: 1,
+        size: 1,
+        details: None,
+        warning: None,
+    };
+    Survey {
+        catalog: Catalog {
+            versions: vec![Version {
+                save,
+                fingerprint: Some(fingerprint.into()),
+            }],
+            complete: vec![Game::Terraria],
+            ..Catalog::default()
+        },
+        busy: vec![],
+    }
 }
 
 /// As if it had been paired with another phone in an earlier run.
