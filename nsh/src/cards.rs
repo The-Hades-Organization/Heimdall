@@ -64,6 +64,8 @@ fn button_shape(
         .items_center()
         .justify_center()
         .gap(px(8.0))
+        // A long answer breaks inside a dialog that wraps its buttons.
+        .max_w_full()
         .min_h(px(48.0))
         .px(px(12.0))
         .py(px(8.0))

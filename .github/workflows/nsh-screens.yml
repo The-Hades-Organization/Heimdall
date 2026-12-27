@@ -75,6 +75,13 @@ jobs:
           debug = false
           END
 
+      # The rest of this runs on made-up saves, so nothing else here compiles `live.rs`.
+      - name: Lint with and without the made-up saves
+        working-directory: nsh
+        run: |
+          cargo clippy -p heimdall-nsh
+          cargo clippy -p heimdall-nsh --features samples
+
       - name: Made-up saves
         run: sed -i 's/^\[features\]$/&\ndefault = ["samples"]/' nsh/Cargo.toml
 

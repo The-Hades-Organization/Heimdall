@@ -78,6 +78,8 @@ fn note(ui: Ui, arrival: Arrival) -> impl IntoElement {
         .disabled(is_busy)
         .on_press(move || ui.ask(Ask::AnswerArrival(arrival.clone(), false)))
         .group()
+        .flex_row()
+        .items_center()
         .justify_center()
         .min_h(px(48.0))
         .px(px(12.0))
