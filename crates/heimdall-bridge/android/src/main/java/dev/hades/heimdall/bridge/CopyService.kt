@@ -60,8 +60,12 @@ class CopyService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Closing the app from the recent apps ends the process, and the copy with it. */
+    /**
+     * The person closed the app from the recent apps. Where the copy outlives that, this goes
+     * on with its notification until the copy ends, and Android spares the process meanwhile.
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (OUTLIVES_ITS_SCREEN) return
         // These have a task of their own, and leaving it is not closing the app.
         when (rootIntent?.component?.className) {
             ShortcutActivity::class.java.name, ChoiceActivity::class.java.name -> return

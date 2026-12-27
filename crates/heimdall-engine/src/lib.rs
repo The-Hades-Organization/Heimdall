@@ -51,8 +51,8 @@
 //!   Android throws away: the host sends it to logcat. The lines never have the name of a
 //!   save, a code or a key.
 //!
-//! `CopyService.onTaskRemoved` counts on the process ending with the last activity, as
-//! Tauri does. Where it lives on, a copy goes on after the app is swiped away.
+//! `OUTLIVES_ITS_SCREEN`, of each interface, says whether the engine goes on after the last
+//! activity. If so, `CopyService` stays until the end of a copy when the app is swiped away.
 //!
 //! The work with the app closed needs no engine: `Background.kt` calls the functions of
 //! `background.rs` by their JNI names, in the library that `Native` loaded. The host has
