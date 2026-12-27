@@ -1655,6 +1655,37 @@ dd {
   overflow-wrap: anywhere;
 }
 
+.alert {
+  display: flex;
+  gap: 12px;
+  max-width: 60ch;
+  padding: 12px 16px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.alert .icon {
+  flex: none;
+  color: inherit;
+  fill: currentColor;
+}
+
+.alert > span {
+  min-width: 0;
+}
+
+.alert.to-solve {
+  margin: 0 16px 16px;
+  background: var(--tertiary-container);
+  color: var(--on-tertiary-container);
+}
+
+.item.note .alert.failed {
+  margin: 8px 0;
+  background: var(--error-container);
+  color: var(--on-error-container);
+}
+
 .widgets-title {
   margin-top: 32px;
 }

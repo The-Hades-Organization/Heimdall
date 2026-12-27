@@ -4,6 +4,7 @@ use heimdall_types::Ahead;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
+use crate::arrivals::Alert;
 use crate::bridge::ahead as bridge;
 use crate::sheet::SheetFrame;
 
@@ -78,7 +79,7 @@ pub fn AheadSheet() -> impl IntoView {
                                 failure
                                     .get()
                                     .or_else(|| is_stuck.then(|| REFUSED.into()))
-                                    .map(|text| view! { <p class="body-medium answer">{text}</p> })
+                                    .map(|text| view! { <Alert tone="to-solve" text /> })
                             }}
                         </div>
                     </li>
@@ -86,7 +87,7 @@ pub fn AheadSheet() -> impl IntoView {
                         <li>
                             <SwitchRow
                                 name="Mandar para o outro celular"
-                                support="Só chega se o Heimdall estiver aberto lá na hora. Lá, a versão espera: nada é trocado sem um toque."
+                                support="Tenta de vez em quando e só chega se o Heimdall estiver aberto lá na hora. Lá, nada é trocado sem um toque."
                                 is_on=Signal::derive(move || is(|ahead| ahead.sends))
                                 is_locked
                                 on_press=move || {

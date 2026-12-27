@@ -1,6 +1,6 @@
 //! Versions that the other phone left here, for the person to decide.
 
-use heimdall_types::{Arrival, Conflict, Verdict};
+use heimdall_types::{Arrival, Conflict, Obstacle, Verdict};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -8,13 +8,20 @@ use crate::app::App;
 use crate::bridge::arrivals as bridge;
 use crate::icons::{Icon, draw};
 
+#[derive(Clone)]
+struct Failure {
+    save_id: String,
+    fingerprint: String,
+    reason: String,
+}
+
 #[derive(Clone, Copy)]
 pub struct Arrivals {
     list: RwSignal<Vec<Arrival>>,
     /// The save whose answer is being carried out.
     busy: RwSignal<Option<String>>,
-    /// Why the last answer did not work, by save.
-    failure: RwSignal<Option<(String, String)>>,
+    /// The version whose last answer did not work, and why.
+    failure: RwSignal<Option<Failure>>,
 }
 
 impl Arrivals {
@@ -22,7 +29,16 @@ impl Arrivals {
         Self {
             list: RwSignal::new(Vec::new()),
             busy: RwSignal::new(None),
+            #[cfg(not(feature = "samples"))]
             failure: RwSignal::new(None),
+            #[cfg(feature = "samples")]
+            failure: RwSignal::new(crate::samples::arrival_failure().map(|(save_id, reason)| {
+                Failure {
+                    save_id,
+                    fingerprint: "new".into(),
+                    reason,
+                }
+            })),
         }
     }
 
@@ -52,8 +68,7 @@ impl App {
         if busy.with_untracked(Option::is_some) {
             return;
         }
-        let save_id = arrival.comparison.save_id.clone();
-        busy.set(Some(save_id.clone()));
+        busy.set(Some(arrival.comparison.save_id.clone()));
         failure.set(None);
         spawn_local(async move {
             let answered = if is_wanted {
@@ -67,7 +82,11 @@ impl App {
                     self.notify(format!("{} atualizado", name(&arrival)));
                 }
                 Ok(()) => {}
-                Err(reason) => failure.set(Some((save_id, reason))),
+                Err(reason) => failure.set(Some(Failure {
+                    save_id: arrival.comparison.save_id.clone(),
+                    fingerprint: arrival.fingerprint.clone(),
+                    reason,
+                })),
             }
             if is_wanted {
                 // Even a failed attempt may have created a backup.
@@ -87,6 +106,12 @@ fn name(arrival: &Arrival) -> String {
 /// What using it would do, in the words of the case.
 fn explain(arrival: &Arrival) -> &'static str {
     match arrival.comparison.verdict {
+        Verdict::Blocked(Obstacle::NoFolderHere) => {
+            "Falta o jogo neste celular. Abra o jogo aqui uma vez para usar esta versão."
+        }
+        Verdict::Blocked(_) => {
+            "O Heimdall não conseguiu ler os saves deste jogo aqui. Por enquanto, ela fica guardada."
+        }
         Verdict::Ask(Conflict::DeletedHere) => {
             "Este save foi apagado neste celular. Se usar, ele volta."
         }
@@ -107,6 +132,16 @@ fn explain(arrival: &Arrival) -> &'static str {
     }
 }
 
+/// Something that the person has to know before going on, with its icon.
+#[component]
+pub fn Alert(tone: &'static str, #[prop(into)] text: String) -> impl IntoView {
+    view! {
+        <p class=format!("alert body-medium {tone}")>
+            {draw(Icon::Error)} <span>{text}</span>
+        </p>
+    }
+}
+
 #[component]
 pub fn ArrivalNotes() -> impl IntoView {
     let app = expect_context::<App>();
@@ -120,16 +155,17 @@ pub fn ArrivalNotes() -> impl IntoView {
         peer.unwrap_or_else(|| "outro celular".into())
     };
     let note = move |arrival: Arrival| {
-        let save_id = StoredValue::new(arrival.comparison.save_id.clone());
+        let can_use = !matches!(arrival.comparison.verdict, Verdict::Blocked(_));
         let arrival = StoredValue::new(arrival);
         let is_busy = move || busy.with(Option::is_some);
-        let text = move || {
-            let failure = failure.get();
-            let failure = failure.filter(|(id, _)| save_id.with_value(|save_id| id == save_id));
-            failure.map_or_else(
-                || arrival.with_value(|arrival| explain(arrival).to_owned()),
-                |(_, reason)| reason,
-            )
+        // Next to what the question is now, which may have changed with the failure.
+        let failed = move || {
+            let failure = failure.get()?;
+            let is_this = arrival.with_value(|arrival| {
+                failure.save_id == arrival.comparison.save_id
+                    && failure.fingerprint == arrival.fingerprint
+            });
+            is_this.then(|| view! { <Alert tone="failed" text=failure.reason /> })
         };
         let answer = move |is_wanted| app.answer_arrival(arrival.get_value(), is_wanted);
         view! {
@@ -143,16 +179,19 @@ pub fn ArrivalNotes() -> impl IntoView {
                         )
                     }}
                 </p>
-                <p class="body-medium" role="status">{text}</p>
+                <div role="status">{failed}</div>
+                <p class="body-medium">{arrival.with_value(explain)}</p>
                 <div class="ways-out">
-                    <button
-                        class="text-button label-large pressable"
-                        aria-disabled=move || is_busy().then_some("true")
-                        on:click=move |_| answer(true)
-                    >
-                        {draw(Icon::Check)}
-                        <span>"Usar esta versão"</span>
-                    </button>
+                    <Show when=move || can_use>
+                        <button
+                            class="text-button label-large pressable"
+                            aria-disabled=move || is_busy().then_some("true")
+                            on:click=move |_| answer(true)
+                        >
+                            {draw(Icon::Check)}
+                            <span>"Usar esta versão"</span>
+                        </button>
+                    </Show>
                     <button
                         class="text-button label-large pressable"
                         aria-disabled=move || is_busy().then_some("true")
@@ -175,6 +214,7 @@ pub fn ArrivalNotes() -> impl IntoView {
                             arrival.comparison.save_id.clone(),
                             arrival.fingerprint.clone(),
                             arrival.expected.clone(),
+                            matches!(arrival.comparison.verdict, Verdict::Blocked(_)),
                         )
                     }
                     children=note

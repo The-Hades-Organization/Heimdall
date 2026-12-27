@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use heimdall_types::{
     Access, Action, Ahead, Arrival, Backup, Comparison, Conflict, Details, Difficulty, Direction,
-    FolderState, Game, GameSaves, InstalledGame, RestoreFailure, Restored, SETUP_STEPS, Save,
-    SaveKind, Season, Snapshot, Status, Verdict, Warning, WorldMode,
+    FolderState, Game, GameSaves, InstalledGame, Obstacle, RestoreFailure, Restored, SETUP_STEPS,
+    Save, SaveKind, Season, Snapshot, Status, Verdict, Warning, WorldMode,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -102,6 +102,19 @@ pub fn prepare() {
     }
 }
 
+/// The save and what went wrong with the last answer.
+pub fn arrival_failure() -> Option<(String, String)> {
+    let reason = match scene().as_str() {
+        "arrivals-failed" => "O jogo está aberto. Feche o jogo e tente de novo.",
+        "arrivals-changed" => {
+            "O save que seria substituído mudou depois da comparação. Nada foi alterado. Feche \
+             o jogo e sincronize de novo."
+        }
+        _ => return None,
+    };
+    Some(("cambuca".into(), reason.into()))
+}
+
 pub fn arrivals() -> Vec<Arrival> {
     let arrival = |id: &str, verdict| {
         let mut saves = snapshot().games.into_iter().flat_map(|game| game.saves);
@@ -117,13 +130,16 @@ pub fn arrivals() -> Vec<Arrival> {
             expected: Some("old".into()),
         })
     };
-    if scene() != "arrivals" {
-        return Vec::new();
-    }
     let both = Verdict::Ask(Conflict::BothChanged);
+    let verdicts = match scene().as_str() {
+        "arrivals" | "arrivals-failed" => [Verdict::Go(Direction::Receive), both],
+        // The save changed here after the person looked.
+        "arrivals-changed" => [both, Verdict::Blocked(Obstacle::NoFolderHere)],
+        _ => return Vec::new(),
+    };
     [
-        arrival("cambuca", Verdict::Go(Direction::Receive)),
-        arrival("ana", both),
+        arrival("cambuca", verdicts[0]),
+        arrival("ravena", verdicts[1]),
     ]
     .into_iter()
     .flatten()
