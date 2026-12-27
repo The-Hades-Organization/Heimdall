@@ -1,7 +1,11 @@
 //! The ways into Heimdall from outside the app: what a tap on them does, what they show
 //! and the sheet that adds them.
 
-use heimdall_types::{Glance, GlanceList, Shortcuts, WidgetKind};
+use heimdall_types::{Glance, GlanceList, Shortcuts};
+use heimdall_view::shortcuts::{
+    HEADING, LEAD, ON_HOME_SCREEN, SETS, Shortcut, TITLE, WAITING, WIDGETS, WIDGETS_NOTE,
+    WidgetSet, support as support_of,
+};
 use leptos::ev;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -10,7 +14,7 @@ use crate::app::{App, Layer};
 use crate::bridge::shortcuts as bridge;
 use crate::icons::{Icon, draw};
 use crate::sheet::SheetFrame;
-use crate::widgets::{self, Miniature, SETS, WidgetSet};
+use crate::widgets::Miniature;
 use crate::{glance, panel, record, storage};
 
 /// The tap on the button of a shortcut. It is worth one comparison.
@@ -156,66 +160,10 @@ impl App {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shortcut {
-    Tile,
-    Widget(WidgetKind),
-}
-
-impl Shortcut {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Tile => "Configurações rápidas",
-            Self::Widget(kind) => widgets::name(kind),
-        }
-    }
-
-    /// For TalkBack, once it is there.
-    fn arrival(self) -> String {
-        match self {
-            Self::Tile => "Botão das Configurações rápidas adicionado".into(),
-            Self::Widget(kind) => format!("Widget {} adicionado", widgets::name(kind)),
-        }
-    }
-
-    /// Android only says it of a tile that Heimdall already saw coming or going, so not
-    /// knowing is the usual answer before the first one. Adding it twice does no harm.
-    fn is_there(self, found: Option<&Shortcuts>) -> bool {
-        found.is_some_and(|found| match self {
-            Self::Tile => found.tile == Some(true),
-            Self::Widget(kind) => found.added.contains(&kind),
-        })
-    }
-
-    /// A home screen takes the same widget many times; there is only one tile.
-    /// `is_there` is `None` until Android answers.
-    fn can_add(self, is_there: Option<bool>) -> bool {
-        match self {
-            Self::Tile => is_there == Some(false),
-            Self::Widget(_) => true,
-        }
-    }
-
-    async fn add(self) -> Result<bool, String> {
-        match self {
-            Self::Tile => bridge::add_tile().await,
-            Self::Widget(kind) => bridge::add_widget(kind).await,
-        }
-    }
-
-    /// What to say after asking Android, or `None` when there is nothing to explain. A
-    /// phone where it can only be done by hand says how in the error.
-    fn answer(self, added: Result<bool, String>) -> Option<String> {
-        match (added, self) {
-            (Ok(true), _) => None,
-            (Ok(false), Self::Tile) => {
-                Some("O botão não entrou nas Configurações rápidas. Nada mudou.".into())
-            }
-            (Ok(false), Self::Widget(_)) => {
-                Some("A tela inicial não abriu o pedido do widget. Nada mudou.".into())
-            }
-            (Err(reason), _) => Some(reason),
-        }
+async fn add_shortcut(shortcut: Shortcut) -> Result<bool, String> {
+    match shortcut {
+        Shortcut::Tile => bridge::add_tile().await,
+        Shortcut::Widget(kind) => bridge::add_widget(kind).await,
     }
 }
 
@@ -263,17 +211,15 @@ pub fn ShortcutsSheet() -> impl IntoView {
         }
     };
     view! {
-        <SheetFrame name="Atalhos e widgets">
+        <SheetFrame name=TITLE>
             <div class="content">
-                <h2 class="headline-small">"Sincronizar com um toque"</h2>
-                <p class="body-large lead">
-                    "O atalho abre o Heimdall, compara os saves e copia se não houver nada a escolher. Deixe o Heimdall aberto também no outro celular."
-                </p>
+                <h2 class="headline-small">{HEADING}</h2>
+                <p class="body-large lead">{LEAD}</p>
                 <ul class="kept shortcuts">
                     <Row shortcut=Shortcut::Tile found answer />
                 </ul>
-                <h3 class="title-large widgets-title">"Widgets"</h3>
-                <p class="body-medium">"Todos estão também na lista de widgets do Android."</p>
+                <h3 class="title-large widgets-title">{WIDGETS}</h3>
+                <p class="body-medium">{WIDGETS_NOTE}</p>
                 {SETS.iter().map(set).collect_view()}
             </div>
         </SheetFrame>
@@ -305,7 +251,7 @@ fn Row(shortcut: Shortcut, found: Found, answer: Answer) -> impl IntoView {
         asking.set(true);
         answer.set(None);
         spawn_local(async move {
-            let reply = shortcut.add().await;
+            let reply = add_shortcut(shortcut).await;
             let now = bridge::shortcuts().await;
             // All of these are gone once the sheet closes.
             asking.try_set(false);
@@ -318,28 +264,23 @@ fn Row(shortcut: Shortcut, found: Found, answer: Answer) -> impl IntoView {
             return Some(
                 view! {
                     <i class="spinner"></i>
-                    <span class="sr-only">"Esperando a resposta do Android"</span>
+                    <span class="sr-only">{WAITING}</span>
                 }
                 .into_any(),
             );
         }
-        let (icon, label) = match (shortcut, is_there.get()) {
-            (Shortcut::Tile, None) => return None,
-            (Shortcut::Tile, Some(true)) => (Icon::Check, "Adicionado"),
-            (Shortcut::Widget(_), Some(true)) => (Icon::Add, "Adicionar outro"),
-            (_, Some(false) | None) => (Icon::Add, "Adicionar"),
-        };
+        let (icon, label) = shortcut.action(is_there.get())?;
         Some(view! { {draw(icon)} {label} }.into_any())
     };
     let is_done = move || shortcut == Shortcut::Tile && is_there.get() == Some(true);
     let support = move |kind| {
         if is_there.get() == Some(true) {
             view! {
-                <span class="badge">{draw(Icon::Check)} "Na tela inicial"</span>
+                <span class="badge">{draw(Icon::Check)} {ON_HOME_SCREEN}</span>
             }
             .into_any()
         } else {
-            widgets::support(kind).into_any()
+            support_of(kind).into_any()
         }
     };
     let label = view! { <span class="name body-large">{shortcut.label()}</span> };
@@ -392,47 +333,5 @@ fn Row(shortcut: Shortcut, found: Found, answer: Answer) -> impl IntoView {
                 {move || said().map(|text| view! { <p class="body-medium answer">{text}</p> })}
             </div>
         </li>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const EVERY: [Shortcut; 3] = [
-        Shortcut::Tile,
-        Shortcut::Widget(WidgetKind::Adaptive),
-        Shortcut::Widget(WidgetKind::Save),
-    ];
-
-    #[test]
-    fn each_widget_is_known_apart() {
-        let found = Shortcuts {
-            tile: None,
-            widget: Some(true),
-            added: vec![WidgetKind::Save],
-        };
-        let there = EVERY.map(|shortcut| shortcut.is_there(Some(&found)));
-        assert_eq!(there, [false, false, true]);
-        assert_eq!(EVERY.map(|shortcut| shortcut.is_there(None)), [false; 3]);
-    }
-
-    #[test]
-    fn a_widget_can_be_added_again_and_the_tile_cannot() {
-        let can_add = |is_there| EVERY.map(|shortcut| shortcut.can_add(is_there));
-        assert_eq!(can_add(Some(true)), [false, true, true]);
-        assert_eq!(can_add(Some(false)), [true; 3]);
-        // The tile waits for Android to say whether it is there.
-        assert_eq!(can_add(None), [false, true, true]);
-    }
-
-    #[test]
-    fn only_a_refusal_or_a_failure_is_explained() {
-        for shortcut in EVERY {
-            assert_eq!(shortcut.answer(Ok(true)), None);
-            assert!(shortcut.answer(Ok(false)).is_some());
-            let failed = shortcut.answer(Err("Motivo.".into()));
-            assert_eq!(failed.as_deref(), Some("Motivo."));
-        }
     }
 }

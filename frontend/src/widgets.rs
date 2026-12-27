@@ -1,54 +1,10 @@
-//! The widgets as the person picks them: how they are grouped, named and drawn.
+//! The widgets as the person picks them, drawn small.
 
 use heimdall_types::{Game, WidgetKind};
 use leptos::prelude::*;
 
 use crate::app::App;
 use crate::icons::{Icon, draw};
-
-pub struct WidgetSet {
-    pub title: &'static str,
-    pub kinds: &'static [WidgetKind],
-}
-
-/// In the order of the sheet, with each widget once.
-pub const SETS: [WidgetSet; 3] = [
-    WidgetSet {
-        title: "Um que se adapta",
-        kinds: &[WidgetKind::Adaptive],
-    },
-    WidgetSet {
-        title: "Um para cada uso",
-        kinds: &[WidgetKind::Sync, WidgetKind::Game, WidgetKind::Games],
-    },
-    WidgetSet {
-        title: "Save por save",
-        kinds: &[WidgetKind::Saves, WidgetKind::Save],
-    },
-];
-
-/// The same as in the list of widgets of Android, in `heimdall_strings.xml`.
-pub fn name(kind: WidgetKind) -> &'static str {
-    match kind {
-        WidgetKind::Adaptive => "Heimdall",
-        WidgetKind::Sync => "Sincronizar",
-        WidgetKind::Game => "Um jogo",
-        WidgetKind::Games => "Todos os jogos",
-        WidgetKind::Saves => "Saves lado a lado",
-        WidgetKind::Save => "Um save",
-    }
-}
-
-pub fn support(kind: WidgetKind) -> &'static str {
-    match kind {
-        WidgetKind::Adaptive => "Aumente para ver mais",
-        WidgetKind::Sync => "Só o botão",
-        WidgetKind::Game => "Escolha o jogo ao soltar",
-        WidgetKind::Games => "O que falta em cada um",
-        WidgetKind::Saves => "Que celular está na frente",
-        WidgetKind::Save => "Escolha o save ao soltar",
-    }
-}
 
 /// The widget in miniature, with made-up saves. Only for the eyes.
 #[component]
@@ -214,26 +170,5 @@ fn Art(game: Game) -> impl IntoView {
             </span>
         }
         .into_any(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_widget_is_offered_once() {
-        let offered: Vec<_> = SETS.iter().flat_map(|set| set.kinds).copied().collect();
-        assert_eq!(
-            offered,
-            [
-                WidgetKind::Adaptive,
-                WidgetKind::Sync,
-                WidgetKind::Game,
-                WidgetKind::Games,
-                WidgetKind::Saves,
-                WidgetKind::Save,
-            ]
-        );
     }
 }

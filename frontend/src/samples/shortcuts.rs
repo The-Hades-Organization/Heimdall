@@ -8,7 +8,7 @@ use leptos::prelude::*;
 
 use super::{FOREVER, scene, sleep};
 use crate::bridge;
-use crate::widgets::SETS;
+use heimdall_view::shortcuts::SETS;
 
 /// By then the scene has compared the saves, and the return to the app is in the past.
 const LATER: std::time::Duration = std::time::Duration::from_secs(6);

@@ -19,4 +19,5 @@ pub mod problem;
 pub mod record;
 pub mod restore;
 pub mod setup;
+pub mod shortcuts;
 pub mod text;

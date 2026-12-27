@@ -391,7 +391,7 @@ pub fn MenuPopup() -> impl IntoView {
                 on:click=move |_| app.replace_top(Layer::Sheet(Sheet::Shortcuts))
             >
                 {draw(Icon::Widget)}
-                <span>"Atalhos e widgets"</span>
+                <span>{heimdall_view::shortcuts::TITLE}</span>
             </button>
             <button
                 class="body-large pressable"
