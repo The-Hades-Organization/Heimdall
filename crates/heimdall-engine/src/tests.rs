@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use heimdall_types::{Action, Game, GlanceList, LinkState};
+use heimdall_types::{Action, Direction, Game, GlanceList, LinkState};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -53,6 +53,7 @@ impl Host for FakeHost {
         let answer = match command {
             "phone" => json!({ "name": "Galaxy", "addresses": [] }),
             "privilegedProgram" => json!({ "path": "/data/app/program" }),
+            "findAdb" => json!({ "port": 1 }),
             "takeShortcut" => json!({ "pressed": true }),
             _ => Value::Null,
         };
@@ -257,5 +258,80 @@ async fn kotlin_hears_the_names_and_arguments_it_knows() {
         ("setWorksAhead", json!({ "on": true, "sends": true })),
     ];
     assert_eq!(calls, expected.map(|(name, value)| (name.into(), value)));
+    fs::remove_dir_all(&engine.host.folder).unwrap();
+}
+
+fn announced_port(engine: &Engine<FakeHost>) -> u16 {
+    let calls = engine.host.calls.lock().unwrap();
+    let announced = calls.iter().find(|(name, _)| name == "announce").unwrap();
+    u16::try_from(announced.1["port"].as_u64().unwrap()).unwrap()
+}
+
+/// Android may lose the camera or the permission with its screen.
+#[tokio::test]
+async fn a_request_that_android_lost_does_not_keep_the_phone_listening() {
+    for (name, slow) in [("camera", "scan"), ("permission", "allowLocalNetwork")] {
+        let engine = slow_engine(name, Some(slow));
+        pair_with_another(&engine);
+        engine.start(true);
+        engine.host.hear("announce").await;
+        let port = announced_port(&engine);
+        let asked = tokio::spawn({
+            let engine = engine.clone();
+            async move {
+                match name {
+                    "camera" => engine.scan_invitation().await.is_ok(),
+                    _ => engine.invite().await.is_ok(),
+                }
+            }
+        });
+        engine.host.hear(slow).await;
+        // The person leaves the pairing, and then the app.
+        engine.cancel_link().await.unwrap();
+        engine.set_on_screen(false);
+        engine.host.hear("stopNetwork").await;
+        assert!(!lets_in(port).await, "{name}");
+        // Leaving the camera is no failure.
+        let answer = timeout(Duration::from_secs(1), asked).await;
+        assert_eq!(answer.expect("still asking").unwrap(), name == "camera");
+        fs::remove_dir_all(&engine.host.folder).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn no_game_is_closed_during_a_copy() {
+    let engine = engine("copying");
+    let store = key_store(&engine.host).unwrap();
+    store.confirm(&store.for_pairing().unwrap()).unwrap();
+    let copying = LinkState::Copying {
+        leads: false,
+        save_id: "a".into(),
+        name: "a".into(),
+        direction: Direction::Receive,
+        done: 0,
+        total: 1,
+    };
+    engine
+        .connection
+        .copies()
+        .observe(&copying, || engine.connection.presence().cover());
+    let refused = engine.close_game(Game::Terraria).await.unwrap_err();
+    assert!(refused.contains("cópia"), "{refused}");
+    fs::remove_dir_all(&engine.host.folder).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_press_is_forgotten_when_nobody_takes_it() {
+    let engine = engine("old-press");
+    engine.set_on_screen(true);
+    while engine.host.events.lock().unwrap().is_empty() {
+        sleep(Duration::from_millis(1)).await;
+    }
+    let calls = || engine.host.calls.lock().unwrap().len();
+    let before = calls();
+    sleep(Duration::from_secs(3600)).await;
+    engine.take_shortcut().await.unwrap();
+    // It had to ask Kotlin, which knows of newer ones.
+    assert_eq!(calls(), before + 1);
     fs::remove_dir_all(&engine.host.folder).unwrap();
 }

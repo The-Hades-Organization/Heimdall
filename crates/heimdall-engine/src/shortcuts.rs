@@ -1,13 +1,12 @@
 //! The tile, the widget and the notifications: what they say and what they ask for.
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use heimdall_types::{CopyGlance, Glance, GlanceList, Outcome, Shortcuts, WidgetKind};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout};
 
 use crate::copies::{self, Outside};
 use crate::{Engine, Event, Host, sentences};
@@ -19,7 +18,21 @@ const PROMPT_LIMIT: Duration = Duration::from_secs(120);
 
 /// A press that Kotlin already gave away and the interface has not taken yet.
 #[derive(Default)]
-pub struct Press(AtomicBool);
+pub struct Press(Mutex<Option<Instant>>);
+
+/// Later than this, the person opened the app for something else.
+const PRESS_LIFE: Duration = Duration::from_secs(60);
+
+impl Press {
+    fn keep(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+
+    fn take(&self) -> bool {
+        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner).take();
+        kept.is_some_and(|at| at.elapsed() < PRESS_LIFE)
+    }
+}
 
 /// The saves of the widgets, as the interface last knew them. The result of a copy may come
 /// with the interface asleep, and it replaces everything that Android keeps.
@@ -144,7 +157,7 @@ impl<H: Host> Engine<H> {
     }
 
     pub async fn take_shortcut(&self) -> Result<bool> {
-        if self.press.0.swap(false, Ordering::SeqCst) {
+        if self.press.take() {
             return Ok(true);
         }
         self.take_from_android().await
@@ -160,7 +173,7 @@ pub fn on_resumed<H: Host>(engine: &Arc<Engine<H>>) {
             Ok(false) => {}
             Ok(true) => {
                 // Kept for an interface that is not listening yet.
-                engine.press.0.store(true, Ordering::SeqCst);
+                engine.press.keep();
                 engine.host.tell(Event::Shortcut);
             }
             Err(error) => eprintln!("shortcuts: {error}"),

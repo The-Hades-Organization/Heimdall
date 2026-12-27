@@ -90,6 +90,11 @@ impl Copies {
         }
     }
 
+    /// Led by either phone, also between two saves.
+    pub fn are_under_way(&self) -> bool {
+        self.0.borrow().glance().is_some()
+    }
+
     /// Nobody waits for them, so taking them is no news.
     fn take_outcomes(&self) -> Vec<Outcome> {
         let mut outcomes = Vec::new();
