@@ -368,7 +368,13 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
 
     @Command
     fun worksAhead(invoke: Invoke) = attempt(invoke) {
-        invoke.resolve(JSObject().put("on", Memory(context).worksAhead))
+        val memory = Memory(context)
+        if (memory.refusedAhead && WirelessDebugging.isOn(context) == true) {
+            memory.refusedAhead = false
+        }
+        invoke.resolve(
+            JSObject().put("on", memory.worksAhead).put("refused", memory.refusedAhead),
+        )
     }
 
     @Command

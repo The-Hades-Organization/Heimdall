@@ -1,23 +1,33 @@
 //! What Heimdall may do with the app closed.
 
+use heimdall_types::Ahead;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::bridge::ahead as bridge;
 use crate::sheet::SheetFrame;
 
+const REFUSED: &str = "Nada está sendo preparado: o Android não deixou ligar a Depuração por \
+     Wi-Fi nesta rede. Ligue-a nas Opções do desenvolvedor e permita sempre nesta rede.";
+
 #[component]
 pub fn AheadSheet() -> impl IntoView {
     // `None` until Android says it, and if it never does.
     let is_on = RwSignal::new(None::<bool>);
+    let is_refused = RwSignal::new(false);
     let is_changing = RwSignal::new(false);
     let failure = RwSignal::new(None::<String>);
     spawn_local(async move {
         let answer = bridge::works_ahead().await;
         // The sheet may have closed in the meantime.
         match answer {
-            Ok(on) => is_on.try_set(Some(on)),
-            Err(reason) => failure.try_set(Some(reason)).map(|_| None),
+            Ok(Ahead { on, refused }) => {
+                is_refused.try_set(refused);
+                is_on.try_set(Some(on));
+            }
+            Err(reason) => {
+                failure.try_set(Some(reason));
+            }
         };
     });
     let is_locked = move || is_on.get().is_none() || is_changing.get();
@@ -34,8 +44,14 @@ pub fn AheadSheet() -> impl IntoView {
             let changed = bridge::set_works_ahead(!on).await;
             is_changing.try_set(false);
             match changed {
-                Ok(()) => is_on.try_set(Some(!on)).map(|_| ()),
-                Err(reason) => failure.try_set(Some(reason)).map(|_| ()),
+                Ok(()) => {
+                    // It tries again from here.
+                    is_refused.try_set(false);
+                    is_on.try_set(Some(!on));
+                }
+                Err(reason) => {
+                    failure.try_set(Some(reason));
+                }
             };
         });
     };
@@ -55,15 +71,17 @@ pub fn AheadSheet() -> impl IntoView {
                             <span class="text">
                                 <span class="name body-large">"Deixar os saves prontos"</span>
                                 <span class="support body-medium">
-                                    "No Wi-Fi, o Heimdall adianta o envio e liga a Depuração por Wi-Fi sozinho."
+                                    "No Wi-Fi, o Heimdall prepara os saves, sem enviar. Para isso, liga a Depuração por Wi-Fi e a deixa ligada."
                                 </span>
                             </span>
                             <span class="switch" aria-hidden="true"></span>
                         </button>
                         <div role="status">
                             {move || {
+                                let is_stuck = is_refused.get() && is_on.get() == Some(true);
                                 failure
                                     .get()
+                                    .or_else(|| is_stuck.then(|| REFUSED.into()))
                                     .map(|text| view! { <p class="body-medium answer">{text}</p> })
                             }}
                         </div>

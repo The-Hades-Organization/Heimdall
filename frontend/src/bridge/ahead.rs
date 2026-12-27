@@ -1,5 +1,6 @@
 //! Calls about the work with the app closed.
 
+use heimdall_types::Ahead;
 use serde::Serialize;
 
 #[cfg(feature = "samples")]
@@ -8,7 +9,7 @@ use super::{NoArgs, call};
 
 const QUICK_MS: i32 = 15_000;
 
-pub async fn works_ahead() -> Result<bool, String> {
+pub async fn works_ahead() -> Result<Ahead, String> {
     #[cfg(feature = "samples")]
     if !in_app() {
         return Ok(crate::samples::works_ahead());

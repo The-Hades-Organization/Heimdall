@@ -22,7 +22,8 @@ const MEGABYTE: u64 = 1024 * 1024;
 const MAX_SAVE: u64 = 32 * MEGABYTE;
 /// Of what is kept, counting each save twice: as it is and compressed.
 const MAX_KEPT: u64 = 128 * MEGABYTE;
-/// With less than this free on the phone, nothing is kept.
+/// With less than this free on the phone, nothing is kept. What is kept counts as free:
+/// deleting it makes room, and it would all be copied again in the next run.
 const MIN_FREE: u64 = 1024 * MEGABYTE;
 /// For each request to the program.
 const REQUEST_LIMIT: Duration = Duration::from_secs(60);
@@ -37,13 +38,28 @@ pub struct Errand {
     /// Path of the program with the shell uid.
     program: String,
     port: u16,
-    /// Bytes free on the phone.
-    free: u64,
 }
 
-/// Whether there is a phone to send to, and a way to the saves of this one.
-pub fn is_worthwhile(folder: &Path) -> bool {
-    heimdall_sync::is_paired(&folder.join(LINK_FOLDER)) && matches!(key(folder), Ok(Some(_)))
+/// Whether there is a phone to send to, a way to the saves of this one, and room for
+/// copies: `free` is in bytes. If not, those kept are deleted, even if the program can
+/// not be reached.
+pub fn is_worthwhile(folder: &Path, ahead: &Path, free: u64) -> bool {
+    let kept = ready(folder).size();
+    let is_worthwhile = heimdall_sync::is_paired(&folder.join(LINK_FOLDER))
+        && matches!(key(folder), Ok(Some(_)))
+        && free.saturating_add(kept) >= MIN_FREE;
+    if !is_worthwhile {
+        forget(folder, ahead);
+    }
+    is_worthwhile
+}
+
+/// Deletes every copy made ahead, and what a run cut short left in `ahead`.
+pub fn forget(folder: &Path, ahead: &Path) {
+    if let Err(error) = ready(folder).retain(|_| false) {
+        eprintln!("copies made ahead: {error}");
+    }
+    heimdall_sync::clear(ahead);
 }
 
 fn key(folder: &Path) -> std::result::Result<Option<Key>, heimdall_adb::KeyError> {
@@ -71,7 +87,7 @@ pub async fn run(errand: &Errand) -> Result<Done> {
         key: key.ok_or("not paired with this phone")?,
         ready: ready(&errand.folder),
     };
-    prepare(&saves, errand.free).await
+    prepare(&saves).await
 }
 
 /// This phone, as seen from outside the app. The errors are for the log.
@@ -85,11 +101,7 @@ trait Saves {
     fn retain(&self, wanted: &[&str]) -> Result<()>;
 }
 
-async fn prepare(saves: &impl Saves, free: u64) -> Result<Done> {
-    if free < MIN_FREE {
-        saves.retain(&[])?;
-        return Err("not enough free space".into());
-    }
+async fn prepare(saves: &impl Saves) -> Result<Done> {
     let survey = saves.survey().await?;
     let wanted = choose(&survey);
     // Without the folder of a game, nobody knows which of its saves are gone. They stay
@@ -220,17 +232,18 @@ mod kotlin {
     use std::sync::LazyLock;
     use std::time::Duration;
 
+    use heimdall_core::transfer::AHEAD;
     use jni::JNIEnv;
     use jni::objects::{JObject, JString};
-    use jni::sys::{jboolean, jstring};
+    use jni::sys::{jboolean, jlong, jstring};
     use tokio::sync::watch;
     use tokio::time::timeout;
 
     /// Android gives a job ten minutes.
     const RUN_LIMIT: Duration = Duration::from_secs(5 * 60);
 
-    /// Counts the times that Kotlin asked to stop.
-    static STOPS: LazyLock<watch::Sender<u64>> = LazyLock::new(watch::Sender::default);
+    /// The last run that Kotlin asked to stop, which may not have started yet.
+    static STOPPED: LazyLock<watch::Sender<i64>> = LazyLock::new(watch::Sender::default);
 
     fn text(env: &mut JNIEnv, text: &JString) -> String {
         env.get_string(text).map(Into::into).unwrap_or_default()
@@ -241,9 +254,11 @@ mod kotlin {
         mut env: JNIEnv,
         _: JObject,
         folder: JString,
+        free: jlong,
     ) -> jboolean {
         let folder = text(&mut env, &folder);
-        catch_unwind(|| super::is_worthwhile(Path::new(&folder)))
+        let free = free.try_into().unwrap_or(0);
+        catch_unwind(|| super::is_worthwhile(Path::new(&folder), Path::new(AHEAD), free))
             .unwrap_or(false)
             .into()
     }
@@ -253,21 +268,26 @@ mod kotlin {
     extern "system" fn Java_dev_hades_heimdall_bridge_Native_prepare(
         mut env: JNIEnv,
         _: JObject,
+        run: jlong,
         errand: JString,
     ) -> jstring {
         let errand = text(&mut env, &errand);
-        let told = catch_unwind(|| run(&errand)).unwrap_or_else(|_| "panicked".into());
+        let told = catch_unwind(|| start(run, &errand)).unwrap_or_else(|_| "panicked".into());
         env.new_string(told)
             .map_or(std::ptr::null_mut(), JString::into_raw)
     }
 
     #[unsafe(no_mangle)]
-    extern "system" fn Java_dev_hades_heimdall_bridge_Native_stop(_: JNIEnv, _: JObject) {
-        STOPS.send_modify(|stops| *stops += 1);
+    extern "system" fn Java_dev_hades_heimdall_bridge_Native_stop(
+        _: JNIEnv,
+        _: JObject,
+        run: jlong,
+    ) {
+        STOPPED.send_modify(|stopped| *stopped = run.max(*stopped));
     }
 
-    fn run(errand: &str) -> String {
-        let mut stops = STOPS.subscribe();
+    fn start(run: i64, errand: &str) -> String {
+        let mut stopped = STOPPED.subscribe();
         let errand = match serde_json::from_str(errand) {
             Ok(errand) => errand,
             Err(error) => return error.to_string(),
@@ -281,8 +301,9 @@ mod kotlin {
         };
         runtime.block_on(async {
             tokio::select! {
+                biased;
+                _ = stopped.wait_for(|stopped| *stopped >= run) => "stopped".into(),
                 done = timeout(RUN_LIMIT, super::run(&errand)) => format!("{done:?}"),
-                _ = stops.changed() => "stopped".into(),
             }
         })
     }
@@ -376,7 +397,7 @@ mod tests {
     }
 
     async fn run(fake: &Fake) -> Done {
-        prepare(fake, MIN_FREE).await.unwrap()
+        prepare(fake).await.unwrap()
     }
 
     #[tokio::test]
@@ -438,13 +459,53 @@ mod tests {
         assert_eq!(fake.kept(), ["s2-2", "s3-3", "s4-4", "s5-5"]);
     }
 
-    #[tokio::test]
-    async fn a_phone_that_is_full_keeps_nothing() {
-        let fake = Fake::with(vec![version("a", 1, 5)]);
-        run(&fake).await;
-        assert!(prepare(&fake, MIN_FREE - 1).await.is_err());
-        assert!(fake.kept().is_empty());
-        assert_eq!(fake.copies.get(), 1);
+    /// A phone paired with itself and with another, and a copy of 3 MB made ahead.
+    fn full_phone(test: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("heimdall-{test}-{}", std::process::id()));
+        for folder in [LINK_FOLDER, "parcel", "ahead/cut-short"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let peer = serde_json::json!({ "key": "00".repeat(32), "name": "Bia", "addresses": [] });
+        std::fs::write(root.join(LINK_FOLDER).join("peer.json"), peer.to_string()).unwrap();
+        let store = KeyStore::new(root.join(KEY_FOLDER));
+        store.confirm(&store.for_pairing().unwrap()).unwrap();
+        std::fs::write(root.join("parcel/0"), vec![7; 3 * MEGABYTE as usize]).unwrap();
+        ready(&root).keep(&root.join("parcel"), "a", "a-1").unwrap();
+        let ahead = root.join("ahead");
+        (root, ahead)
+    }
+
+    fn is_empty(folder: &Path) -> bool {
+        std::fs::read_dir(folder).unwrap().next().is_none()
+    }
+
+    #[test]
+    fn what_is_kept_counts_as_free_so_that_it_is_not_made_again_and_again() {
+        let (root, ahead) = full_phone("full");
+        // Deleting it would leave enough free for the next run to copy it again.
+        for free in [MIN_FREE, MIN_FREE - 3 * MEGABYTE] {
+            assert!(is_worthwhile(&root, &ahead, free));
+            assert!(ready(&root).holds("a", "a-1"));
+        }
+        assert!(!is_worthwhile(&root, &ahead, MIN_FREE - 4 * MEGABYTE));
+        assert!(is_empty(&root.join(READY_FOLDER)) && is_empty(&ahead));
+        // And what that freed is not enough to start over.
+        assert!(!is_worthwhile(&root, &ahead, MIN_FREE - MEGABYTE));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn without_a_pair_nothing_stays() {
+        let (root, ahead) = full_phone("unpaired");
+        std::fs::write(root.join(LINK_FOLDER).join("peer.json"), "null").unwrap();
+        assert!(!is_worthwhile(&root, &ahead, MIN_FREE));
+        assert!(is_empty(&root.join(READY_FOLDER)) && is_empty(&ahead));
+        assert!(!is_worthwhile(
+            Path::new("/nowhere/at/all"),
+            &ahead,
+            MIN_FREE
+        ));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// With the copy that the program really makes, and nobody waiting for it.
@@ -479,9 +540,8 @@ mod tests {
 
     #[test]
     fn kotlin_says_where_everything_is() {
-        let json = r#"{"folder":"/data/app","program":"/lib/p.so","port":40001,"free":5}"#;
+        let json = r#"{"folder":"/data/app","program":"/lib/p.so","port":40001}"#;
         let errand: Errand = serde_json::from_str(json).unwrap();
-        assert_eq!((errand.port, errand.free), (40_001, 5));
-        assert!(!is_worthwhile(Path::new("/nowhere/at/all")));
+        assert_eq!(errand.port, 40_001);
     }
 }

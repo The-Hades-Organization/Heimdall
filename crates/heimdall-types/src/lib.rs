@@ -10,6 +10,15 @@ use serde::{Deserialize, Serialize};
 pub use glance::*;
 pub use sync::*;
 
+/// Whether Heimdall works with the app closed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ahead {
+    pub on: bool,
+    /// Android did not let it turn on Wireless debugging, so nothing is being done.
+    pub refused: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Game {

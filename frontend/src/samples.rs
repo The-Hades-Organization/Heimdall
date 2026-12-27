@@ -8,9 +8,9 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use heimdall_types::{
-    Access, Action, Backup, Details, Difficulty, FolderState, Game, GameSaves, InstalledGame,
-    RestoreFailure, Restored, SETUP_STEPS, Save, SaveKind, Season, Snapshot, Status, Warning,
-    WorldMode,
+    Access, Action, Ahead, Backup, Details, Difficulty, FolderState, Game, GameSaves,
+    InstalledGame, RestoreFailure, Restored, SETUP_STEPS, Save, SaveKind, Season, Snapshot, Status,
+    Warning, WorldMode,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -102,8 +102,12 @@ pub fn prepare() {
     }
 }
 
-pub fn works_ahead() -> bool {
-    scene() == "ahead-on"
+pub fn works_ahead() -> Ahead {
+    let refused = scene() == "ahead-refused";
+    Ahead {
+        on: refused || scene() == "ahead-on",
+        refused,
+    }
 }
 
 /// Opens sheets and triggers changes after the first read.
@@ -120,7 +124,7 @@ pub fn stage(app: App) {
         "silent-help" => sheet(Sheet::HowToFix),
         "check-steps" | "check-steps-wifi" | "check-steps-forgotten" => Some(Layer::Setup),
         "backups-target" | "backups-target-collapsed" => Some(Layer::Backups(Some("vale".into()))),
-        "ahead" | "ahead-on" => sheet(Sheet::Ahead),
+        "ahead" | "ahead-on" | "ahead-refused" => sheet(Sheet::Ahead),
         name if name.starts_with("shortcuts") => sheet(Sheet::Shortcuts),
         // The tap has to bring the list back.
         "sync-shortcut-running" => Some(Layer::Backups(None)),

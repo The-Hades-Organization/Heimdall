@@ -1,16 +1,17 @@
 //! Commands of the connection with the other phone, and its life on the screen.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use heimdall_bridge::Bridge;
-use heimdall_core::transfer::{INBOX, OUTBOX};
+use heimdall_core::transfer::{AHEAD, INBOX, OUTBOX};
 use heimdall_sync::{Folders, Link};
 use heimdall_types::{Choice, Invitation, LinkState, Peer, Plan, Report};
 use serde::Deserialize;
 use tauri::{AppHandle, Manager, State, Window, WindowEvent, Wry};
 use tokio::sync::{OnceCell, watch};
 
+use crate::background;
 use crate::copies::Copies;
 use crate::phone::{AndroidPhone, OpenHere};
 use crate::presence::{self, Presence, Reception};
@@ -81,6 +82,8 @@ async fn open(app: &AppHandle) -> Result<Link<AndroidPhone>> {
     app.state::<Bridge<Wry>>()
         .call::<()>("createBoxes", ())
         .await?;
+    // Of a run cut short: the app on the screen ended it.
+    heimdall_sync::clear(Path::new(AHEAD));
     let folders = Folders {
         ready: private.join(READY_FOLDER),
         private: private.join(LINK_FOLDER),
@@ -200,7 +203,10 @@ pub async fn cancel_link(app: AppHandle, connection: State<'_, Connection>) -> R
 
 #[tauri::command]
 pub async fn forget_peer(app: AppHandle, connection: State<'_, Connection>) -> Result<()> {
-    connection.link(&app).await?.forget()
+    connection.link(&app).await?.forget()?;
+    // They were for that phone.
+    background::forget(&private_folder(&app)?, Path::new(AHEAD));
+    Ok(())
 }
 
 #[tauri::command]

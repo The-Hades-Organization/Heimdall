@@ -70,6 +70,14 @@ impl Ready {
             .is_ok_and(|note| note.fingerprint == fingerprint)
     }
 
+    /// Bytes that all of it takes.
+    pub fn size(&self) -> u64 {
+        let list = |folder: &Path| fs::read_dir(folder).into_iter().flatten().flatten();
+        let files = list(&self.0).flat_map(|entry| list(&entry.path()));
+        let sizes = files.filter_map(|file| Some(file.metadata().ok()?.len()));
+        sizes.sum()
+    }
+
     /// Keeps the parcel in `parcel`, already checked, in place of any other version of the
     /// save. The parcel stays where it is.
     pub fn keep(&self, parcel: &Path, save_id: &str, fingerprint: &str) -> io::Result<()> {

@@ -188,6 +188,8 @@ const INVALID_ID: &str = "Este backup não foi encontrado. Nada foi alterado. \
      Atualize a lista e escolha de novo.";
 const ALREADY_RUNNING: &str = "Outra cópia ou restauração ainda está em andamento. \
      Espere ela terminar e tente de novo.";
+const PREPARING: &str = "O Heimdall está preparando um save em segundo plano. Nada foi \
+     alterado. Espere um minuto e tente de novo.";
 /// Only for the log: nobody is waiting.
 const LEFT_HALFWAY: &str = "Uma restauração ficou pela metade.";
 const LOCK_FAILED: &str = "O Heimdall não conseguiu começar. \
@@ -243,7 +245,7 @@ fn read(phone: &Phone) -> Snapshot {
     let interrupted = match recover(phone, Duration::ZERO) {
         Ok(recovered) => recovered.interrupted,
         // One may be under way.
-        Err(Skipped::Refused(Refused::Taken)) => Vec::new(),
+        Err(Skipped::Refused(Refused::Taken | Refused::TakenAhead)) => Vec::new(),
         Err(Skipped::Refused(Refused::Failed) | Skipped::Panicked) => {
             backup::unsettled(&phone.saves, &[&phone.store, &phone.old_store])
         }
@@ -366,7 +368,11 @@ fn prepare(phone: &Phone, id: &str) -> Result<Parcel, RestoreFailure> {
     refuse_unsettled()?;
     alone(&phone.lock, Duration::ZERO, || {
         refuse_unsettled()?;
-        transfer::stage(&phone.saves, &phone.ahead, id)
+        // Held inside the other, it tells whoever finds that one taken what is going on.
+        alone(&ahead_lock(&phone.lock), Duration::ZERO, || {
+            transfer::stage(&phone.saves, &phone.ahead, id)
+        })
+        .map_err(Refused::into_unchanged)?
     })
     .map_err(Refused::into_unchanged)?
 }
@@ -447,6 +453,7 @@ fn recover_first(phone: &Phone, panicked: &str) -> Result<Recovered, String> {
     match recover(phone, phone.lock_patience) {
         Ok(recovered) => Ok(recovered),
         Err(Skipped::Refused(Refused::Taken)) => Err(ALREADY_RUNNING.into()),
+        Err(Skipped::Refused(Refused::TakenAhead)) => Err(PREPARING.into()),
         Err(Skipped::Refused(Refused::Failed)) => Err(LOCK_FAILED.into()),
         Err(Skipped::Panicked) => Err(panicked.into()),
     }
@@ -469,6 +476,8 @@ fn is_plausible(id: &str) -> bool {
 #[derive(Debug, PartialEq)]
 enum Refused {
     Taken,
+    /// By work that nobody is waiting for and that replaces no save.
+    TakenAhead,
     Failed,
 }
 
@@ -477,6 +486,7 @@ impl Refused {
     fn into_unchanged(self) -> RestoreFailure {
         RestoreFailure::Unchanged(match self {
             Self::Taken => ALREADY_RUNNING.into(),
+            Self::TakenAhead => PREPARING.into(),
             Self::Failed => LOCK_FAILED.into(),
         })
     }
@@ -486,7 +496,7 @@ impl Refused {
         match self {
             // The one under way may be of this same save.
             Self::Taken => RestoreFailure::Unsure(ALREADY_RUNNING.into()),
-            Self::Failed => RestoreFailure::Unchanged(LOCK_FAILED.into()),
+            Self::TakenAhead | Self::Failed => self.into_unchanged(),
         }
     }
 }
@@ -503,7 +513,11 @@ fn alone<T>(lock: &str, patience: Duration, work: impl FnOnce() -> T) -> Result<
             Ok(_held) => return Ok(work()),
             Err(error) if error.kind() == ErrorKind::AddrInUse => {
                 if Instant::now() >= deadline {
-                    return Err(Refused::Taken);
+                    return Err(if is_held(&ahead_lock(lock)) {
+                        Refused::TakenAhead
+                    } else {
+                        Refused::Taken
+                    });
                 }
                 sleep(LOCK_PAUSE);
             }
@@ -513,6 +527,16 @@ fn alone<T>(lock: &str, patience: Duration, work: impl FnOnce() -> T) -> Result<
             }
         }
     }
+}
+
+fn ahead_lock(lock: &str) -> String {
+    format!("{lock}-ahead")
+}
+
+fn is_held(lock: &str) -> bool {
+    let held =
+        SocketAddr::from_abstract_name(lock).and_then(|address| UnixListener::bind_addr(&address));
+    held.is_err_and(|error| error.kind() == ErrorKind::AddrInUse)
 }
 
 fn reply<T: Serialize>(
@@ -948,6 +972,20 @@ mod tests {
         let seen = alone(&phone.1.lock, Duration::ZERO, || survey(&phone.1)).unwrap();
         assert_eq!(seen.catalog.versions.len(), 1);
         assert_eq!(phone.parcels(&phone.1.ahead), 0);
+    }
+
+    #[test]
+    fn a_restore_that_finds_work_ahead_changed_nothing() {
+        let phone = &TestPhone::new("restore-ahead").1;
+        let request = Request::Restore {
+            backup_id: "1".into(),
+        };
+        let refused = alone(&phone.lock, Duration::ZERO, || {
+            alone(&ahead_lock(&phone.lock), Duration::ZERO, || {
+                ask::<Restored>(phone, &request)
+            })
+        });
+        assert_eq!(refused, Ok(Ok(Reply::Error(PREPARING.into()))));
     }
 
     #[test]

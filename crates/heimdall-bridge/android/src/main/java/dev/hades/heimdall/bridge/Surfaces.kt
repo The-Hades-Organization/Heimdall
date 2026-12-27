@@ -47,6 +47,8 @@ internal object Surfaces {
         kept: Glance?,
         reachedNow: Set<String>,
     ) {
+        // The other phone may have started it, with this app out of the screen.
+        AheadJob.halt()
         val before = copy
         val isSameList = copyGlance?.listText == shown.listText
         copy = now

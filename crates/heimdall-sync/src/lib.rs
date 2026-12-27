@@ -37,6 +37,7 @@ use heimdall_types::{
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
+pub use parcel::clear;
 pub use ready::Ready;
 
 use inner::{Inner, Limits};

@@ -11,15 +11,18 @@ mod presence;
 mod sentences;
 mod shortcuts;
 
+use std::path::Path;
+
 use access::{Access, Failure};
 use android::{Pairing, ThisPhone};
 use connection::Connection;
 use heimdall_bridge::Bridge;
+use heimdall_core::transfer::AHEAD;
 use heimdall_types::{
-    Action, Backups, Colors, Game, Reply, Request, RestoreFailure, Restored, Snapshot, Status,
+    Action, Ahead, Backups, Colors, Game, Reply, Request, RestoreFailure, Restored, Snapshot,
+    Status,
 };
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, Wry};
 
 const UNREADABLE_LIST: &str =
@@ -94,16 +97,10 @@ async fn close_game(app: AppHandle, game: Game) -> Result<(), String> {
     )
 }
 
-#[derive(Deserialize, Serialize)]
-struct Switch {
-    on: bool,
-}
-
 /// Whether the person lets Heimdall work with the app closed.
 #[tauri::command]
-async fn works_ahead(bridge: State<'_, Bridge<Wry>>) -> Result<bool, String> {
-    let switch: Switch = bridge.call("worksAhead", ()).await?;
-    Ok(switch.on)
+async fn works_ahead(bridge: State<'_, Bridge<Wry>>) -> Result<Ahead, String> {
+    Ok(bridge.call("worksAhead", ()).await?)
 }
 
 #[tauri::command]
@@ -112,12 +109,10 @@ async fn set_works_ahead(
     bridge: State<'_, Bridge<Wry>>,
     on: bool,
 ) -> Result<(), String> {
-    bridge.call::<()>("setWorksAhead", Switch { on }).await?;
+    let payload = serde_json::json!({ "on": on });
+    bridge.call::<()>("setWorksAhead", payload).await?;
     if !on {
-        let ready = background::ready(&connection::private_folder(&app)?);
-        if let Err(error) = ready.retain(|_| false) {
-            eprintln!("copies made ahead: {error}");
-        }
+        background::forget(&connection::private_folder(&app)?, Path::new(AHEAD));
     }
     Ok(())
 }
