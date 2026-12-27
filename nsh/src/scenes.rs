@@ -12,7 +12,7 @@ use nsh_core::prelude::*;
 
 use crate::keeping_samples::KeptScene;
 use crate::pieces::{
-    Face, Look, bottom_sheet, main_button, state_layer, step_progress, switch_row, text_button,
+    Face, Look, bottom_sheet, main_button, state_layer, step_progress, switch_line, text_button,
 };
 use crate::samples::{self, Scene};
 use crate::theme::{Type, words};
@@ -279,4 +279,13 @@ pub fn pieces(ui: Ui) -> impl IntoElement {
         },
         || None::<View>,
     )
+}
+
+/// A setting that takes effect at once: the whole row is the target.
+fn switch_row(theme: Theme, label: &'static str, on: Signal<bool>) -> impl IntoElement {
+    let is_locked = computed(|| false);
+    let is_on = computed(move || on.get());
+    switch_line(theme, label, None, is_on, is_locked, move |next| {
+        on.set(next)
+    })
 }

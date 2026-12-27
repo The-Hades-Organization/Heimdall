@@ -156,6 +156,7 @@ fn staged_dialog(
             .animation(ModalAnimation::Fade)
             .role(AccessibilityRole::AlertDialog)
             .label(move || title.get())
+            .accessibility_description(move || detail.get())
             .on_cancel(cancel)
             .flex_1()
             .child(

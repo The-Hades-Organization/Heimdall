@@ -46,10 +46,12 @@ impl HelpSheet {
         }
     }
 
+    #[cfg(not(feature = "samples"))]
     pub fn is_open(self) -> bool {
         self.is_open.get()
     }
 
+    #[cfg(not(feature = "samples"))]
     pub fn close(self) {
         self.is_open.set(false);
     }

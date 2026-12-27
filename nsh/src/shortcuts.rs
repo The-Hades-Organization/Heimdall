@@ -122,20 +122,24 @@ fn row(ui: Ui, shortcut: Shortcut) -> impl IntoElement {
                 }
             })
         }));
+    // With large text the action goes under the label, or it would not fit.
+    let sides = view()
+        .flex_1()
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .style_when(is_large_text, |s| s.flex_col().items_start().gap(px(4.0)))
+        .child(label)
+        .child(dynamic(move || action(ui, shortcut, is_there, is_asking)));
     let caption = view()
         .flex_row()
         .items_center()
         .gap(px(12.0))
-        .style_when(
-            move || is_large_text() && kind.is_some(),
-            |s| s.flex_col().items_start().gap(px(4.0)),
-        )
         .children(
             kind.is_none()
                 .then(|| icon(Icon::Tile, 24.0, theme.color(|p| p.on_surface_variant))),
         )
-        .child(label)
-        .child(dynamic(move || action(ui, shortcut, is_there, is_asking)));
+        .child(sides);
     let press = button()
         .test_id(shortcut.label())
         .disabled(is_locked)

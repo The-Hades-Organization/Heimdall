@@ -203,6 +203,8 @@ test("the widgets with text at 200%", async () => {
   const app = await start({ fontScale: 2 });
   await show(app, "Atalhos: na tela");
   await picture(app, "shortcuts-font-2.png");
+  await app.scroll("id:shortcuts-title", 700);
+  await picture(app, "shortcuts-font-2-widget.png");
 }, LONG);
 
 test("the two permissions of the app closed are apart", async () => {

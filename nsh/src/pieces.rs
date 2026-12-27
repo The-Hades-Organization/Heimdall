@@ -3,7 +3,7 @@
 use std::f32::consts::{PI, TAU};
 
 use heimdall_types::SETUP_STEPS;
-use nsh_base::{SheetEvent, button, dialog, sheet, switch};
+use nsh_base::{SheetEvent, button, sheet, switch};
 use nsh_core::canvas::{FillRule, svg_path};
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityValue, LiveRegion};
@@ -426,15 +426,6 @@ pub fn step_progress(
         .children((0..SETUP_STEPS).map(segment))
 }
 
-/// A setting that takes effect at once: the whole row is the target.
-pub fn switch_row(theme: Theme, label: &'static str, on: Signal<bool>) -> impl IntoElement {
-    let is_locked = computed(|| false);
-    let is_on = computed(move || on.get());
-    switch_line(theme, label, None, is_on, is_locked, move |next| {
-        on.set(next)
-    })
-}
-
 /// The same, with a line that explains it, for what somebody else decides.
 pub fn switch_line(
     theme: Theme,
@@ -565,93 +556,6 @@ pub fn bottom_sheet<C: IntoElement, F: IntoElement>(
                         .child(dynamic(footer)),
                 ),
         )
-}
-
-/// A question with its answers, which nothing answers by accident.
-#[allow(dead_code)] // For the restores: what stays open meanwhile is in `dialogs.rs`.
-pub fn question_dialog(
-    theme: Theme,
-    open: Signal<bool>,
-    question: impl Fn() -> (String, &'static str) + 'static,
-    answer: impl Fn() -> (Icon, String) + 'static,
-    run: impl Fn() + Clone + 'static,
-) -> impl IntoElement {
-    let question = computed(question);
-    let answer = computed(answer);
-    when(open, move || {
-        let color = theme.color(|p| p.primary);
-        let run = run.clone();
-        let (mark, label) = answer.get_untracked();
-        dialog()
-            .animation(ModalAnimation::Fade)
-            .role(AccessibilityRole::AlertDialog)
-            .label(move || question.with(|q| q.0.clone()))
-            .accessibility_description(move || question.with(|q| q.1))
-            .on_cancel(move || open.set(false))
-            .flex_1()
-            .child(
-                view()
-                    .absolute()
-                    .inset_0()
-                    .bg(rgba(0x0000_0066))
-                    .accessibility_elements_hidden(true)
-                    .on_press(move || open.set(false)),
-            )
-            .child(
-                view()
-                    .m(auto())
-                    .w(move || px((window().width.0 - 48.0).min(400.0)))
-                    .max_h(relative(0.8))
-                    .flex_shrink(1.0)
-                    .p(px(24.0))
-                    .rounded(px(28.0))
-                    .bg(theme.color(|p| p.surface_container_high))
-                    .child(
-                        scroll().flex_shrink(1.0).child(
-                            view()
-                                .gap(px(16.0))
-                                .child(
-                                    words(
-                                        move || question.with(|q| q.0.clone()),
-                                        Type::HeadlineSmall,
-                                        theme.color(|p| p.on_surface),
-                                    )
-                                    .role(AccessibilityRole::Header),
-                                )
-                                .child(words(
-                                    move || question.with(|q| q.1),
-                                    Type::BodyMedium,
-                                    theme.color(|p| p.on_surface_variant),
-                                )),
-                        ),
-                    )
-                    .child(
-                        view()
-                            .flex_row()
-                            .flex_wrap()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .mt(px(20.0))
-                            .child(text_button(
-                                None,
-                                "Cancelar",
-                                Type::LabelLarge,
-                                color,
-                                move || open.set(false),
-                            ))
-                            .child(text_button(
-                                Some(mark),
-                                label,
-                                Type::LabelLarge,
-                                color,
-                                move || {
-                                    open.set(false);
-                                    run();
-                                },
-                            )),
-                    ),
-            )
-    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
