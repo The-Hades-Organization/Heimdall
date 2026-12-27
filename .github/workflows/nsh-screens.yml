@@ -23,6 +23,8 @@ concurrency:
 env:
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_DEV_DEBUG: 0
+  # There is no GPU.
+  GSK_RENDERER: cairo
 
 jobs:
   screens:

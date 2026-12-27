@@ -64,19 +64,28 @@ for (const theme of THEMES) {
     const app = await start({ colorScheme: theme });
     const wrong: string[] = [];
     for (const [line, file, expected] of STATES) {
-      await show(app, line);
-      await picture(app, `${file}-${theme}.png`);
-      if (!title(app).startsWith(expected)) wrong.push(`${line}: ${title(app)}`);
+      try {
+        await show(app, line);
+        await picture(app, `${file}-${theme}.png`);
+        if (!title(app).startsWith(expected)) wrong.push(`${line}: ${title(app)}`);
+      } catch (error) {
+        // One broken state must not cost the pictures of the others.
+        wrong.push(`${line}: ${(error as Error).message.slice(0, 200)}`);
+      }
     }
     expect(wrong).toEqual([]);
   }, LONG);
 
-  test(`sheets and dialog, ${theme}`, async () => {
+  test(`the sheet of a save, ${theme}`, async () => {
     const app = await start({ colorScheme: theme });
     await app.press("text:Ravena");
     await picture(app, `sheet-sides-${theme}.png`);
     await app.press("label:Fechar");
+    await app.waitFor("id:sheet-title", { state: "gone" });
+  }, LONG);
 
+  test(`the choice of a version, ${theme}`, async () => {
+    const app = await start({ colorScheme: theme });
     await show(app, "Escolher versão");
     await app.press("text:Comparar versões");
     await picture(app, `sheet-choice-${theme}.png`);
@@ -84,12 +93,18 @@ for (const theme of THEMES) {
     await picture(app, `sheet-picked-${theme}.png`);
     await app.press("text:Manter a deste celular");
     expect(title(app)).toBe("3 saves para sincronizar");
+  }, LONG);
 
+  test(`the question before closing a game, ${theme}`, async () => {
+    const app = await start({ colorScheme: theme });
     await show(app, "Jogo aberto");
     await app.press("text:Fechar o Terraria");
     await picture(app, `dialog-${theme}.png`);
     await app.press("text:Cancelar");
+  }, LONG);
 
+  test(`the other pieces, ${theme}`, async () => {
+    const app = await start({ colorScheme: theme });
     await show(app, "Peças");
     await picture(app, `pieces-${theme}.png`);
     await app.press("text:Mostrar um aviso");

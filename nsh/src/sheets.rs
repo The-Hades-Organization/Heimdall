@@ -7,9 +7,7 @@ use nsh_core::prelude::*;
 
 use crate::clock;
 use crate::compare::Versions;
-use crate::pieces::{
-    Face, Look, bottom_sheet, icon, main_button, text_button,
-};
+use crate::pieces::{Face, Look, bottom_sheet, icon, main_button, text_button};
 use crate::theme::{Theme, Type, words};
 use crate::ui::Ui;
 use heimdall_view::icons::Icon;

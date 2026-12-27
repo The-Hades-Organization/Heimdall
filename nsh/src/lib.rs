@@ -21,9 +21,23 @@ use nsh_core::prelude::*;
 #[native_module("heimdall/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
+    #[cfg(feature = "samples")]
+    registry.assets(assets!());
 }
 
+#[cfg(not(feature = "samples"))]
 #[component]
 pub fn App() -> impl IntoElement {
     home::home()
+}
+
+/// The pictures are taken on a desktop, where only a window of the app shows.
+#[cfg(feature = "samples")]
+#[component]
+pub fn App() -> impl IntoElement {
+    nsh_core::element::desktop::window()
+        .id("main")
+        .title("Heimdall")
+        .default_size(untracked(window))
+        .content(home::home)
 }
