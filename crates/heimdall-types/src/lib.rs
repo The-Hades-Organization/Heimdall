@@ -104,7 +104,8 @@ pub enum Details {
     Region {
         /// Made up by the game with the region, so another one is another region.
         region: String,
-        /// Those that the person created, by the name of their file.
+        /// Those that the person played, by the name of their file. The others are as they
+        /// came with the game.
         cities: BTreeMap<String, City>,
     },
 }
@@ -112,6 +113,8 @@ pub enum Details {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct City {
+    /// Made up by the game with the city.
+    pub id: String,
     pub name: String,
     pub inhabitants: u64,
     pub times_saved: u64,
@@ -153,7 +156,9 @@ impl Details {
             ) => {
                 let is_behind = |(file, old): (&String, &City)| {
                     new.get(file).is_none_or(|new| {
-                        new.times_saved < old.times_saved || new.played < old.played
+                        new.id != old.id
+                            || new.times_saved < old.times_saved
+                            || new.played < old.played
                     })
                 };
                 new_region != old_region || old.iter().any(is_behind)

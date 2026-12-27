@@ -6,39 +6,55 @@ use heimdall_types::{City, Details, GameSaves, Save};
 
 use super::super::parcel::Refusal;
 use super::*;
+use crate::saves::region::factory;
 use crate::transfer;
 
 const REGIONS: &str = "data/info.flowersoft.theotown.theotown/files/regions";
 const DEFAULT: &str = "theotown/regions/default";
 
-fn map(id: &str, created: &[&str]) -> String {
-    let city = |file: &str| {
-        let is_created = created.contains(&file);
-        format!(r#""{file}":{{"locked":false,"created":{is_created},"sign":"AAAA"}}"#)
-    };
-    let cities = ["1_1.city", "2_1.city"].map(city).join(",");
-    format!(r#"{{"name":"Theonia","id":"{id}","time":5,"new key":[1],"cities":{{{cities}}}}}"#)
+fn map(id: &str) -> String {
+    // What it says of the cities proves nothing.
+    format!(
+        r#"{{"name":"Theonia","id":"{id}","time":5,"new key":[1],"cities":{{
+            "7_4.city":{{"locked":false,"created":true,"sign":"AAAA"}}}}}}"#
+    )
 }
 
-/// The end is no JSON, as the binary part of a real one.
-fn city(name: &str, inhabitants: u64, counter: u64, playtime: u64) -> String {
+fn header(id: &str, name: &str, inhabitants: u64, counter: u64, playtime: u64) -> String {
     format!(
         r#"{{"name":"{name}","author":"me","new key":{{"a":[null]}},"habitants":{inhabitants},"#
     ) + &format!(
-        r#""save counter":{counter},"info":{{"winter":false,"playtime":{playtime}}},"data":"#
-    ) + "\u{1}\u{2}{{"
+        r#""id":"{id}","save counter":{counter},"info":{{"winter":false,"playtime":{playtime}}}}}"#
+    )
+}
+
+/// The length, the header and the start of what gzip writes.
+fn with_header(header: &str) -> Vec<u8> {
+    let length = u16::try_from(header.len()).unwrap().to_be_bytes();
+    [&length, header.as_bytes(), b"\x1f\x8b\x08\0city"].concat()
+}
+
+fn city(id: &str, name: &str, inhabitants: u64, counter: u64, playtime: u64) -> Vec<u8> {
+    with_header(&header(id, name, inhabitants, counter, playtime))
 }
 
 impl Phone {
-    fn region(&self, id: &str, created: &[&str], counter: u64) -> &Self {
-        self.write(&format!("{REGIONS}/default/region.json"), &map(id, created));
+    /// As in a new install.
+    fn new_install(&self, region: &str, id: &str) -> &Self {
+        self.write(&format!("{REGIONS}/{region}/region.json"), map(id));
+        for (file, city_id, counter) in factory::cities(region).unwrap() {
+            let city = city(city_id, "wild", 0, *counter, 0);
+            self.write(&format!("{REGIONS}/{region}/{file}"), city);
+        }
+        self
+    }
+
+    /// Two cities in the folder of one that has many, to go faster.
+    fn small(&self, id: &str, counter: u64) -> &Self {
+        self.write(&format!("{REGIONS}/default/region.json"), map(id));
         for file in ["1_1.city", "2_1.city"] {
-            let text = if created.contains(&file) {
-                city(&format!("{id} {file}"), 100 * counter, counter, 9)
-            } else {
-                city("wild", 0, 0, 0)
-            };
-            self.write(&format!("{REGIONS}/default/{file}"), &text);
+            let city = city(&format!("{id}{file}"), id, 100 * counter, counter, 9);
+            self.write(&format!("{REGIONS}/default/{file}"), city);
         }
         self
     }
@@ -65,43 +81,87 @@ impl Phone {
 }
 
 #[test]
-fn only_regions_with_a_city_of_the_person_are_listed() {
-    let phone = Phone::new("region-list");
-    phone.region("aaaa", &[], 0);
+fn a_region_from_the_factory_is_not_listed_until_somebody_plays() {
+    const PLAYED: &str = "7_4.city";
+    let phone = Phone::new("region-factory");
+    for region in ["default", "flatearth", "tributaries"] {
+        phone.new_install(region, region);
+        let path = format!("{REGIONS}/{region}/0_0.city.backup");
+        phone.write(&path, "it comes with some");
+    }
+    let shown = || phone.theotown().saves;
     let game = phone.theotown();
-    assert_eq!((game.saves.len(), game.untouched.len()), (0, 1));
+    assert_eq!((game.saves.len(), game.untouched.len()), (0, 3));
     let catalog = transfer::catalog(&phone.data);
     assert!(catalog.versions.is_empty() && catalog.complete.contains(&Game::Theotown));
-    assert!(catalog.untouched[0].fingerprint.is_some());
+    assert!(catalog.untouched.iter().all(|v| v.fingerprint.is_some()));
 
-    phone.region("aaaa", &["2_1.city"], 20);
-    let save = phone.default_region();
-    assert_eq!(phone.theotown().saves, std::slice::from_ref(&save));
+    let path = |file: &str| format!("{REGIONS}/default/{file}");
+    let all = factory::cities("default").unwrap();
+    let (_, id, counter) = all.iter().find(|(file, ..)| *file == PLAYED).unwrap();
+    // Where the counter was read too late.
+    phone.write(&path(PLAYED), city(id, "a", 0, counter - 3, 0));
+    assert_eq!(shown(), []);
+
+    phone.write(&path(PLAYED), city(id, "Porto", 68, counter + 2, 180));
+    let save = shown().remove(0);
+    assert_eq!((shown().len(), save.id.as_str()), (1, DEFAULT));
     assert_eq!((save.name.as_str(), save.warning), ("Theonia", None));
     let only = City {
-        name: "aaaa 2_1.city".into(),
-        inhabitants: 2000,
-        times_saved: 20,
-        played: 9,
+        id: (*id).into(),
+        name: "Porto".into(),
+        inhabitants: 68,
+        times_saved: counter + 2,
+        played: 180,
     };
     assert_eq!(
         save.details,
         Some(Details::Region {
-            region: "aaaa".into(),
-            cities: [("2_1.city".to_owned(), only)].into(),
+            region: "default".into(),
+            cities: [(PLAYED.to_owned(), only)].into(),
         })
     );
 
-    // The map says that nothing was created, but the game made a copy of what it replaced.
-    phone.region("aaaa", &[], 0);
-    phone.write(&format!("{REGIONS}/default/1_1.city.backup"), "older");
-    assert_eq!(phone.theotown().saves.len(), 1);
+    // Whatever is not exactly as in the list is of somebody, or nobody knows.
+    let (file, id, counter) = all[0];
+    let played = |cities: usize| {
+        let save = shown().remove(0);
+        match save.details {
+            Some(Details::Region { cities: own, .. }) => assert_eq!(own.len(), cities),
+            None => assert_eq!((save.warning, cities), (Some(Warning::UnknownFormat), 0)),
+            other => panic!("{other:?}"),
+        }
+    };
+    phone.new_install("default", "a");
+    assert_eq!(shown(), []);
+    for (city, count) in [
+        (city(id, "a", 0, counter + 1, 0), 1),
+        (city(id, "a", 0, counter - 1, 0), 1),
+        (city("other", "a", 0, counter, 0), 1),
+        (with_header("no JSON"), 0),
+    ] {
+        phone.write(&path(file), city);
+        played(count);
+    }
+    fs::remove_file(phone.root.join(path(file))).unwrap();
+    played(0);
+    phone.new_install("default", "a");
+    phone.write(&path("99_99.city"), city("new", "a", 0, 1, 0));
+    played(1);
+    fs::remove_file(phone.root.join(path("99_99.city"))).unwrap();
+    assert_eq!(shown(), []);
+    fs::rename(
+        phone.root.join(format!("{REGIONS}/default")),
+        phone.root.join(format!("{REGIONS}/mine")),
+    )
+    .unwrap();
+    played(all.len());
 }
 
 #[test]
 fn what_is_not_of_the_region_neither_counts_nor_gets_in_the_way() {
     let phone = Phone::new("region-strangers");
-    phone.region("aaaa", &["1_1.city"], 3);
+    phone.small("aaaa", 3);
     let before = (phone.default_region(), phone.default_print());
     let region = format!("{REGIONS}/default");
     phone
@@ -119,69 +179,73 @@ fn what_is_not_of_the_region_neither_counts_nor_gets_in_the_way() {
 }
 
 #[test]
-fn a_reader_that_fails_only_costs_the_details() {
+fn a_reader_that_fails_only_costs_the_details_and_a_cut_file_is_told() {
     let phone = Phone::new("region-unknown");
+    let outbox = phone.root.join("app/outbox");
     let path = |file: &str| format!("{REGIONS}/default/{file}");
-    let good = city("a", 1, 1, 1);
+    let good = header("a", "a", 1, 1, 1);
+    let whole = with_header(&good);
+    let longer = [b"\xff\xff", good.as_bytes(), b"\x1f\x8b"].concat();
     let cases = [
         (
             "region.json",
-            r#"{"name":"x""#.to_owned(),
+            br#"{"name":"x""#.to_vec(),
             Warning::Incomplete,
         ),
-        ("region.json", "[]".into(), Warning::UnknownFormat),
-        (
-            "region.json",
-            r#"{"id":"a","cities":{"1_1.city":{}}}"#.into(),
-            Warning::UnknownFormat,
-        ),
-        (
-            "region.json",
-            map("a", &["1_1.city"]).replace("1_1", "7_7"),
-            Warning::UnknownFormat,
-        ),
-        ("1_1.city", good[..60].into(), Warning::Incomplete),
-        ("1_1.city", String::new(), Warning::Incomplete),
-        ("1_1.city", "BINARY".into(), Warning::UnknownFormat),
+        ("region.json", b"[]".to_vec(), Warning::UnknownFormat),
+        ("1_1.city", vec![], Warning::Incomplete),
+        ("1_1.city", vec![1], Warning::Incomplete),
+        ("1_1.city", b"\0\0\x1f\x8b".to_vec(), Warning::Incomplete),
+        ("1_1.city", whole[..60].to_vec(), Warning::Incomplete),
         (
             "1_1.city",
-            good.replace("save counter", "x"),
+            whole[..2 + good.len()].to_vec(),
+            Warning::Incomplete,
+        ),
+        ("1_1.city", longer, Warning::Incomplete),
+        ("1_1.city", with_header(&good[..60]), Warning::UnknownFormat),
+        (
+            "1_1.city",
+            with_header(&good.replace("save counter", "x")),
             Warning::UnknownFormat,
         ),
         (
             "1_1.city",
-            good.replace("\"playtime\":1", "\"playtime\":-1"),
-            Warning::UnknownFormat,
-        ),
-        // Never looks for it in the whole file.
-        (
-            "1_1.city",
-            good.replace(
-                "\"author\"",
-                &format!("\"long\":\"{}\",\"a\"", "x".repeat(300_000)),
-            ),
+            with_header(&good.replace("\"playtime\":1", "\"playtime\":-1")),
             Warning::UnknownFormat,
         ),
     ];
-    for (file, text, warning) in cases {
-        phone.region("aaaa", &["1_1.city"], 3);
-        phone.write(&path(file), &text);
+    for (number, (file, data, warning)) in cases.into_iter().enumerate() {
+        phone.small("aaaa", 3);
+        phone.write(&path(file), &data);
         let save = phone.default_region();
-        let start: String = text.chars().take(80).collect();
+        let context = format!("case {number}, {file}");
         assert_eq!(
             (save.warning, save.details),
             (Some(warning), None),
-            "{file}: {start}"
+            "{context}"
         );
-        assert_eq!(phone.theotown().saves.len(), 1, "{file}: {start}");
-        // It is still a copy of whatever is there.
-        assert!(phone.default_print().is_some(), "{file}: {start}");
+        assert_eq!(phone.theotown().saves.len(), 1, "{context}");
+        // It is still a copy of whatever is there, but a cut one never leaves the phone.
+        assert!(phone.default_print().is_some(), "{context}");
+        let vault = Vault {
+            store: &outbox,
+            ..phone.vault(&never_fails)
+        };
+        match vault.stage(DEFAULT) {
+            Ok(_) => assert_eq!(warning, Warning::UnknownFormat, "{context}"),
+            Err(refusal) => {
+                assert!(
+                    matches!(refusal, Refusal::IncompleteSave),
+                    "{context}: {refusal:?}"
+                );
+                assert_eq!(warning, Warning::Incomplete, "{context}");
+            }
+        }
     }
-    phone.write(
-        &path("1_1.city"),
-        &good.replace("\"playtime\":1", "\"playtime\":1.5"),
-    );
-    phone.write(&path("region.json"), &map("a", &["1_1.city"]));
+    phone.small("aaaa", 3);
+    let half = good.replace("\"playtime\":1", "\"playtime\":1.5");
+    phone.write(&path("1_1.city"), with_header(&half));
     assert_eq!(phone.default_region().warning, None);
 }
 
@@ -195,10 +259,10 @@ fn no_older_copy_of_the_replaced_region_stays_wherever_it_stops() {
         let mut ended = [0, 0];
         for at in 0.. {
             let phone = Phone::new("region-fallback");
-            phone.region("aaaa", &["1_1.city"], 7);
+            phone.small("aaaa", 7);
             let new = phone.files(REGIONS);
             let id = phone.create(DEFAULT);
-            phone.region("bbbb", &["2_1.city"], 2);
+            phone.small("bbbb", 2);
             phone.write(
                 &format!("{REGIONS}/default/2_1.city.backup"),
                 "older of bbbb",
@@ -230,7 +294,7 @@ fn no_older_copy_of_the_replaced_region_stays_wherever_it_stops() {
 #[test]
 fn a_region_over_one_that_nobody_touched_leaves_a_backup_of_it() {
     let sender = Phone::new("region-sender");
-    sender.region("aaaa", &["1_1.city"], 7);
+    sender.small("aaaa", 7);
     sender.write(
         &format!("{REGIONS}/default/1_1.city.backup"),
         "older of aaaa",
@@ -242,7 +306,7 @@ fn a_region_over_one_that_nobody_touched_leaves_a_backup_of_it() {
     };
     let parcel = vault.stage(DEFAULT).unwrap();
     let phone = Phone::new("region-untouched");
-    phone.region("bbbb", &[], 0);
+    phone.new_install("default", "bbbb");
     let before = phone.files(REGIONS);
     let inbox = phone.root.join("app/inbox");
     let install = |from: &str, to: &str, expected: Option<&str>| {
@@ -259,6 +323,7 @@ fn a_region_over_one_that_nobody_touched_leaves_a_backup_of_it() {
             .vault(&never_fails)
             .install(&inbox, DEFAULT, "p", expected)
     };
+    assert_eq!(phone.theotown().saves, []);
     let print = phone.default_print();
     let print = print.as_deref();
     // Whoever thinks that there is nothing here is told no.
@@ -273,18 +338,4 @@ fn a_region_over_one_that_nobody_touched_leaves_a_backup_of_it() {
     assert!(!now.keys().any(|path| path.ends_with(".backup")), "{now:?}");
     phone.restore(&replaced).unwrap();
     assert_eq!(phone.files(REGIONS), before);
-}
-
-#[test]
-fn an_empty_city_is_never_sent() {
-    let phone = Phone::new("region-empty-city");
-    phone.region("aaaa", &["1_1.city"], 7);
-    phone.write(&format!("{REGIONS}/default/2_1.city"), "");
-    let outbox = phone.root.join("app/outbox");
-    let vault = Vault {
-        store: &outbox,
-        ..phone.vault(&never_fails)
-    };
-    let refusal = vault.stage(DEFAULT).unwrap_err();
-    assert!(matches!(refusal, Refusal::IncompleteSave), "{refusal:?}");
 }

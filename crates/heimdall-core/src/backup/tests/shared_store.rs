@@ -141,7 +141,7 @@ fn a_forged_journal_never_deletes_a_save() {
             {"part": "main", "old": null, "new": digest("main")},
         ],
     });
-    phone.write("app/backups/.pending-stardew", &journal.to_string());
+    phone.write("app/backups/.pending-stardew", journal.to_string());
     let before = phone.files(FARMS);
     let failures = phone.vault(&never_fails).recover().unwrap_err();
     assert!(matches!(failures[..], [Failure::Interrupted(_)]));

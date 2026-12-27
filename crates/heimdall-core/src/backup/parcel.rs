@@ -210,9 +210,12 @@ fn is_whole(folder: &Folder, location: &Location, manifest: &Manifest) -> bool {
         let index = manifest.files.iter().position(is_wanted)?;
         folder.file(index.to_string().as_bytes()).ok()
     };
-    let sizes = manifest.files.iter().map(|file| file.digest.size);
-    whole::allows_sizes(location.kind(), sizes)
-        && whole::check(location.kind(), open(&Part::Main), open(&Part::Summary)).is_ok()
+    let kind = location.kind();
+    let mut inside = manifest.files.iter().map(|file| &file.part);
+    whole::check(kind, open(&Part::Main), open(&Part::Summary)).is_ok()
+        && inside.all(|part| {
+            !matches!(part, Part::Inside(_)) || whole::check_inside(kind, open(part)).is_ok()
+        })
 }
 
 impl Refusal {

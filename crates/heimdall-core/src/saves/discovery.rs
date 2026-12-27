@@ -282,29 +282,10 @@ fn read_region(
 fn summarize_region(own: &Folder, location: &Location) -> Result<Summary, Warning> {
     let main = location.path(&Part::Main).as_bytes();
     let map = region::read(&mut own.file(main).map_err(io_warning)?)?;
-    let played = inside::fallbacks(own, location.saves()).map_err(io_warning)?;
-    let is_there = |file: &str| {
-        let metadata = own.metadata(file.as_bytes()).map_err(io_warning)?;
-        Ok(metadata.is_some_and(|metadata| metadata.kind == EntryKind::File))
-    };
-    // The game only makes an older copy of a city that the person has saved.
-    let mut created = map.created;
-    for copy in played.keys() {
-        if let Some(file) = copy.strip_suffix(".backup")
-            && is_there(file)?
-        {
-            created.insert(file.to_owned());
-        }
-    }
-    let open = |file: &str| {
-        own.file(file.as_bytes())
-            .map_err(|error| match error.kind() {
-                // The map and the files do not agree, and nobody knows why.
-                io::ErrorKind::NotFound => Warning::UnknownFormat,
-                _ => io_warning(error),
-            })
-    };
-    let details = region::details(map.id, created, open);
+    let cities = inside::files(own, location.saves()).map_err(io_warning)?;
+    let cities = cities.into_keys().filter(|file| file.as_bytes() != main);
+    let open = |file: &str| own.file(file.as_bytes()).map_err(io_warning);
+    let details = region::details(location.name(), map.id, cities, open);
     Ok(Summary {
         name: map.name,
         warning: details.as_ref().err().copied(),

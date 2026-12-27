@@ -400,6 +400,7 @@ mod tests {
             let mut version = version(id, print);
             let cities = cities.iter().map(|(file, times_saved, played)| {
                 let city = City {
+                    id: format!("{file} {}", if *played == 77 { "again" } else { "" }),
                     name: "City".into(),
                     inhabitants: 1,
                     times_saved: *times_saved,
@@ -455,6 +456,8 @@ mod tests {
             region("new", "a", &[("1", 4, 60), ("2", 3, 30)]),
             region("new", "a", &[("1", 6, 49), ("2", 3, 30)]),
             region("new", "a", &[("1", 9, 90)]),
+            // Another city in the same place.
+            region("new", "a", &[("1", 9, 77), ("2", 3, 30)]),
             region("new", "b", &[("1", 6, 60), ("2", 3, 30)]),
         ] {
             assert_eq!(

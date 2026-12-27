@@ -19,22 +19,22 @@ fn write_saves(phone: &Phone, version: &str) {
     phone
         .write(
             &format!("{FARMS}/Sun_1/Sun_1"),
-            &format!("{version}</SaveGame>"),
+            format!("{version}</SaveGame>"),
         )
         .write(&format!("{FARMS}/Sun_1/Sun_1_old"), "main of yesterday")
         .write(
             &format!("{FARMS}/Sun_1/SaveGameInfo"),
-            &format!("<Farmer><name>Ana</name><farmName>Sun {version}</farmName><seasonForSaveGame>1</seasonForSaveGame><dayOfMonthForSaveGame>7</dayOfMonthForSaveGame><yearForSaveGame>2</yearForSaveGame><money>500</money><millisecondsPlayed>9000</millisecondsPlayed><gameVersion>1.6.15</gameVersion></Farmer>"),
+            format!("<Farmer><name>Ana</name><farmName>Sun {version}</farmName><seasonForSaveGame>1</seasonForSaveGame><dayOfMonthForSaveGame>7</dayOfMonthForSaveGame><yearForSaveGame>2</yearForSaveGame><money>500</money><millisecondsPlayed>9000</millisecondsPlayed><gameVersion>1.6.15</gameVersion></Farmer>"),
         )
         .write(
             &format!("{PLAYERS}/ada.plr"),
-            &format!("{version:-<32}"),
+            format!("{version:-<32}"),
         )
         .write(&format!("{PLAYERS}/ada.plr.bak"), "copy")
-        .write(&format!("{PLAYERS}/ada/guid.map"), &format!("map {version}"))
+        .write(&format!("{PLAYERS}/ada/guid.map"), format!("map {version}"))
         .write(&format!("{PLAYERS}/ada/{version}.map"), "only here")
         .write(&format!("{PLAYERS}/ada/guid.map.bak"), "copy")
-        .write(&format!("{WORLDS}/earth.wld"), &format!("{version:-<16}"));
+        .write(&format!("{WORLDS}/earth.wld"), format!("{version:-<16}"));
 }
 
 /// Everything written about both games on the way of a backup, a parcel and a restore.

@@ -266,8 +266,8 @@ fn a_parcel_replaces_the_save_on_the_other_phone() {
 fn a_parcel_describes_what_it_carries_and_is_open_to_the_app() {
     let phone = Phone::new("parcel-stage");
     phone
-        .write(&format!("{WORLDS}/earth.wld"), &world("one"))
-        .write(&format!("{WORLDS}/mars.wld"), &world("two"));
+        .write(&format!("{WORLDS}/earth.wld"), world("one"))
+        .write(&format!("{WORLDS}/mars.wld"), world("two"));
     phone.stage("terraria/Worlds/mars.wld").unwrap();
     fs::write(phone.outbox().join(".leftover"), "x").unwrap();
 
@@ -289,7 +289,7 @@ fn a_parcel_describes_what_it_carries_and_is_open_to_the_app() {
 #[test]
 fn a_new_outbox_is_open_to_the_app() {
     let phone = Phone::new("parcel-outbox");
-    phone.write(&format!("{WORLDS}/earth.wld"), &world("one"));
+    phone.write(&format!("{WORLDS}/earth.wld"), world("one"));
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     phone.stage(WORLD).unwrap();
     assert_eq!(phone.metadata("app/outbox").mode() & 0o777, 0o777);
@@ -349,7 +349,7 @@ fn neither_side_copies_with_the_game_open() {
 #[test]
 fn a_game_opened_while_staging_refuses_the_parcel() {
     let phone = Phone::new("parcel-stage-opens");
-    phone.write(&format!("{WORLDS}/earth.wld"), &world("one"));
+    phone.write(&format!("{WORLDS}/earth.wld"), world("one"));
     let before = |step| {
         if step == Step::Rename {
             phone.process(22, TERRARIA);
@@ -527,7 +527,7 @@ fn a_forged_summary_is_never_used() {
 #[test]
 fn refuses_parcel_names_that_are_not_plain() {
     let phone = Phone::new("parcel-names");
-    phone.write(&format!("{WORLDS}/earth.wld"), &world("one"));
+    phone.write(&format!("{WORLDS}/earth.wld"), world("one"));
     fs::create_dir(phone.inbox()).unwrap();
     let before = phone.files("data");
     for bad in ["", ".", "..", "../backups", "a/b", "a\0", "gone"] {
@@ -545,7 +545,7 @@ fn an_incomplete_save_is_not_sent() {
     let phone = Phone::new("parcel-incomplete");
     phone
         .write(&format!("{FARMS}/Sun_1/Sun_1"), "cut")
-        .write(&format!("{FARMS}/Sun_1/SaveGameInfo"), &farm_info("info"));
+        .write(&format!("{FARMS}/Sun_1/SaveGameInfo"), farm_info("info"));
     assert!(phone.fingerprint(FARM).is_some());
     assert!(matches!(phone.stage(FARM), Err(Refusal::IncompleteSave)));
     assert_eq!(entries(&phone.outbox()), Vec::<String>::new());
@@ -737,8 +737,8 @@ fn the_fingerprint_is_fixed_and_ignores_the_order() {
 fn the_catalog_tells_which_games_were_read_and_what_was_not() {
     let phone = Phone::new("parcel-catalog");
     phone
-        .write(&format!("{WORLDS}/earth.wld"), &world("one"))
-        .write(&format!("{PLAYERS}/ada.plr"), &character("ada"));
+        .write(&format!("{WORLDS}/earth.wld"), world("one"))
+        .write(&format!("{PLAYERS}/ada.plr"), character("ada"));
     symlink("/etc", phone.root.join(PLAYERS).join("ada")).unwrap();
     fs::remove_dir_all(phone.root.join(FARMS)).unwrap();
     let catalog = transfer::catalog(&phone.data);
@@ -812,7 +812,7 @@ fn a_received_parcel_is_checked_without_touching_anything() {
 fn a_parcel_that_matches_and_does_not_open_is_refused() {
     let sender = Phone::new("check-cut-sender");
     sender.write(&format!("{FARMS}/Sun_1/Sun_1"), "<SaveGame>");
-    sender.write(&format!("{FARMS}/Sun_1/SaveGameInfo"), &farm_info("x"));
+    sender.write(&format!("{FARMS}/Sun_1/SaveGameInfo"), farm_info("x"));
     let id = sender.create(FARM);
     let phone = Phone::new("check-cut");
     phone.carry(&sender.store.join(id));

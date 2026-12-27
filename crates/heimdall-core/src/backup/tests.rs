@@ -99,7 +99,7 @@ impl Phone {
         phone
     }
 
-    fn write(&self, relative: &str, data: &str) -> &Self {
+    fn write(&self, relative: &str, data: impl AsRef<[u8]>) -> &Self {
         let path = self.root.join(relative);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, data).unwrap();
@@ -157,7 +157,9 @@ impl Phone {
                     walk(base, &path, files);
                 } else {
                     let name = path.strip_prefix(base).unwrap().to_str().unwrap();
-                    files.insert(name.to_owned(), fs::read_to_string(&path).unwrap());
+                    let data = String::from_utf8(fs::read(&path).unwrap());
+                    let data = data.unwrap_or_else(|e| e.as_bytes().escape_ascii().to_string());
+                    files.insert(name.to_owned(), data);
                 }
             }
         }
@@ -339,7 +341,7 @@ fn going_back_and_forth_keeps_every_other_version() {
     let main = format!("{WORLDS}/earth.wld");
     let made: Vec<_> = (0..KEPT_PER_SAVE)
         .map(|version| {
-            phone.write(&main, &format!("version {version}"));
+            phone.write(&main, format!("version {version}"));
             phone.create(WORLD)
         })
         .collect();
@@ -362,7 +364,7 @@ fn a_reused_backup_is_not_the_first_to_go() {
     let main = format!("{WORLDS}/earth.wld");
     let made: Vec<_> = (0..KEPT_PER_SAVE)
         .map(|version| {
-            phone.write(&main, &format!("version {version}"));
+            phone.write(&main, format!("version {version}"));
             phone.create(WORLD)
         })
         .collect();

@@ -304,7 +304,7 @@ fn a_save_over_the_limits_or_with_a_link_is_never_copied() {
     };
     phone.write_all(TOWNS, &OLD_TOWN);
     let big = format!("{TOWNS}/oak/db/big.ldb");
-    phone.write(&big, &"x".repeat(10_001));
+    phone.write(&big, "x".repeat(10_001));
     refuse("bytes");
     phone.write(&big, "");
     assert!(phone.print(TOWN).is_some());
@@ -412,7 +412,7 @@ fn a_backup_of_a_game_of_a_newer_heimdall_hides_no_other() {
     assert_eq!(phone.ids(), [ids[1].clone()]);
     phone.vault(&never_fails).recover().unwrap();
     for version in 0..=KEPT_PER_SAVE {
-        phone.write(&format!("{WORLDS}/earth.wld"), &format!("{version}"));
+        phone.write(&format!("{WORLDS}/earth.wld"), format!("{version}"));
         phone.create(WORLD);
     }
     assert_eq!(phone.ids().len(), KEPT_PER_SAVE);

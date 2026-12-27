@@ -5,7 +5,7 @@ pub(crate) mod discovery;
 pub(crate) mod folder;
 pub(crate) mod inside;
 pub(crate) mod location;
-mod region;
+pub(crate) mod region;
 mod relogic;
 mod stardew;
 pub(crate) mod whole;

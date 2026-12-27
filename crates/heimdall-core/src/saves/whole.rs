@@ -32,9 +32,12 @@ pub fn check(kind: SaveKind, main: Option<File>, summary: Option<File>) -> Resul
     }
 }
 
-/// No file of a region is ever empty, and a city that is would be lost in silence.
-pub fn allows_sizes(kind: SaveKind, mut sizes: impl Iterator<Item = u64>) -> bool {
-    kind != SaveKind::Region || sizes.all(|size| size > 0)
+/// As above, of a file that is neither the main one nor the summary.
+pub fn check_inside(kind: SaveKind, file: Option<File>) -> Result<(), Warning> {
+    if kind != SaveKind::Region {
+        return Ok(());
+    }
+    region::read_header(file.ok_or(Warning::Unreadable)?).map(|_| ())
 }
 
 fn tolerate(read: Result<Summary, Warning>) -> Result<(), Warning> {

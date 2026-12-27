@@ -131,7 +131,7 @@ fn a_forged_journal_does_not_delete_what_was_played() {
     let summary = journal["changes"][0]["new"].take();
     journal["changes"][0]["old"] = summary;
     journal["changes"][1]["new"] = serde_json::to_value(played).unwrap();
-    phone.write(JOURNAL, &journal.to_string());
+    phone.write(JOURNAL, journal.to_string());
     phone.vault(&never_fails).recover().ok();
     assert_eq!(phone.files(FARMS)["Sun_1/Sun_1"], "played");
 }

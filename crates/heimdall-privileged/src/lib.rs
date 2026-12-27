@@ -845,9 +845,29 @@ mod tests {
     fn a_region_that_nobody_touched_is_listed_once_it_is_in_pieces() {
         let phone = TestPhone::new("region");
         let folder = phone.1.saves.join(Game::Theotown.package());
-        let folder = folder.join("files/regions/default");
+        let folder = folder.join("files/regions/tributaries");
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("region.json"), r#"{"id":"a","cities":{}}"#).unwrap();
+        std::fs::write(folder.join("region.json"), r#"{"id":"a"}"#).unwrap();
+        // As they come with the game.
+        for (file, id, counter) in [
+            ("0_0.city", "Z4uphS9uJVGhJs1o", 27),
+            ("0_12.city", "IMoHpSCibuVYIWAe", 10),
+            ("0_8.city", "P1aWcKuF3kXVbhMG", 19),
+            ("12_0.city", "Zt8po6lLmR1GsXWS", 15),
+            ("12_4.city", "lM834kXzXHHIIEmk", 7),
+            ("4_12.city", "dbG4znFFQ7qwm1NC", 6),
+            ("4_8.city", "78WyNacXd7a356Y9", 9),
+            ("8_0.city", "5P9l86zV0ZjXMAdz", 13),
+            ("8_4.city", "k5CdOarqsYmvV9pl", 12),
+            ("8_8.city", "Z214Dn9DYsqeqE0k", 28),
+        ] {
+            let header = format!(
+                r#"{{"id":"{id}","name":"a","habitants":0,"save counter":{counter},"info":{{"playtime":0}}}}"#
+            );
+            let length = u16::try_from(header.len()).unwrap().to_be_bytes();
+            let city = [&length, header.as_bytes(), b"\x1f\x8b"].concat();
+            std::fs::write(folder.join(file), city).unwrap();
+        }
         let shown = || {
             let games = read(&phone.1).games.into_iter();
             let mut game = games.filter(|game| game.game == Game::Theotown);
@@ -861,7 +881,7 @@ mod tests {
         assert_eq!(shown(), (0, 1, 0));
         assert!(settled_catalog(&phone.1).untouched[0].fingerprint.is_some());
         let journal = STUCK_RESTORE
-            .replace("terraria/Players/ada.plr", "theotown/regions/default")
+            .replace("terraria/Players/ada.plr", "theotown/regions/tributaries")
             .replace(r#"{"map":"a.map"}"#, r#"{"inside":"1_1.city"}"#)
             .replace(r#""main""#, r#"{"inside":"2_1.city"}"#);
         std::fs::write(phone.1.store.join(".pending-theotown"), journal).unwrap();

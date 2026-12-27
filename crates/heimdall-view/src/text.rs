@@ -180,7 +180,7 @@ pub fn kind_label(kind: SaveKind) -> &'static str {
 /// "2 cidades, 1.204 habitantes".
 fn cities(cities: &BTreeMap<String, City>) -> String {
     let count = match cities.len() {
-        0 => return "Nenhuma cidade criada".into(),
+        0 => return "Nenhuma cidade jogada".into(),
         1 => "1 cidade".into(),
         n => format!("{n} cidades"),
     };
@@ -320,7 +320,7 @@ pub fn facts(save: &Save, saved: Moment, now: Moment) -> Vec<(&'static str, Stri
             saved
                 .into_iter()
                 .chain([
-                    ("Cidades criadas", integer(count)),
+                    ("Cidades jogadas", integer(count)),
                     ("Habitantes", integer(people)),
                 ])
                 .chain(first)
@@ -741,6 +741,7 @@ mod tests {
     #[test]
     fn a_region_says_how_many_cities_and_which_is_ahead() {
         let city = |name: &str, inhabitants| City {
+            id: name.into(),
             name: name.into(),
             inhabitants,
             times_saved: 20,
@@ -761,7 +762,7 @@ mod tests {
         assert_eq!(
             facts(&s, NOW, NOW)[1..],
             [
-                ("Cidades criadas", "2".to_owned()),
+                ("Cidades jogadas", "2".to_owned()),
                 ("Habitantes", "1.234".to_owned()),
                 ("Cidade mais avançada", "Porto, 1.204 habitantes".to_owned()),
             ]
@@ -782,7 +783,7 @@ mod tests {
         let none = details(&[]);
         assert_eq!(
             progress(&none, None).as_deref(),
-            Some("Nenhuma cidade criada")
+            Some("Nenhuma cidade jogada")
         );
     }
 
