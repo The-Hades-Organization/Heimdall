@@ -60,7 +60,8 @@ fn note(ui: Ui, arrival: Arrival) -> impl IntoElement {
         move || {
             ui.reading.with(|reading| {
                 let peer = reading.outlook.as_ref().map(|outlook| &*outlook.peer);
-                view_of::title(&arrival, peer)
+                let from = arrival.from.as_ref().map(|from| &*from.name);
+                view_of::title(&arrival, from.or(peer))
             })
         }
     };

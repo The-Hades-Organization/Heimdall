@@ -226,7 +226,10 @@ impl State {
 
     /// A copy, a restore or a version that arrived is changing saves: one at a time.
     pub(crate) fn is_moving_saves(&self) -> bool {
-        self.is_copying() || self.shelf.is_running() || self.screens.arrivals.is_busy
+        self.is_copying()
+            || self.shelf.is_running()
+            || self.screens.arrivals.is_busy
+            || self.screens.drive.is_moving()
     }
 
     fn can_compare(&self) -> bool {

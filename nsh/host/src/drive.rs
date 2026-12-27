@@ -111,6 +111,19 @@ pub struct Drive {
     pub trouble: Option<(Task, DriveTrouble)>,
 }
 
+impl Drive {
+    /// Both read the saves, or write where a copy does.
+    pub(crate) fn is_moving(&self) -> bool {
+        self.task.as_ref().is_some_and(Task::moves)
+    }
+}
+
+impl Task {
+    fn moves(&self) -> bool {
+        matches!(self, Self::Send | Self::Bring(_))
+    }
+}
+
 impl<W: Work> Session<W> {
     pub fn open_drive(self: &Arc<Self>) {
         self.change(|state| state.screens.drive.is_sent = false);
@@ -120,9 +133,7 @@ impl<W: Work> Session<W> {
     /// Does nothing while another one goes on.
     pub fn run_drive(self: &Arc<Self>, task: Task) {
         let is_busy = self.change(|state| state.screens.drive.task.is_some());
-        // Both read the saves, or write where a copy does.
-        let moves = matches!(task, Task::Send | Task::Bring(_));
-        if is_busy || (moves && self.is_blocked_by_copy()) {
+        if is_busy || (task.moves() && self.is_blocked_by_copy()) {
             return;
         }
         let begins = self.change(|state| {
