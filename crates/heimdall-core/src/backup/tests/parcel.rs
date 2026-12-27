@@ -794,3 +794,30 @@ fn a_parcel_that_matches_and_does_not_open_is_refused() {
     phone.carry(&sender.store.join(id));
     assert!(matches!(phone.check(FARM), Err(Refusal::DamagedParcel)));
 }
+
+#[test]
+fn a_version_is_still_there_only_by_the_rules_of_a_new_copy() {
+    for scenario in scenarios().into_iter().filter(|s| !s.old.is_empty()) {
+        let phone = Phone::new(&format!("parcel-still-{}", scenario.name));
+        scenario.put(&phone, &scenario.old);
+        let known = phone.stage(scenario.save_id).unwrap().fingerprint;
+        let vault = phone.vault(&never_fails);
+        let is_still = || vault.is_still(scenario.save_id, &known);
+        assert!(is_still().unwrap());
+
+        let package = crate::saves::location::Location::parse(scenario.save_id)
+            .unwrap()
+            .game()
+            .package();
+        phone.process(20, package);
+        assert!(matches!(
+            is_still(),
+            Err(Refusal::Failed(Failure::GameOpen(_)))
+        ));
+        fs::remove_dir_all(phone.root.join("proc/20")).unwrap();
+        assert!(is_still().unwrap());
+
+        scenario.put(&phone, &scenario.new);
+        assert!(!is_still().unwrap(), "{}", scenario.name);
+    }
+}

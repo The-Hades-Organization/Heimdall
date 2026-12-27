@@ -340,6 +340,15 @@ pub enum Request {
     Catalog,
     /// Copies a save to the outbox. Answers `Reply<Parcel>`.
     Stage { save_id: String },
+    /// The same, unless the version in place is still `known`, by the checks that a new
+    /// copy would go through. Answers `Reply<Option<Parcel>>`.
+    StageUnless { save_id: String, known: String },
+    /// Looks at the saves and changes nothing, not even one left in pieces. Answers
+    /// `Reply<Survey>`.
+    Survey,
+    /// As `Stage`, to the folder of what is made ahead of time. Gives way to any other
+    /// request, and settles nothing. Answers `Reply<Parcel>`.
+    Prepare { save_id: String },
     /// Puts a parcel from the inbox in place if the current version still has
     /// the fingerprint `expected`; `None` stands for no save. Answers
     /// `Reply<Restored>`.

@@ -37,6 +37,15 @@ pub struct Parcel {
     pub size: u64,
 }
 
+/// The saves as they are, for work with nobody waiting for it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Survey {
+    pub catalog: Catalog,
+    /// Games to stay away from: open, maybe open, or with a restore left halfway.
+    pub busy: Vec<Game>,
+}
+
 /// The other phone.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

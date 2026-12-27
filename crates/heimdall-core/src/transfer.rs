@@ -6,13 +6,18 @@
 
 use std::path::Path;
 
-use heimdall_types::{Catalog, FolderState, Parcel, RestoreFailure, Restored, Version};
+use heimdall_types::{Catalog, FolderState, Game, Parcel, RestoreFailure, Restored, Version};
 
+use crate::backup::Refusal;
+use crate::backup::processes::Processes;
 use crate::{backup, saves};
 
 /// Both are written by this process and by the app.
 pub const OUTBOX: &str = "/sdcard/Android/data/dev.hades.heimdall/files/outbox";
 pub const INBOX: &str = "/sdcard/Android/data/dev.hades.heimdall/files/inbox";
+/// Where saves copied ahead of time wait for the app to take them. Apart from the outbox,
+/// which each copy to be sent clears.
+pub const AHEAD: &str = "/sdcard/Android/data/dev.hades.heimdall/files/ahead";
 
 /// Never fails as a whole: what could not be read says so inside.
 pub fn catalog(root: &Path) -> Catalog {
@@ -31,20 +36,36 @@ pub fn catalog(root: &Path) -> Catalog {
     catalog
 }
 
+/// Games that are open, or that nobody can tell.
+pub fn open_games() -> Vec<Game> {
+    let processes = Processes::system();
+    let is_open = |game: &Game| !matches!(processes.is_running(game.package()), Ok(false));
+    Game::ALL.into_iter().filter(is_open).collect()
+}
+
 /// Copies one save to the outbox, clearing older parcels. Refused while the game
 /// is open. The error is ready for the person to read.
 ///
 /// The caller must call [`backup::settle`] first.
 pub fn stage(root: &Path, outbox: &Path, save_id: &str) -> Result<Parcel, RestoreFailure> {
-    backup::system(root, outbox)
-        .stage(save_id)
-        .map_err(|refusal| {
-            let reason = refusal.message_for_stage();
-            match refusal.open_game() {
-                Some(game) => RestoreFailure::GameOpen { game, reason },
-                None => RestoreFailure::Unchanged(reason),
-            }
-        })
+    let staged = backup::system(root, outbox).stage(save_id);
+    staged.map_err(|refusal| explain(&refusal))
+}
+
+/// Whether the save in place is still the version `known`, copied before by [`stage`].
+/// Refused in the same cases. The caller must call [`backup::settle`] first too.
+pub fn is_still(root: &Path, save_id: &str, known: &str) -> Result<bool, RestoreFailure> {
+    // Only the saves are looked at.
+    let found = backup::system(root, Path::new("")).is_still(save_id, known);
+    found.map_err(|refusal| explain(&refusal))
+}
+
+fn explain(refusal: &Refusal) -> RestoreFailure {
+    let reason = refusal.message_for_stage();
+    match refusal.open_game() {
+        Some(game) => RestoreFailure::GameOpen { game, reason },
+        None => RestoreFailure::Unchanged(reason),
+    }
 }
 
 /// Whether the parcel `parcel_id` is a whole save, by the same checks that [`install`]

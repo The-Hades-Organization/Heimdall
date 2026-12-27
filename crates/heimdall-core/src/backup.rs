@@ -19,7 +19,7 @@ use std::time::SystemTime;
 
 use heimdall_types::{Backups, Game, RestoreFailure, Restored};
 
-pub(crate) use parcel::check as check_parcel;
+pub(crate) use parcel::{Refusal, check as check_parcel};
 pub use pending::{is_settled, unsettled, unsettled_saves};
 
 use crate::log;

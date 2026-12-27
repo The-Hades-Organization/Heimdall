@@ -71,6 +71,24 @@ impl Vault<'_> {
         parcel
     }
 
+    /// Whether a new [`Self::stage`] would copy the version `known`, which an earlier one
+    /// copied whole. Changes nothing.
+    pub fn is_still(&self, save_id: &str, known: &str) -> Result<bool> {
+        let location = Location::parse(save_id).ok_or(Failure::SaveNotFound)?;
+        self.require_closed(location.game())?;
+        let spot = Spot::open(self.root, &location).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => Failure::SaveNotFound,
+            _ => error.into(),
+        })?;
+        if spot.is_in_pieces()? {
+            return Err(Refusal::IncompleteSave);
+        }
+        let found = fingerprint::in_place(&spot)?;
+        // Opened in the meantime, it may be about to write a newer version.
+        self.require_closed(location.game())?;
+        Ok(found.as_deref() == Some(known))
+    }
+
     fn describe(
         &self,
         outbox: &Folder,
