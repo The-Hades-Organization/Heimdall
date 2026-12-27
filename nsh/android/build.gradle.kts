@@ -49,6 +49,8 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:1.5.3")
     implementation("androidx.camera:camera-view:1.5.3")
     implementation("com.google.zxing:core:3.5.4")
+    // Sign-in to the Google Drive of the person.
+    implementation("com.google.android.gms:play-services-auth:22.0.0")
 }
 
 // Native Shell takes files and resolves nothing, so it gets every library of the tree.

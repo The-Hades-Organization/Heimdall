@@ -3,12 +3,15 @@ package dev.hades.heimdall.bridge
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.IntentSender
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.result.ActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
 import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult
 import androidx.appcompat.app.AppCompatActivity
 
 /**
@@ -20,6 +23,7 @@ class AskActivity : AppCompatActivity() {
         end(ActivityResult(Activity.RESULT_OK, null))
     }
     private val screen = registerForActivityResult(StartActivityForResult(), ::end)
+    private val outside = registerForActivityResult(StartIntentSenderForResult(), ::end)
 
     /** What this one asks, until it is answered. */
     private var question: Question? = null
@@ -37,6 +41,8 @@ class AskActivity : AppCompatActivity() {
             // The answer to what is already open still comes here.
             isRecreated -> Unit
             question.screen != null -> screen.launch(question.screen)
+            question.outside != null ->
+                outside.launch(IntentSenderRequest.Builder(question.outside).build())
             else -> permissions.launch(question.permissions.toTypedArray())
         }
     }
@@ -58,6 +64,8 @@ class AskActivity : AppCompatActivity() {
     private class Question(
         val permissions: List<String>,
         val screen: Intent?,
+        /** A screen of another app, which only that app can open. */
+        val outside: IntentSender?,
         val answer: (ActivityResult) -> Unit,
     ) {
         /** An activity took it. */
@@ -78,10 +86,13 @@ class AskActivity : AppCompatActivity() {
         private val waiting = ArrayDeque<Question>()
 
         fun askPermissions(context: Context, permissions: List<String>, then: () -> Unit) =
-            ask(context, Question(permissions, null) { then() })
+            ask(context, Question(permissions, null, null) { then() })
 
         fun open(context: Context, screen: Intent, then: (ActivityResult) -> Unit) =
-            ask(context, Question(listOf(), screen, then))
+            ask(context, Question(listOf(), screen, null, then))
+
+        fun open(context: Context, outside: IntentSender, then: (ActivityResult) -> Unit) =
+            ask(context, Question(listOf(), null, outside, then))
 
         private fun ask(context: Context, question: Question) {
             waiting.addLast(question)

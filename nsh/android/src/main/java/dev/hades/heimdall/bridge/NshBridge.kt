@@ -26,12 +26,14 @@ internal object NshBridge {
     private const val UNEXPLAINED =
         "O Heimdall encontrou um erro inesperado. Feche o app, abra de novo e repita."
 
-    private val commands: Map<String, Method> = BridgePlugin::class.java.methods
-        .filter { it.isAnnotationPresent(Command::class.java) }
-        .associateBy { it.name }
+    private val commands = commandsOf(BridgePlugin::class.java)
+    private val driveCommands = commandsOf(DriveCommands::class.java)
 
     /** Lives as long as the process, as with Tauri. Only for the main thread. */
     private var plugin: BridgePlugin? = null
+
+    /** Needs no screen, so it may come first. Only for the main thread. */
+    private var drive: DriveCommands? = null
 
     /** Rust takes the events from here on. */
     @Volatile
@@ -65,18 +67,34 @@ internal object NshBridge {
     /** From any thread. The command runs on the main one, as with Tauri. */
     @JvmStatic
     fun call(context: Context, command: String, payload: String, id: Long) =
-        onMain(context) { run(command, payload) { value, error -> answer(id, value, error) } }
+        onMain(context) {
+            run(context, command, payload) { value, error -> answer(id, value, error) }
+        }
+
+    private fun commandsOf(owner: Class<*>): Map<String, Method> = owner.methods
+        .filter { it.isAnnotationPresent(Command::class.java) }
+        .associateBy { it.name }
+
+    private fun driveOf(context: Context) =
+        drive ?: DriveCommands(context.applicationContext).also { drive = it }
 
     private fun onMain(context: Context, run: () -> Unit) =
         ContextCompat.getMainExecutor(context).execute(run)
 
-    private fun run(command: String, payload: String, answer: (String?, String?) -> Unit) {
-        val plugin = plugin ?: return answer(null, NO_SCREEN)
+    private fun run(
+        context: Context,
+        command: String,
+        payload: String,
+        answer: (String?, String?) -> Unit,
+    ) {
+        val ofDrive = driveCommands[command]
+        val owner = if (ofDrive == null) plugin else driveOf(context)
+        if (owner == null) return answer(null, NO_SCREEN)
         try {
-            val method = requireNotNull(commands[command]) { "unknown command: $command" }
+            val method = requireNotNull(ofDrive ?: commands[command]) { "unknown command: $command" }
             // `null` is a call without arguments.
             val args = if (payload == "null") JSObject() else JSObject(payload)
-            method.invoke(plugin, Invoke(args, answer))
+            method.invoke(owner, Invoke(args, answer))
         } catch (e: Exception) {
             Log.e(LOG_TAG, "$command failed", (e as? InvocationTargetException)?.cause ?: e)
             answer(null, UNEXPLAINED)
