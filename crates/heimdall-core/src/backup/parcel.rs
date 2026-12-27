@@ -54,6 +54,9 @@ impl Vault<'_> {
             io::ErrorKind::NotFound => Failure::SaveNotFound,
             _ => error.into(),
         })?;
+        if spot.lacks_a_file()? {
+            return Err(Refusal::IncompleteSave);
+        }
         self.make_outbox()?;
         let outbox = self.lock()?;
         for name in outbox.all_names()?.collect::<io::Result<Vec<_>>>()? {
@@ -80,7 +83,7 @@ impl Vault<'_> {
             io::ErrorKind::NotFound => Failure::SaveNotFound,
             _ => error.into(),
         })?;
-        if spot.is_in_pieces()? {
+        if spot.is_in_pieces()? || spot.lacks_a_file()? {
             return Err(Refusal::IncompleteSave);
         }
         let found = fingerprint::in_place(&spot)?;
@@ -205,17 +208,20 @@ fn missing_or_failed(error: io::Error) -> Refusal {
 }
 
 fn is_whole(folder: &Folder, location: &Location, manifest: &Manifest) -> bool {
+    if !manifest.fallbacks.is_empty() {
+        return false;
+    }
     let open = |wanted: &Part| {
         let is_wanted = |file: &StoredFile| file.part == *wanted;
         let index = manifest.files.iter().position(is_wanted)?;
         folder.file(index.to_string().as_bytes()).ok()
     };
     let kind = location.kind();
-    let mut inside = manifest.files.iter().map(|file| &file.part);
+    let files = manifest.files.iter().enumerate();
+    let inside = files.filter(|(_, file)| matches!(file.part, Part::Inside(_)));
+    let inside = inside.map(|(index, _)| folder.file(index.to_string().as_bytes()));
     whole::check(kind, open(&Part::Main), open(&Part::Summary)).is_ok()
-        && inside.all(|part| {
-            !matches!(part, Part::Inside(_)) || whole::check_inside(kind, open(part)).is_ok()
-        })
+        && whole::check_inside(kind, inside).is_ok()
 }
 
 impl Refusal {

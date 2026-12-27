@@ -32,6 +32,19 @@ pub fn fallbacks(own: &Folder, saves: &Saves) -> io::Result<BTreeMap<String, Met
     }
 }
 
+/// Whether an older copy is the only one left of its file.
+pub fn has_lone_fallback(own: &Folder, saves: &Saves) -> io::Result<bool> {
+    let fallbacks = fallbacks(own, saves)?;
+    if fallbacks.is_empty() {
+        return Ok(false);
+    }
+    let files = files(own, saves)?;
+    Ok(fallbacks.keys().any(|copy| {
+        let file = copy.rsplit_once('.').map(|(file, _)| file);
+        file.is_none_or(|file| !files.contains_key(file))
+    }))
+}
+
 fn walk(
     own: &Folder,
     saves: &Saves,

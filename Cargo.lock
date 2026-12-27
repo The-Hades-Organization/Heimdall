@@ -1931,6 +1931,7 @@ version = "1.5.0"
 dependencies = [
  "aes 0.9.4",
  "cbc",
+ "flate2",
  "heimdall-types",
  "quick-xml",
  "rustix",

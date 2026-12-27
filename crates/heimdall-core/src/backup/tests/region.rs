@@ -1,12 +1,15 @@
 //! TheoTown, with invented regions.
 
+use std::io::Write as _;
 use std::os::unix::ffi::OsStrExt as _;
 
+use flate2::Compression;
+use flate2::write::GzEncoder;
 use heimdall_types::{City, Details, GameSaves, Save};
 
 use super::super::parcel::Refusal;
 use super::*;
-use crate::saves::region::factory;
+use crate::saves::region::{self, factory};
 use crate::transfer;
 
 const REGIONS: &str = "data/info.flowersoft.theotown.theotown/files/regions";
@@ -28,10 +31,12 @@ fn header(id: &str, name: &str, inhabitants: u64, counter: u64, playtime: u64) -
     )
 }
 
-/// The length, the header and the start of what gzip writes.
+/// The length, the header and the gzip.
 fn with_header(header: &str) -> Vec<u8> {
     let length = u16::try_from(header.len()).unwrap().to_be_bytes();
-    [&length, header.as_bytes(), b"\x1f\x8b\x08\0city"].concat()
+    let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+    gzip.write_all(&b"buildings ".repeat(20)).unwrap();
+    [&length, header.as_bytes(), &gzip.finish().unwrap()].concat()
 }
 
 fn city(id: &str, name: &str, inhabitants: u64, counter: u64, playtime: u64) -> Vec<u8> {
@@ -88,6 +93,7 @@ fn a_region_from_the_factory_is_not_listed_until_somebody_plays() {
         phone.new_install(region, region);
         let path = format!("{REGIONS}/{region}/0_0.city.backup");
         phone.write(&path, "it comes with some");
+        assert!(phone.root.join(path.replace(".backup", "")).exists());
     }
     let shown = || phone.theotown().saves;
     let game = phone.theotown();
@@ -102,6 +108,9 @@ fn a_region_from_the_factory_is_not_listed_until_somebody_plays() {
     // Where the counter was read too late.
     phone.write(&path(PLAYED), city(id, "a", 0, counter - 3, 0));
     assert_eq!(shown(), []);
+    // Nobody saved, or the one who did started over, but somebody played.
+    phone.write(&path(PLAYED), city(id, "a", 0, counter - 3, 60));
+    assert_eq!(shown().len(), 1);
 
     phone.write(&path(PLAYED), city(id, "Porto", 68, counter + 2, 180));
     let save = shown().remove(0);
@@ -260,8 +269,23 @@ fn no_older_copy_of_the_replaced_region_stays_wherever_it_stops() {
         for at in 0.. {
             let phone = Phone::new("region-fallback");
             phone.small("aaaa", 7);
+            // One only in the new version and one in both. Below, one only in the old.
+            for file in ["1_1", "2_1"] {
+                phone.write(&format!("{REGIONS}/default/{file}.city.backup"), "of aaaa");
+            }
             let new = phone.files(REGIONS);
             let id = phone.create(DEFAULT);
+            fs::remove_file(
+                phone
+                    .root
+                    .join(format!("{REGIONS}/default/1_1.city.backup")),
+            )
+            .unwrap();
+            phone.write(
+                &format!("{REGIONS}/default/0_1.city"),
+                city("0", "b", 1, 1, 1),
+            );
+            phone.write(&format!("{REGIONS}/default/0_1.city.backup"), "of bbbb");
             phone.small("bbbb", 2);
             phone.write(
                 &format!("{REGIONS}/default/2_1.city.backup"),
@@ -338,4 +362,102 @@ fn a_region_over_one_that_nobody_touched_leaves_a_backup_of_it() {
     assert!(!now.keys().any(|path| path.ends_with(".backup")), "{now:?}");
     phone.restore(&replaced).unwrap();
     assert_eq!(phone.files(REGIONS), before);
+}
+
+#[test]
+fn undoing_brings_back_the_copies_that_the_game_kept() {
+    let phone = Phone::new("region-undo");
+    let copy = format!("{REGIONS}/default/1_1.city.backup");
+    phone.small("aaaa", 7);
+    let id = phone.create(DEFAULT);
+    let new = phone.files(REGIONS);
+    phone.small("bbbb", 2).write(&copy, "older");
+    let print = phone.default_print();
+    let old = phone.files(REGIONS);
+    let replaced = phone.restore(&id).unwrap().replaced.unwrap();
+    assert_eq!(phone.files(REGIONS), new);
+    // It gets another id for being the newest again.
+    let id = phone.restore(&replaced).unwrap().replaced.unwrap();
+    assert_eq!(phone.files(REGIONS), old);
+    // It is of no version.
+    phone.write(&copy, "another");
+    assert_eq!(phone.default_print(), print);
+    // But a backup with other copies is another backup.
+    let count = phone.list().len();
+    let replaced = phone.restore(&id).unwrap().replaced.unwrap();
+    assert_eq!(phone.list().len(), count + 1);
+    // One that is changed in the store is noticed.
+    let stored = phone.store.join(&replaced).join("3");
+    assert_eq!(fs::read_to_string(&stored).unwrap(), "another");
+    fs::write(stored, "ANOTHER").unwrap();
+    phone.restore(&replaced).unwrap_err();
+    assert_eq!(phone.files(REGIONS), new);
+}
+
+#[test]
+fn a_city_with_only_an_older_copy_left_never_leaves_the_phone() {
+    let phone = Phone::new("region-lone");
+    phone.small("aaaa", 3);
+    let city = phone.root.join(format!("{REGIONS}/default/1_1.city"));
+    fs::rename(&city, city.with_extension("city.backup")).unwrap();
+    assert_eq!(phone.default_region().warning, Some(Warning::Incomplete));
+    let outbox = phone.root.join("app/outbox");
+    let vault = Vault {
+        store: &outbox,
+        ..phone.vault(&never_fails)
+    };
+    let refusal = vault.stage(DEFAULT).unwrap_err();
+    assert!(matches!(refusal, Refusal::IncompleteSave), "{refusal:?}");
+    let print = phone.default_print().unwrap();
+    vault.is_still(DEFAULT, &print).unwrap_err();
+    // What replaces it can be undone.
+    let old = phone.files(REGIONS);
+    let id = phone.create(DEFAULT);
+    phone.small("bbbb", 5);
+    phone.restore(&id).unwrap();
+    assert_eq!(phone.files(REGIONS), old);
+}
+
+#[test]
+fn a_city_cut_after_its_header_never_leaves_the_phone() {
+    let phone = Phone::new("region-cut");
+    let outbox = phone.root.join("app/outbox");
+    let whole = city("a", "a", 1, 1, 1);
+    let start = 2 + header("a", "a", 1, 1, 1).len();
+    let mut zeroed = whole.clone();
+    zeroed[start..].fill(0);
+    let mut damaged = whole.clone();
+    // The checksum is before the size, which is the last thing there.
+    let end = damaged.len();
+    damaged[end - 8] ^= 1;
+    let mut cases: Vec<_> = (start..end).map(|end| whole[..end].to_vec()).collect();
+    cases.extend([zeroed, damaged]);
+    let vault = Vault {
+        store: &outbox,
+        ..phone.vault(&never_fails)
+    };
+    phone.small("aaaa", 3);
+    vault.stage(DEFAULT).unwrap();
+    for (number, data) in cases.into_iter().enumerate() {
+        phone.write(&format!("{REGIONS}/default/2_1.city"), data);
+        let refusal = vault.stage(DEFAULT).unwrap_err();
+        assert!(matches!(refusal, Refusal::IncompleteSave), "case {number}");
+        // The backup of this phone is of whatever is there.
+        if number == 0 {
+            phone.create(DEFAULT);
+        }
+    }
+}
+
+/// Far more than it says, in a few bytes.
+#[test]
+fn a_city_is_not_unpacked_beyond_the_limit() {
+    let city = city("a", "a", 1, 1, 1);
+    let mut room = 500;
+    region::check_city(&city[..], &mut room).unwrap();
+    assert_eq!(room, 300);
+    region::check_city(&city[..], &mut room).unwrap();
+    assert_eq!(room, 100);
+    let error = region::check_city(&city[..], &mut room).unwrap_err();
+    assert_eq!(error, Warning::UnknownFormat);
 }

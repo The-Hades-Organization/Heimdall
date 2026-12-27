@@ -1,12 +1,13 @@
 //! TheoTown region. `region.json` has its name and its id. Each city file starts with two
 //! bytes with the length of a header in JSON, which says how far the city went, and goes on
-//! with compressed data that is never read.
+//! with gzip, of which only the wholeness is ever looked at.
 
 pub mod factory;
 
 use std::collections::BTreeMap;
-use std::io::{Read, Seek};
+use std::io::{self, BufRead, BufReader, Read, Seek};
 
+use flate2::bufread::GzDecoder;
 use heimdall_types::{City, Details, Warning};
 use serde_json::Value;
 use serde_json::error::Category;
@@ -15,6 +16,10 @@ use super::{MAX_TEXT, io_warning, read_start};
 
 /// With hundreds of cities it does not get near this.
 const MAX_MAP: u64 = 1024 * 1024;
+
+/// Of all the cities of a region, once unpacked. Eight times the largest that a backup
+/// takes, when real ones unpack to some six times their size.
+pub const MAX_UNPACKED: u64 = 4 * 1024 * 1024 * 1024;
 
 /// So that the details fit in a backup.
 const MAX_CITIES: usize = 150;
@@ -59,7 +64,7 @@ pub fn details<F: Read>(
     let mut from_factory = 0;
     for file in cities {
         let city = read_city(open(&file)?)?;
-        if factory::has(folder, &file, &city.id, city.times_saved) {
+        if factory::has(folder, &file, &city) {
             from_factory += 1;
         } else if played.len() < MAX_CITIES && file.len() <= MAX_FILE_NAME {
             played.insert(file, city);
@@ -78,8 +83,8 @@ pub fn details<F: Read>(
 }
 
 fn read_city(file: impl Read) -> Result<City, Warning> {
-    let header: Value =
-        serde_json::from_slice(&read_header(file)?).map_err(|_| Warning::UnknownFormat)?;
+    let header = read_header(&mut BufReader::new(file))?;
+    let header: Value = serde_json::from_slice(&header).map_err(|_| Warning::UnknownFormat)?;
     let city = || {
         Some(City {
             id: id(&header)?,
@@ -93,17 +98,27 @@ fn read_city(file: impl Read) -> Result<City, Warning> {
 }
 
 /// `Incomplete` when the file does not even have what its first bytes say.
-pub fn read_header(mut file: impl Read) -> Result<Vec<u8>, Warning> {
+fn read_header(file: &mut impl BufRead) -> Result<Vec<u8>, Warning> {
     let mut length = [0; 2];
     file.read_exact(&mut length).map_err(io_warning)?;
     let mut header = vec![0; u16::from_be_bytes(length).into()];
     file.read_exact(&mut header).map_err(io_warning)?;
     // The city itself comes after it.
-    file.read_exact(&mut [0]).map_err(io_warning)?;
-    if header.is_empty() {
+    if header.is_empty() || file.fill_buf().map_err(io_warning)?.is_empty() {
         return Err(Warning::Incomplete);
     }
     Ok(header)
+}
+
+/// Reads a city to its end, against the checksum in it. Too slow for a list. Takes what it
+/// unpacked from `room`, and keeps none of it.
+pub fn check_city(file: impl Read, room: &mut u64) -> Result<(), Warning> {
+    let mut file = BufReader::new(file);
+    read_header(&mut file)?;
+    let mut unpacked = GzDecoder::new(file).take(room.saturating_add(1));
+    let size = io::copy(&mut unpacked, &mut io::sink()).map_err(|_| Warning::Incomplete)?;
+    *room = room.checked_sub(size).ok_or(Warning::UnknownFormat)?;
+    Ok(())
 }
 
 fn id(value: &Value) -> Option<String> {

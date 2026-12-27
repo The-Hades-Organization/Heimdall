@@ -1,10 +1,11 @@
 //! Tells whether files copied out of the games' folders still make a whole save.
 
 use std::fs::File;
+use std::io;
 
 use heimdall_types::{SaveKind, Warning};
 
-use super::{Summary, character, region, stardew, world};
+use super::{Summary, character, io_warning, region, stardew, world};
 
 /// Fails only when a file is missing, cut short or unreadable: a format Heimdall
 /// does not know may be just a newer version of the game.
@@ -32,12 +33,16 @@ pub fn check(kind: SaveKind, main: Option<File>, summary: Option<File>) -> Resul
     }
 }
 
-/// As above, of a file that is neither the main one nor the summary.
-pub fn check_inside(kind: SaveKind, file: Option<File>) -> Result<(), Warning> {
+/// As above, of the files that are neither the main one nor the summary.
+pub fn check_inside(
+    kind: SaveKind,
+    mut files: impl Iterator<Item = io::Result<File>>,
+) -> Result<(), Warning> {
     if kind != SaveKind::Region {
         return Ok(());
     }
-    region::read_header(file.ok_or(Warning::Unreadable)?).map(|_| ())
+    let mut room = region::MAX_UNPACKED;
+    files.try_for_each(|file| region::check_city(file.map_err(io_warning)?, &mut room))
 }
 
 fn tolerate(read: Result<Summary, Warning>) -> Result<(), Warning> {

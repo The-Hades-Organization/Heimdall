@@ -2,6 +2,7 @@
 //! dot are work in progress and never listed.
 
 use std::cmp::Reverse;
+use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -403,7 +404,8 @@ impl Vault<'_> {
         parent.subfolder(name.as_bytes())
     }
 
-    /// The backup only gets its id, and with it a place in the list, once whole.
+    /// The backup only gets its id, and with it a place in the list, once whole. Only what
+    /// is to be sent is `look.shared`, and it goes without the older copies of the game.
     pub fn copy_save(
         &self,
         store: &Folder,
@@ -444,24 +446,28 @@ impl Vault<'_> {
         if !spot.location.exists_with(before.keys()) {
             return Err(Failure::SaveNotFound);
         }
-        if !fits(
-            &spot.location,
-            before.iter().map(|(part, m)| (part, m.size)),
-        )? {
+        let fallbacks = if look.shared {
+            BTreeMap::new()
+        } else {
+            spot.fallbacks()?
+        };
+        let all = || before.iter().chain(&fallbacks);
+        if !fits(&spot.location, all().map(|(part, m)| (part, m.size)))? {
             return Err(Failure::TooManyNames);
         }
         let folder = disk.make_folder(store, INCOMING, look.shared)?;
         let mut files = Vec::new();
-        for (index, part) in before.keys().enumerate() {
+        for (index, (part, _)) in all().enumerate() {
             let name = index.to_string();
             let digest = disk.copy(spot.file(part)?, u64::MAX, &folder, &name, look)?;
             let part = part.clone();
             files.push(StoredFile { part, digest });
         }
-        if spot.parts()? != before {
+        if spot.parts()? != before || !look.shared && spot.fallbacks()? != fallbacks {
             return Err(Failure::SaveChanged);
         }
-        let manifest = Manifest::new(save, files, in_pieces);
+        let kept = files.split_off(before.len());
+        let manifest = Manifest::new(save, files, kept, in_pieces);
         let id = self.next_id(store)?;
         self.publish(store, &folder, &manifest, id, look)?;
         Ok((id, manifest))
@@ -478,7 +484,7 @@ impl Vault<'_> {
         let (disk, look) = (&self.disk, Look::default());
         self.through_incoming(store, || {
             let folder = disk.make_folder(store, INCOMING, look.shared)?;
-            for (index, file) in manifest.files.iter().enumerate() {
+            for (index, file) in manifest.stored().enumerate() {
                 let name = index.to_string();
                 let from = source.file(name.as_bytes())?;
                 let limit = file.digest.size.saturating_add(1);
@@ -562,7 +568,7 @@ impl Vault<'_> {
             .filter(|(id, manifest)| manifest.save.id == location.id() && Some(*id) != except)
             .map(|(id, manifest)| {
                 let held = |file: &&StoredFile| digests.contains(&file.digest);
-                (manifest.files.iter().filter(held).count(), id)
+                (manifest.stored().filter(held).count(), id)
             })
             .filter(|(matches, _)| *matches > 0)
             .collect();
@@ -629,11 +635,12 @@ pub fn find_copy(
     spot: &Spot,
     in_pieces: bool,
 ) -> Result<Option<(BackupId, Manifest)>> {
-    let before = spot.parts()?;
-    let sizes: Vec<_> = before.iter().map(|(part, m)| (part, m.size)).collect();
+    let before = (spot.parts()?, spot.fallbacks()?);
+    let all = || before.0.iter().chain(&before.1);
+    let sizes: Vec<_> = all().map(|(part, m)| (part, m.size)).collect();
     let mut candidates = read_all(store)?;
     candidates.retain(|(_, manifest)| {
-        let files = manifest.files.iter().map(|f| (&f.part, f.digest.size));
+        let files = manifest.stored().map(|f| (&f.part, f.digest.size));
         manifest.in_pieces == in_pieces
             && manifest.save.id == spot.location.id()
             && files.collect::<Vec<_>>() == sizes
@@ -642,17 +649,17 @@ pub fn find_copy(
         return Ok(None);
     }
     let mut files = Vec::new();
-    for part in before.keys() {
+    for (part, _) in all() {
         files.push(StoredFile {
             part: part.clone(),
             digest: spot.digest(part)?.ok_or(Failure::SaveChanged)?,
         });
     }
-    if spot.parts()? != before {
+    if (spot.parts()?, spot.fallbacks()?) != before {
         return Err(Failure::SaveChanged);
     }
     Ok(candidates.into_iter().find(|(id, manifest)| {
-        manifest.files == files
+        manifest.stored().eq(&files)
             && store
                 .subfolder(id.to_string().as_bytes())
                 .is_ok_and(|source| verify(&source, manifest).is_ok())
@@ -660,7 +667,7 @@ pub fn find_copy(
 }
 
 pub fn verify(source: &Folder, manifest: &Manifest) -> Result<()> {
-    for (index, file) in manifest.files.iter().enumerate() {
+    for (index, file) in manifest.stored().enumerate() {
         let is_whole = source
             .file(index.to_string().as_bytes())
             // Others can make it grow meanwhile.

@@ -98,12 +98,21 @@ impl Spot {
     }
 
     /// What the game would open in the place of a file of the save.
-    pub fn fallbacks(&self) -> io::Result<Vec<Part>> {
+    pub fn fallbacks(&self) -> io::Result<BTreeMap<Part, Metadata>> {
         let Some(own) = &self.own else {
-            return Ok(Vec::new());
+            return Ok(BTreeMap::new());
         };
         let found = inside::fallbacks(own, self.location.saves())?;
-        Ok(found.into_keys().map(Part::Inside).collect())
+        let found = found.into_iter();
+        Ok(found.map(|(path, m)| (Part::Inside(path), m)).collect())
+    }
+
+    /// Whether a file is gone and only an older copy of it is left, which does not travel.
+    pub fn lacks_a_file(&self) -> io::Result<bool> {
+        let own = self.own.as_ref();
+        own.map_or(Ok(false), |own| {
+            inside::has_lone_fallback(own, self.location.saves())
+        })
     }
 
     fn within_limits(
@@ -354,16 +363,27 @@ impl Spot {
                 _ => return Ok(false),
             }
         }
-        let mut in_place = Vec::new();
-        for part in self.parts()?.keys() {
-            if self.location.is_in_own_folder(part) {
-                in_place.extend(self.digest(part)?);
+        let mut in_place = BTreeMap::new();
+        for part in self.parts()?.into_keys() {
+            if self.location.is_in_own_folder(&part)
+                && let Some(digest) = self.digest(&part)?
+            {
+                in_place.insert(part, digest);
             }
         }
-        if before.values().eq(&in_place) {
+        if before.values().eq(in_place.values()) {
             return Ok(true);
         }
-        let mut in_place = in_place.iter();
+        // One that no version coming in has is not copied to wait, so either may be equal.
+        for part in self.fallbacks()?.into_keys() {
+            if let Some(digest) = self.digest(&part)? {
+                in_place.insert(part, digest);
+            }
+        }
+        if before.values().eq(in_place.values()) {
+            return Ok(true);
+        }
+        let mut in_place = in_place.values();
         Ok(has(&incoming(0)) && before.values().all(|old| in_place.any(|now| now == old)))
     }
 

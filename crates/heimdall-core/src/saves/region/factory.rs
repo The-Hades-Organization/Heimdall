@@ -3,6 +3,8 @@
 //!
 //! A version of the game with others only makes their regions show up in the list.
 
+use heimdall_types::City;
+
 /// File, id and save counter of each city of a region.
 type Cities = [(&'static str, &'static str, u64)];
 
@@ -86,8 +88,10 @@ const REGIONS: &[(&str, &Cities)] = &[
 ];
 
 /// The one city that was read only after somebody played it. Its counter is what the log of
-/// the game leads to, so a lower one is also from the factory.
+/// the game leads to, so a lower one is also from the factory, as long as nobody spent more
+/// time in it than this.
 const DEDUCED: (&str, &str) = ("default", "7_4.city");
+const DEDUCED_PLAYED: u64 = 0;
 
 /// `None` for a region that does not come with the game.
 pub fn cities(region: &str) -> Option<&'static Cities> {
@@ -95,10 +99,14 @@ pub fn cities(region: &str) -> Option<&'static Cities> {
     found.map(|(_, cities)| *cities)
 }
 
-pub fn has(region: &str, file: &str, id: &str, times_saved: u64) -> bool {
+pub fn has(region: &str, file: &str, city: &City) -> bool {
     let mut cities = cities(region).into_iter().flatten();
     cities.any(|(own_file, own_id, counter)| {
-        (*own_file, *own_id) == (file, id)
-            && (times_saved == *counter || (region, file) == DEDUCED && times_saved < *counter)
+        (*own_file, *own_id) == (file, city.id.as_str())
+            && if (region, file) == DEDUCED {
+                city.times_saved <= *counter && city.played <= DEDUCED_PLAYED
+            } else {
+                city.times_saved == *counter
+            }
     })
 }

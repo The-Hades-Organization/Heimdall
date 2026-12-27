@@ -134,8 +134,7 @@ impl Vault<'_> {
             }
             if let Some(new) = new {
                 let stored = backup
-                    .files
-                    .iter()
+                    .stored()
                     .position(|file| file.part == *part)
                     .ok_or(Failure::DamagedBackup)?;
                 let file = source.file(stored.to_string().as_bytes())?;
@@ -420,7 +419,7 @@ fn plan(
     before: &BTreeMap<Part, Metadata>,
 ) -> Result<Journal> {
     let mut changes = BTreeMap::new();
-    for file in &backup.files {
+    for file in backup.stored() {
         // Without a save, files of a deleted one may still be in the way.
         let old = if current.is_none() && before.contains_key(&file.part) {
             spot.digest(&file.part)?
@@ -432,13 +431,15 @@ fn plan(
     for file in current.iter().flat_map(|current| &current.files) {
         changes.entry(file.part.clone()).or_default().0 = Some(file.digest.clone());
     }
-    let involved: BTreeSet<&Part> = before.keys().chain(changes.keys()).collect();
-    if !are_valid(involved.into_iter(), |part| spot.location.allows(part)) {
-        return Err(Failure::NamesCollide);
-    }
-    for part in spot.fallbacks()? {
+    // They go away, unless they were there with the version that comes in.
+    for part in spot.fallbacks()?.into_keys() {
         let old = spot.digest(&part)?;
-        changes.insert(part, (old, None));
+        changes.entry(part).or_default().0 = old;
+    }
+    let involved: BTreeSet<&Part> = before.keys().chain(changes.keys()).collect();
+    let is_known = |part: &Part| spot.location.allows(part) || spot.location.is_fallback(part);
+    if !are_valid(involved.into_iter(), is_known) {
+        return Err(Failure::NamesCollide);
     }
     let makes_folder = changes.keys().any(|part| spot.lacks_folder_for(part))
         // Where the mark goes.

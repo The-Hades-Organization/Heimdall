@@ -282,6 +282,9 @@ fn read_region(
 fn summarize_region(own: &Folder, location: &Location) -> Result<Summary, Warning> {
     let main = location.path(&Part::Main).as_bytes();
     let map = region::read(&mut own.file(main).map_err(io_warning)?)?;
+    if inside::has_lone_fallback(own, location.saves()).map_err(io_warning)? {
+        return Err(Warning::Incomplete);
+    }
     let cities = inside::files(own, location.saves()).map_err(io_warning)?;
     let cities = cities.into_keys().filter(|file| file.as_bytes() != main);
     let open = |file: &str| own.file(file.as_bytes()).map_err(io_warning);

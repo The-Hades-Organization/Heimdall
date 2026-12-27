@@ -184,7 +184,7 @@ fn has_work(old: &Folder) -> io::Result<bool> {
 fn is_readable(old: &Folder, id: BackupId, manifest: &Manifest) -> bool {
     let read = || -> io::Result<()> {
         let folder = old.subfolder(id.to_string().as_bytes())?;
-        for index in 0..manifest.files.len() {
+        for index in 0..manifest.stored().count() {
             disk::digest(folder.file(index.to_string().as_bytes())?)?;
         }
         Ok(())
@@ -206,7 +206,7 @@ fn is_copy(source: &Folder, manifest: &Manifest, store: &Folder, id: BackupId) -
         disk::digest(folder.file(index.to_string().as_bytes())?)
     };
     other == *manifest
-        && (0..manifest.files.len()).all(|index| {
+        && (0..manifest.stored().count()).all(|index| {
             digest(source, index)
                 .is_ok_and(|wanted| digest(&copy, index).is_ok_and(|found| found == wanted))
         })

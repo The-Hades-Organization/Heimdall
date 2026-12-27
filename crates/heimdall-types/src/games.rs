@@ -90,8 +90,9 @@ pub struct Inside {
     pub include: &'static [&'static str],
     /// Wins over `include`. Neither copied nor deleted.
     pub leave_out: &'static [&'static str],
-    /// Older copies that the game keeps next to the files and may open by itself. Never
-    /// copied, and deleted when another version comes in: they are not of that one, and
+    /// Older copies that the game keeps next to the files and may open by itself, each with
+    /// the name of its file and one more ending. They go only into the backups of this
+    /// phone, and are deleted when another version comes in: they are not of that one, and
     /// the game would mix the two.
     pub fallbacks: &'static [&'static str],
     pub role: Role,

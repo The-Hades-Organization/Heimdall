@@ -2,11 +2,13 @@
 //! nothing read here is used before being checked.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::io::{self, Read};
+use std::marker::PhantomData;
 
 use heimdall_types::{Backup, Details, Game, Save, Warning};
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::de::{DeserializeOwned, Error as _, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::disk::{Digest, Disk, Look};
 use super::spot::folders_of;
@@ -18,6 +20,12 @@ const MANIFEST: &str = "manifest.json";
 /// The journal of a restore names the files of both versions, and the folders that they
 /// need. See [`fits`].
 const MAX_RECORD: u64 = 32 * 1024 * 1024;
+/// The rest of the journal is for the other version. See [`fits`].
+const MAX_MANIFEST: u64 = MAX_RECORD / 3;
+/// Of each version, so that a forged record, which may have many tiny ones, does not take
+/// the memory of the phone.
+const MAX_FILES: usize = 60_000;
+const MAX_CHANGES: usize = 2 * MAX_FILES;
 /// Far more than the texts read from a save can take, even escaped.
 const MAX_SUMMARY: usize = 64 * 1024;
 /// Far beyond any real save. Checking a forged one could take hours.
@@ -58,35 +66,50 @@ pub struct StoredFile {
     pub digest: Digest,
 }
 
-/// Each file is stored under its position in `files`.
+/// Each file is stored under its position in [`Manifest::stored`].
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
     version: u32,
     pub save: Save,
+    #[serde(deserialize_with = "at_most::<_, _, MAX_FILES>")]
     pub files: Vec<StoredFile>,
+    /// What the game kept next to the files, for an undo to bring back. Stored after them,
+    /// and never in what travels: it is not of the version.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "at_most::<_, _, MAX_FILES>"
+    )]
+    pub fallbacks: Vec<StoredFile>,
     /// The files may be of two versions, mixed by a restore that died halfway.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_pieces: bool,
 }
 
 impl Manifest {
-    pub fn new(save: Save, files: Vec<StoredFile>, in_pieces: bool) -> Self {
+    pub fn new(
+        save: Save,
+        files: Vec<StoredFile>,
+        fallbacks: Vec<StoredFile>,
+        in_pieces: bool,
+    ) -> Self {
         Self {
             version: VERSION,
             save,
             files,
+            fallbacks,
             in_pieces,
         }
     }
 
     pub fn write(&self, disk: &Disk, folder: &Folder, look: Look) -> io::Result<()> {
-        write(disk, folder, MANIFEST, self, look)
+        write(disk, folder, MANIFEST, self, look, MAX_MANIFEST)
     }
 
     /// Checks everything but the content of the files.
     pub fn read(folder: &Folder) -> io::Result<(Self, Location)> {
-        let manifest: Self = read(folder, MANIFEST)?;
+        let manifest: Self = read(folder, MANIFEST, MAX_MANIFEST)?;
         let location = Location::parse(&manifest.save.id).ok_or_else(|| invalid("save id"))?;
         if manifest.version != VERSION
             || manifest.save.kind != location.kind()
@@ -95,13 +118,19 @@ impl Manifest {
             || serde_json::to_vec(&manifest.save)?.len() > MAX_SUMMARY
             || manifest.content_size() > MAX_CONTENT
             || !location.exists_with(manifest.files.iter().map(|file| &file.part))
-            || !are_valid(manifest.files.iter().map(|file| &file.part), |part| {
-                location.allows(part)
-            })
+            || !manifest
+                .files
+                .iter()
+                .all(|file| location.allows(&file.part))
+            || !manifest
+                .fallbacks
+                .iter()
+                .all(|file| location.is_fallback(&file.part))
+            || !are_valid(manifest.stored().map(|file| &file.part), |_| true)
         {
             return Err(invalid("manifest"));
         }
-        for (index, file) in manifest.files.iter().enumerate() {
+        for (index, file) in manifest.stored().enumerate() {
             let is_whole = folder
                 .metadata(index.to_string().as_bytes())?
                 .is_some_and(|m| m.kind == EntryKind::File && m.size == file.digest.size);
@@ -112,13 +141,18 @@ impl Manifest {
         Ok((manifest, location))
     }
 
+    /// Every file of the backup, each at its position.
+    pub fn stored(&self) -> impl Iterator<Item = &StoredFile> {
+        self.files.iter().chain(&self.fallbacks)
+    }
+
     /// Without its main file a save does not open, though its copy is still kept.
     pub fn has_main(&self) -> bool {
         self.files.iter().any(|file| file.part == Part::Main)
     }
 
     fn content_size(&self) -> u64 {
-        let sizes = self.files.iter().map(|file| file.digest.size);
+        let sizes = self.stored().map(|file| file.digest.size);
         sizes.fold(0, u64::saturating_add)
     }
 
@@ -128,7 +162,7 @@ impl Manifest {
     }
 
     fn stored_names(&self) -> impl Iterator<Item = String> {
-        (0..self.files.len()).map(|index| index.to_string())
+        (0..self.stored().count()).map(|index| index.to_string())
     }
 
     /// Deletes the backup's files and nothing else. Without the manifest, which
@@ -165,8 +199,13 @@ pub struct Journal {
     save_id: String,
     pub makes_folder: bool,
     /// Those that the version coming in needs inside the save's own.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "at_most::<_, _, MAX_FILES>"
+    )]
     pub makes_inside: Vec<String>,
+    #[serde(deserialize_with = "at_most::<_, _, MAX_CHANGES>")]
     pub changes: Vec<Change>,
     /// The version coming in is a copy of a save in pieces.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -210,7 +249,7 @@ impl Journal {
     }
 
     pub fn write_as(&self, disk: &Disk, folder: &Folder, name: &str) -> io::Result<()> {
-        write(disk, folder, name, self, Look::default())
+        write(disk, folder, name, self, Look::default(), MAX_RECORD)
     }
 
     pub fn exists(store: &Folder, game: Game) -> io::Result<bool> {
@@ -227,13 +266,12 @@ impl Journal {
     }
 
     pub fn read_as(folder: &Folder, name: &str) -> io::Result<(Self, Location)> {
-        let journal: Self = read(folder, name)?;
+        let journal: Self = read(folder, name, MAX_RECORD)?;
         let location = Location::parse(&journal.save_id).ok_or_else(|| invalid("save id"))?;
         if journal.version != VERSION
             || !are_valid(journal.parts(), |part| {
                 location.allows(part) || location.is_fallback(part)
             })
-            || !journal.brings_only_the_save(&location)
             || !journal.makes_only_its_folders()
         {
             return Err(invalid("journal"));
@@ -245,21 +283,11 @@ impl Journal {
         self.changes.iter().map(|change| &change.part)
     }
 
-    fn brings_only_the_save(&self, location: &Location) -> bool {
-        let mut coming = self.changes.iter().filter(|change| change.new.is_some());
-        coming.all(|change| location.allows(&change.part))
-    }
-
     /// Undoing removes these, so they must be of the files of the save.
     fn makes_only_its_folders(&self) -> bool {
-        self.makes_inside.iter().all(|folder| {
-            self.changes.iter().any(|change| match &change.part {
-                Part::Inside(path) => path
-                    .strip_prefix(folder.as_str())
-                    .is_some_and(|rest| rest.starts_with('/')),
-                Part::Map(_) | Part::Summary | Part::Main => false,
-            })
-        })
+        let folders: BTreeSet<_> = self.parts().flat_map(folders_of).collect();
+        let mut makes = self.makes_inside.iter();
+        makes.all(|folder| folders.contains(folder.as_str()))
     }
 
     pub fn remove(disk: &Disk, store: &Folder, game: Game) -> io::Result<()> {
@@ -278,6 +306,10 @@ pub fn are_valid<'a>(
     let mut folders = BTreeMap::new();
     let mut files = BTreeSet::new();
     parts.all(|part| {
+        // First, as it limits what follows.
+        if !is_allowed(part) {
+            return false;
+        }
         let key = match part {
             Part::Map(name) => Part::Map(name.to_lowercase()),
             Part::Inside(path) => {
@@ -293,7 +325,7 @@ pub fn are_valid<'a>(
             }
             part => part.clone(),
         };
-        is_allowed(part) && seen.insert(key)
+        seen.insert(key)
     }) && !folders.keys().any(|folder| files.contains(folder))
 }
 
@@ -331,11 +363,43 @@ pub fn fits<'a>(
             new: Some(digest),
         }
     });
-    let changes = changes.collect();
+    let changes: Vec<_> = changes.collect();
+    if changes.len().max(folders.len()) > MAX_FILES {
+        return Ok(false);
+    }
     let journal = Journal::new(location, true, folders.into_iter().collect(), changes, true);
     let room = serde_json::to_vec(&journal)?.len() as u64;
-    // The rest is for what the game keeps next to the files.
-    Ok(room <= MAX_RECORD / 3)
+    Ok(room <= MAX_MANIFEST)
+}
+
+/// Stops at the first one too many, before the memory for the rest is asked for.
+fn at_most<'de, D, T, const MOST: usize>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    struct Few<T, const MOST: usize>(PhantomData<T>);
+
+    impl<'de, T: Deserialize<'de>, const MOST: usize> Visitor<'de> for Few<T, MOST> {
+        type Value = Vec<T>;
+
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "a list of at most {MOST}")
+        }
+
+        fn visit_seq<A: SeqAccess<'de>>(self, mut list: A) -> Result<Vec<T>, A::Error> {
+            let mut found = Vec::new();
+            while let Some(item) = list.next_element()? {
+                if found.len() == MOST {
+                    return Err(A::Error::invalid_length(MOST + 1, &self));
+                }
+                found.push(item);
+            }
+            Ok(found)
+        }
+    }
+
+    deserializer.deserialize_seq(Few::<T, MOST>(PhantomData))
 }
 
 fn invalid(what: &str) -> io::Error {
@@ -348,22 +412,23 @@ fn write(
     name: &str,
     record: &impl Serialize,
     look: Look,
+    most: u64,
 ) -> io::Result<()> {
     let data = serde_json::to_vec(record)?;
-    if data.len() as u64 > MAX_RECORD {
+    if data.len() as u64 > most {
         return Err(invalid("record size"));
     }
-    disk.copy(&data[..], MAX_RECORD, folder, name, look)?;
+    disk.copy(&data[..], most, folder, name, look)?;
     Ok(())
 }
 
-fn read<T: DeserializeOwned>(folder: &Folder, name: &str) -> io::Result<T> {
+fn read<T: DeserializeOwned>(folder: &Folder, name: &str, most: u64) -> io::Result<T> {
     let mut data = Vec::new();
     folder
         .file(name.as_bytes())?
-        .take(MAX_RECORD + 1)
+        .take(most + 1)
         .read_to_end(&mut data)?;
-    if data.len() as u64 > MAX_RECORD {
+    if data.len() as u64 > most {
         return Err(invalid("record size"));
     }
     Ok(serde_json::from_slice(&data)?)
@@ -418,5 +483,25 @@ mod tests {
             assert!(room > 1024 * 1024 && room <= MAX_RECORD, "{length}: {room}");
         }
         assert!(!half_fits(&journal(3 * Limits::MOST.files, 500)));
+        assert!(!half_fits(&journal(MAX_FILES + 1, 4)));
+    }
+
+    /// Many tiny things in few bytes, which take much more in memory.
+    #[test]
+    fn a_forged_record_stops_at_the_first_one_too_many() {
+        let list = |item: &str, count: usize| vec![item; count].join(",");
+        let journal = |changes: usize, folders: usize| {
+            let changes = list(r#"{"part":"main","old":null,"new":null}"#, changes);
+            let folders = list(r#""""#, folders);
+            let text = format!(
+                r#"{{"version":1,"saveId":"","makesFolder":false,"makesInside":[{folders}],"changes":[{changes}]}}"#
+            );
+            serde_json::from_str::<Journal>(&text)
+        };
+        assert!(journal(MAX_CHANGES, MAX_FILES).is_ok());
+        for forged in [journal(MAX_CHANGES + 1, 0), journal(0, MAX_FILES + 1)] {
+            let error = forged.unwrap_err().to_string();
+            assert!(error.contains("a list of at most"), "{error}");
+        }
     }
 }
