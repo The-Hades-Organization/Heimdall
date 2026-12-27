@@ -1,6 +1,6 @@
 //! Arranges the backups by game and, within each game, by the day of the copy.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use heimdall_types::{Backup, Game, Save, Snapshot};
 
@@ -26,7 +26,8 @@ pub struct Day {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub backup: Backup,
-    /// The current name of the save, with its kind when another one has the same name.
+    /// The current name of the save, with what tells it apart from others with the same
+    /// name: the kind and, if that is not enough, the file.
     pub title: String,
 }
 
@@ -73,27 +74,39 @@ fn titled(backups: Vec<&Backup>, snapshot: Option<&Snapshot>) -> Vec<Row> {
                 .unwrap_or(&backup.save)
         });
     }
-    let mut seen = BTreeSet::new();
-    let repeated: BTreeSet<&str> = saves
-        .values()
-        .map(|save| save.name.as_str())
-        .filter(|name| !seen.insert(*name))
+    let is_repeated = |save: &Save, by_kind: bool| {
+        let mut others = saves.values().filter(|other| other.id != save.id);
+        others.any(|other| other.name == save.name && (!by_kind || other.kind == save.kind))
+    };
+    let titles: BTreeMap<&str, String> = saves
+        .iter()
+        .map(|(id, save)| {
+            let mut title = save.name.clone();
+            if is_repeated(save, false) {
+                title = format!("{title}, {}", text::kind_label(save.kind));
+            }
+            if is_repeated(save, true) {
+                title = format!("{title} ({})", file_name(id));
+            }
+            (*id, title)
+        })
         .collect();
     backups
         .into_iter()
-        .map(|backup| {
-            let save = saves[backup.save.id.as_str()];
-            let title = if repeated.contains(save.name.as_str()) {
-                format!("{}, {}", save.name, text::kind_label(save.kind))
-            } else {
-                save.name.clone()
-            };
-            Row {
-                backup: backup.clone(),
-                title,
-            }
+        .map(|backup| Row {
+            backup: backup.clone(),
+            title: titles[backup.save.id.as_str()].clone(),
         })
         .collect()
+}
+
+/// Of the file or folder that the id ends with, without the extension of Terraria.
+fn file_name(id: &str) -> &str {
+    let name = id.rsplit('/').next().unwrap_or(id);
+    [".plr", ".wld"]
+        .into_iter()
+        .find_map(|extension| name.strip_suffix(extension))
+        .unwrap_or(name)
 }
 
 /// `rows` come with the newest first, so the copies without a date are the last.
@@ -355,6 +368,44 @@ mod tests {
             titles,
             ["Ana", "Ana, personagem", "Ana, mundo", "Ana, personagem"]
         );
+    }
+
+    #[test]
+    fn the_same_name_and_kind_carry_the_file() {
+        let backups = [
+            backup(
+                "4",
+                4,
+                save(Game::Terraria, "terraria/Players/Ana.plr", "Ana"),
+            ),
+            backup(
+                "3",
+                3,
+                save(Game::Terraria, "terraria/Players/Ana_2.plr", "Ana"),
+            ),
+            backup("2", 2, save(Game::Terraria, "w1", "Ana")),
+            backup(
+                "1",
+                1,
+                save(Game::Terraria, "terraria/Players/Bia.plr", "Bia"),
+            ),
+        ];
+        let titles: Vec<_> = groups(&backups, None, clock(0))
+            .into_iter()
+            .flat_map(|group| group.days)
+            .flat_map(|day| day.rows)
+            .map(|row| row.title)
+            .collect();
+        assert_eq!(
+            titles,
+            [
+                "Ana, personagem (Ana)",
+                "Ana, personagem (Ana_2)",
+                "Ana, mundo",
+                "Bia",
+            ]
+        );
+        assert_eq!(file_name("stardew/Saves/Ana_123"), "Ana_123");
     }
 
     #[test]

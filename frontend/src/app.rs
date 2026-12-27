@@ -36,6 +36,8 @@ const RETURN_WAIT: Duration = Duration::from_secs(3);
 const NOTICE_TIME: Duration = Duration::from_secs(6);
 /// Long enough to find the button with a screen reader.
 const UNDO_TIME: Duration = Duration::from_secs(20);
+/// How late the names of the days may be after midnight.
+const DAY_CHECK: Duration = Duration::from_secs(30);
 /// From here on the layout adapts to enlarged text.
 const LARGE_TEXT_SCALE: f64 = 1.3;
 
@@ -483,6 +485,15 @@ impl App {
         instant() - self.returned_at.get_value() < RETURN_MS
             && self.leads_to_comparison.get_value()
             && untrack(|| self.is_looking())
+    }
+
+    /// "Hoje" turns into "Ontem" at midnight, even with nothing else to read.
+    fn turn_day(self) {
+        let now = clock::now();
+        let day = |ms| clock::moment(ms).day_number();
+        if day(now) != self.now.with_untracked(|seen| day(*seen)) {
+            self.now.set(now);
+        }
     }
 
     fn on_return(self) {
@@ -994,9 +1005,13 @@ pub fn Root() -> impl IntoView {
             }
         }),
     ];
+    let midnight = set_interval_with_handle(move || app.turn_day(), DAY_CHECK).ok();
     on_cleanup(move || {
         for listener in listeners {
             listener.remove();
+        }
+        if let Some(midnight) = midnight {
+            midnight.clear();
         }
     });
 
