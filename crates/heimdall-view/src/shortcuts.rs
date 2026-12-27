@@ -16,6 +16,15 @@ pub const ON_HOME_SCREEN: &str = "Na tela inicial";
 /// For TalkBack, while the spinner shows.
 pub const WAITING: &str = "Esperando a resposta do Android";
 
+/// Later than this, the person opened the app for something else than the tap.
+pub const TAP_LIFE_MS: u64 = 60_000;
+
+/// With the clock set back there is no telling, so it is not.
+pub fn is_tap_fresh(tapped_at: u64, now: u64) -> bool {
+    now.checked_sub(tapped_at)
+        .is_some_and(|age| age < TAP_LIFE_MS)
+}
+
 pub struct WidgetSet {
     pub title: &'static str,
     pub kinds: &'static [WidgetKind],
@@ -135,6 +144,13 @@ mod tests {
         Shortcut::Widget(WidgetKind::Adaptive),
         Shortcut::Widget(WidgetKind::Save),
     ];
+
+    #[test]
+    fn a_tap_does_not_last() {
+        assert!(is_tap_fresh(7, 7));
+        assert!(!is_tap_fresh(7, 7 + TAP_LIFE_MS));
+        assert!(!is_tap_fresh(8, 7));
+    }
 
     #[test]
     fn each_widget_is_known_apart() {

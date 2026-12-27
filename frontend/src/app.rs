@@ -7,6 +7,7 @@ use heimdall_types::{Action, Backup, Backups, Game, Glance, SETUP_STEPS, Snapsho
 use heimdall_view::closing::Closing;
 use heimdall_view::restore::{Errand, Request, Stage};
 use heimdall_view::setup::CodePairing;
+use heimdall_view::shortcuts::is_tap_fresh;
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
@@ -96,6 +97,7 @@ pub struct App {
     /// The last sentence sent to the tile, the widget and the notifications.
     pub shown: StoredValue<Option<Glance>>,
     pub tap: StoredValue<Tap>,
+    pub tapped_at: StoredValue<u64>,
     /// When a copy ended with the app off screen or under a dialog of Android.
     unseen_result: StoredValue<Option<u64>>,
     pub status: RwSignal<Option<Status>>,
@@ -154,6 +156,7 @@ impl App {
             panel: Memo::new(move |_| current_panel(link, outlook, (status, snapshot, failure))),
             shown: StoredValue::new(None),
             tap: StoredValue::new(Tap::None),
+            tapped_at: StoredValue::new(0),
             unseen_result: StoredValue::new(None),
             status,
             snapshot,
@@ -520,6 +523,11 @@ impl App {
         // A restore and a copy reload everything when they end.
         if self.is_restoring() || untrack(|| self.link.is_copying()) {
             return;
+        }
+        if self.tap.get_value() == Tap::Waiting
+            && !is_tap_fresh(self.tapped_at.get_value(), clock::now())
+        {
+            self.tap.set_value(Tap::None);
         }
         let tap = self.tap.get_value();
         if !had_left && tap != Tap::Waiting {
