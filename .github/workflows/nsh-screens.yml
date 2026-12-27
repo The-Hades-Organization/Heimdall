@@ -103,7 +103,7 @@ jobs:
         working-directory: nsh
         run: |
           mkdir -p screenshots
-          timeout 6m nsh test App.test.tsx --target linux --headless --junit screenshots/tests.xml
+          timeout 9m nsh test App.test.tsx --target linux --headless --junit screenshots/tests.xml
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

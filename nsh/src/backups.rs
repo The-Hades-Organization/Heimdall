@@ -13,7 +13,7 @@ use heimdall_view::restore::Request;
 use heimdall_view::text;
 use nsh_base::button;
 use nsh_core::prelude::*;
-use nsh_core::{LiveRegion, RevealOptions};
+use nsh_core::{LiveRegion, RevealOptions, ScrollAlignment};
 
 use crate::clock;
 use crate::home::section;
@@ -253,11 +253,10 @@ fn backup_row(ui: Ui, line: ReadSignal<Line>, first: Row) -> impl IntoElement {
     let place = element_ref();
     if is_landing {
         effect(move || {
-            place.reveal(RevealOptions {
-                vertical: nsh_core::ScrollAlignment::Center,
-                animated: false,
-                ..RevealOptions::default()
-            });
+            let mut options = RevealOptions::default();
+            options.vertical = ScrollAlignment::Center;
+            options.animated = false;
+            place.reveal(options);
             if untracked(screen_reader) {
                 place.set_accessibility_focus();
             }
