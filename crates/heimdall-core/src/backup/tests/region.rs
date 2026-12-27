@@ -476,7 +476,7 @@ fn a_manifest_that_no_journal_could_hold_is_no_backup() {
     let phone = Phone::new("region-forged");
     phone.small("aaaa", 3);
     let id = phone.create(DEFAULT);
-    assert_eq!(phone.ids(), [id.clone()]);
+    assert_eq!(phone.ids(), std::slice::from_ref(&id));
     let start = r#"{"version""#;
     phone.forge(&id, start, &(" ".repeat(12 * 1024 * 1024) + start));
     assert_eq!(phone.ids(), [""; 0]);
