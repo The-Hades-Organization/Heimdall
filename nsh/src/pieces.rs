@@ -649,7 +649,7 @@ pub fn snackbar(
         .bottom(move || px(base()))
         .pointer_events(PointerEvents::BoxNone)
         .role(AccessibilityRole::Status)
-        .accessibility_live_region(LiveRegion::Polite)
+        .accessibility_live_region(|| LiveRegion::Polite)
         .child(dynamic(move || {
             let notice = notice.get()?;
             let color = theme.color(|p| p.inverse_on_surface);

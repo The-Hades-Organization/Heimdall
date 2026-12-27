@@ -119,7 +119,7 @@ fn content(ui: Ui, details: Details) -> impl IntoElement {
             ink,
         )
         .mt(px(6.0))
-        .accessibility_live_region(nsh_core::LiveRegion::Polite)
+        .accessibility_live_region(|| nsh_core::LiveRegion::Polite)
     });
     let body = match &compared {
         Some(Compared {

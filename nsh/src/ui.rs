@@ -100,7 +100,9 @@ impl Ui {
     }
 
     fn start(self, work: impl Future<Output = ()> + 'static) {
-        self.owner.scope(|| spawn(work));
+        self.owner.run(|| {
+            spawn(work);
+        });
     }
 
     fn next_turn(self) -> u64 {

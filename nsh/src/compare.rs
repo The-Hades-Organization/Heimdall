@@ -151,7 +151,7 @@ impl Versions {
         parts.join(", ")
     }
 
-    fn ink(&self, side: Direction) -> impl Fn() -> AdaptiveColor + Clone + 'static {
+    fn ink(&self, side: Direction) -> impl Fn() -> AdaptiveColor + Clone + use<> {
         let this = self.clone();
         move || {
             let is_picked = this.is_picked(side);
@@ -165,7 +165,7 @@ impl Versions {
         }
     }
 
-    fn quiet_ink(&self, side: Direction) -> impl Fn() -> AdaptiveColor + Clone + 'static {
+    fn quiet_ink(&self, side: Direction) -> impl Fn() -> AdaptiveColor + Clone + use<> {
         let this = self.clone();
         move || {
             let is_picked = this.is_picked(side);

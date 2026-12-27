@@ -2,9 +2,9 @@
 
 use heimdall_types::{Colors, Game, Save, SaveKind};
 use nsh_base::{button, collapsible};
+use nsh_core::LiveRegion;
 use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
-use nsh_core::{AccessibilityState, LiveRegion};
 
 use crate::icons::Icon;
 use crate::outlook::{BadgeTone, Mark};
@@ -531,7 +531,7 @@ fn status_panel(ui: Ui, height: Signal<f32>) -> impl IntoElement {
             |s| s.flex_row().items_center(),
         )
         .gap(px(16.0))
-        .accessibility_live_region(LiveRegion::Polite)
+        .accessibility_live_region(|| LiveRegion::Polite)
         .child(dynamic(move || {
             shape.get().map(|shape| cookie(theme, shape))
         }))
