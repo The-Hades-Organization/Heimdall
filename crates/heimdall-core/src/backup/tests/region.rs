@@ -91,9 +91,9 @@ fn a_region_from_the_factory_is_not_listed_until_somebody_plays() {
     let phone = Phone::new("region-factory");
     for region in ["default", "flatearth", "tributaries"] {
         phone.new_install(region, region);
-        let path = format!("{REGIONS}/{region}/0_0.city.backup");
+        let (file, ..) = factory::cities(region).unwrap()[0];
+        let path = format!("{REGIONS}/{region}/{file}.backup");
         phone.write(&path, "it comes with some");
-        assert!(phone.root.join(path.replace(".backup", "")).exists());
     }
     let shown = || phone.theotown().saves;
     let game = phone.theotown();
@@ -152,7 +152,8 @@ fn a_region_from_the_factory_is_not_listed_until_somebody_plays() {
         phone.write(&path(file), city);
         played(count);
     }
-    fs::remove_file(phone.root.join(path(file))).unwrap();
+    phone.new_install("default", "a");
+    fs::remove_file(phone.root.join(path(all[1].0))).unwrap();
     played(0);
     phone.new_install("default", "a");
     phone.write(&path("99_99.city"), city("new", "a", 0, 1, 0));
@@ -354,6 +355,13 @@ fn a_region_over_one_that_nobody_touched_leaves_a_backup_of_it() {
     install("", "", None).unwrap_err();
     let refusal = install("2_1.city\"}", "2_1.city.backup\"}", print).unwrap_err();
     assert!(matches!(refusal, Refusal::DamagedParcel), "{refusal:?}");
+    // Nor in the list where a backup of this phone has them.
+    let sent = outbox.join(&parcel.id).join("3");
+    fs::write(&sent, "older").unwrap();
+    let kept = r#"}],"fallbacks":[{"part":{"inside":"1_1.city.backup"},"size":5,"sha256":"da925a30e31f7fdaa7044e3e5ba4ae17670de82d677b0e7adf5700428a137a36"}]}"#;
+    let refusal = install("}]}", kept, print).unwrap_err();
+    assert!(matches!(refusal, Refusal::DamagedParcel), "{refusal:?}");
+    fs::remove_file(sent).unwrap();
     assert_eq!(phone.files(REGIONS), before);
 
     let replaced = install("", "", print).unwrap().replaced.unwrap();
@@ -460,4 +468,17 @@ fn a_city_is_not_unpacked_beyond_the_limit() {
     assert_eq!(room, 100);
     let error = region::check_city(&city[..], &mut room).unwrap_err();
     assert_eq!(error, Warning::UnknownFormat);
+}
+
+/// A journal has room for two of the largest manifests, and no more.
+#[test]
+fn a_manifest_that_no_journal_could_hold_is_no_backup() {
+    let phone = Phone::new("region-forged");
+    phone.small("aaaa", 3);
+    let id = phone.create(DEFAULT);
+    assert_eq!(phone.ids(), [id.clone()]);
+    let start = r#"{"version""#;
+    phone.forge(&id, start, &(" ".repeat(12 * 1024 * 1024) + start));
+    assert_eq!(phone.ids(), [""; 0]);
+    phone.restore(&id).unwrap_err();
 }
