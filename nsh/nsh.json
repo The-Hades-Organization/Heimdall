@@ -1,8 +1,8 @@
 {
   "name": "Heimdall",
   "id": "dev.hades.heimdall",
-  "version": "2.0.0",
-  "build": 2000000,
+  "version": "3.0.0",
+  "build": 3000000,
   "icon": {
     "android": {
       "foreground": "icon/foreground.png",
