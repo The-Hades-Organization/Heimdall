@@ -1,5 +1,6 @@
 //! Calls to the app. With the `samples` feature, replies come from made-up data.
 
+pub mod ahead;
 pub mod link;
 pub mod shortcuts;
 

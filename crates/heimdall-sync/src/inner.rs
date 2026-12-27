@@ -12,7 +12,8 @@ use tokio::time::timeout;
 use crate::invitation::Invitations;
 use crate::lead::Planned;
 use crate::ledger::{Ledger, Record, Records};
-use crate::parcel::{Bases, Incoming, Outgoing, Staged, Unreceived};
+use crate::parcel::{Bases, Incoming, Outgoing, Staged, Unreceived, in_background};
+use crate::ready::Ready;
 use crate::secure::{Connection, Wire};
 use crate::store::{Identity, Paired, Store, id_of};
 use crate::turns::Turns;
@@ -66,6 +67,7 @@ impl Limits {
 pub struct Inner<P> {
     pub phone: P,
     pub folders: Folders,
+    ready: Ready,
     pub limits: Limits,
     pub identity: Identity,
     pub store: Store,
@@ -129,6 +131,7 @@ impl<P: Phone> Inner<P> {
             paired: Mutex::new(store.paired()?),
             ledger: Mutex::new(Ledger::open(&store)?),
             is_serving: Mutex::default(),
+            ready: Ready::new(folders.ready.clone()),
             folders,
             store,
         })
@@ -244,8 +247,10 @@ impl<P: Phone> Inner<P> {
     /// Copies a save to the outbox and gets it ready to go, if it is still the one with
     /// `fingerprint`.
     pub async fn prepare(&self, save_id: &str, fingerprint: &str) -> Result<Outgoing> {
-        let staged = self.stage(self.phone.stage(save_id), fingerprint).await?;
-        Outgoing::prepare(staged).await
+        let ahead = self.made_ahead(save_id, fingerprint).await;
+        let known = ahead.is_some().then_some(fingerprint);
+        let copy = self.phone.stage(save_id, known);
+        Outgoing::prepare(self.stage(save_id, fingerprint, ahead, copy).await?).await
     }
 
     /// The version in place, for the other phone to send only what changed. Asks the
@@ -255,10 +260,10 @@ impl<P: Phone> Inner<P> {
         let Some(fingerprint) = expected.filter(|_| Bases::pay_off(files)) else {
             return Bases::default();
         };
-        let bases = match self
-            .stage(self.phone.stage_base(save_id), fingerprint)
-            .await
-        {
+        let ahead = self.made_ahead(save_id, fingerprint).await;
+        let known = ahead.is_some().then_some(fingerprint);
+        let copy = self.phone.stage_base(save_id, known);
+        let bases = match self.stage(save_id, fingerprint, ahead, copy).await {
             Ok(staged) => Bases::of(staged, files).await,
             Err(message) => Err(message),
         };
@@ -268,14 +273,30 @@ impl<P: Phone> Inner<P> {
         })
     }
 
+    async fn made_ahead(&self, save_id: &str, fingerprint: &str) -> Option<Staged> {
+        let ready = self.ready.clone();
+        let (save_id, fingerprint) = (save_id.to_owned(), fingerprint.to_owned());
+        let find = move || Ok(ready.find(&save_id, &fingerprint));
+        in_background(find).await.ok()?.map(Staged::made_ahead)
+    }
+
+    /// `ahead` is only good if the phone, asked for a copy, says that it would be the same.
     async fn stage(
         &self,
-        copy: impl Future<Output = Result<Parcel>>,
+        save_id: &str,
         fingerprint: &str,
+        ahead: Option<Staged>,
+        copy: impl Future<Output = Result<Option<Parcel>>>,
     ) -> Result<Staged> {
         let parcel = timeout(self.limits.work, copy)
             .await
             .unwrap_or_else(|_| Err(messages::TOO_SLOW.into()))?;
+        let Some(parcel) = parcel else {
+            return ahead.ok_or_else(|| messages::NOT_SENT.into());
+        };
+        if ahead.is_some() {
+            self.ready.forget(save_id);
+        }
         let staged = Staged::open(&self.folders.outbox, &parcel.id).await?;
         if parcel.fingerprint == fingerprint {
             Ok(staged)

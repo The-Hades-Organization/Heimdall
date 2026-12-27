@@ -2,6 +2,8 @@
 
 mod access;
 mod android;
+#[cfg_attr(not(target_os = "android"), allow(dead_code))] // Called from Kotlin.
+mod background;
 mod connection;
 mod copies;
 mod phone;
@@ -17,6 +19,7 @@ use heimdall_types::{
     Action, Backups, Colors, Game, Reply, Request, RestoreFailure, Restored, Snapshot, Status,
 };
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, Wry};
 
 const UNREADABLE_LIST: &str =
@@ -89,6 +92,34 @@ async fn close_game(app: AppHandle, game: Game) -> Result<(), String> {
         &ask(&app, &Request::CloseGame { game }).await?,
         UNREADABLE_CLOSE,
     )
+}
+
+#[derive(Deserialize, Serialize)]
+struct Switch {
+    on: bool,
+}
+
+/// Whether the person lets Heimdall work with the app closed.
+#[tauri::command]
+async fn works_ahead(bridge: State<'_, Bridge<Wry>>) -> Result<bool, String> {
+    let switch: Switch = bridge.call("worksAhead", ()).await?;
+    Ok(switch.on)
+}
+
+#[tauri::command]
+async fn set_works_ahead(
+    app: AppHandle,
+    bridge: State<'_, Bridge<Wry>>,
+    on: bool,
+) -> Result<(), String> {
+    bridge.call::<()>("setWorksAhead", Switch { on }).await?;
+    if !on {
+        let ready = background::ready(&connection::private_folder(&app)?);
+        if let Err(error) = ready.retain(|_| false) {
+            eprintln!("copies made ahead: {error}");
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -197,6 +228,8 @@ pub fn run() {
             shortcuts::add_tile,
             shortcuts::add_widget,
             shortcuts::take_shortcut,
+            works_ahead,
+            set_works_ahead,
         ])
         .run(tauri::generate_context!())
         .expect("failed to start the app");

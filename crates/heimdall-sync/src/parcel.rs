@@ -15,6 +15,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::task::spawn_blocking;
 
 use crate::pack::{self, BLOCK, MARK, MAX_WORKED};
+use crate::ready::Worked;
 use crate::secure::{Chunk, Connection, Fault, MAX_CHUNK, Wire};
 use crate::wire::{
     Base, FileInfo, Part, Way, check_bases, check_files, check_parts, is_plain_name,
@@ -79,17 +80,20 @@ impl Drop for Folder {
     }
 }
 
-/// A parcel of the outbox, as the privileged process left it.
+/// A parcel of the outbox, as the privileged process left it, or one made ahead of time.
 pub struct Staged {
     files: Vec<Stored>,
-    folder: Folder,
+    /// One made ahead stays for the next time.
+    folder: Option<Folder>,
 }
 
 /// Reads the same file even if another one takes its name.
-struct Stored {
-    name: String,
-    size: u64,
-    file: Arc<fs::File>,
+pub struct Stored {
+    pub name: String,
+    pub size: u64,
+    pub file: Arc<fs::File>,
+    /// Only of one made ahead.
+    pub known: Option<Worked>,
 }
 
 impl Staged {
@@ -99,12 +103,19 @@ impl Staged {
         let files = in_background(move || open_files(&path)).await;
         Ok(Self {
             files: files.map_err(not_sent)?,
-            folder,
+            folder: Some(folder),
         })
+    }
+
+    pub fn made_ahead(files: Vec<Stored>) -> Self {
+        Self {
+            files,
+            folder: None,
+        }
     }
 }
 
-fn open_files(folder: &Path) -> io::Result<Vec<Stored>> {
+pub fn open_files(folder: &Path) -> io::Result<Vec<Stored>> {
     let open = |entry: io::Result<fs::DirEntry>| {
         let entry = entry?;
         let name = entry.file_name().into_string();
@@ -115,7 +126,12 @@ fn open_files(folder: &Path) -> io::Result<Vec<Stored>> {
         let file = fs::File::open(entry.path())?;
         let size = file.metadata()?.len();
         let file = Arc::new(file);
-        Ok(Stored { name, size, file })
+        Ok(Stored {
+            name,
+            size,
+            file,
+            known: None,
+        })
     };
     fs::read_dir(folder)?.map(open).collect()
 }
@@ -128,7 +144,7 @@ impl Stored {
         Ok(content)
     }
 
-    fn digest(file: &fs::File, size: u64) -> io::Result<String> {
+    pub fn digest(file: &fs::File, size: u64) -> io::Result<String> {
         let mut digest = Sha256::new();
         let mut buffer = vec![0; MAX_CHUNK];
         let mut done = 0;
@@ -143,7 +159,7 @@ impl Stored {
 }
 
 /// Work that would hold the connections of everybody else.
-async fn in_background<T: Send + 'static>(
+pub async fn in_background<T: Send + 'static>(
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     spawn_blocking(work).await.map_err(io::Error::other)?
@@ -152,14 +168,14 @@ async fn in_background<T: Send + 'static>(
 /// A parcel ready to go, as many times as needed.
 pub struct Outgoing {
     files: Vec<Leaving>,
-    _folder: Folder,
+    _folder: Option<Folder>,
 }
 
-struct Leaving {
-    info: FileInfo,
+pub struct Leaving {
+    pub info: FileInfo,
     file: Arc<fs::File>,
     /// Only if it is smaller.
-    packed: Option<Vec<u8>>,
+    pub packed: Option<Vec<u8>>,
 }
 
 /// What travels for one file. Without content, the file itself.
@@ -171,13 +187,8 @@ struct Load<'a> {
 impl Outgoing {
     pub async fn prepare(staged: Staged) -> Result<Self> {
         let Staged { files, folder } = staged;
-        let prepare = move || {
-            let mut room = MAX_WORKED;
-            let prepare = |stored| Leaving::prepare(stored, &mut room);
-            files.into_iter().map(prepare).collect::<io::Result<_>>()
-        };
         let outgoing = Self {
-            files: in_background(prepare).await.map_err(not_sent)?,
+            files: in_background(|| leave(files)).await.map_err(not_sent)?,
             _folder: folder,
         };
         check_files(&outgoing.infos()).map_err(|_| messages::TOO_BIG)?;
@@ -245,11 +256,25 @@ impl Outgoing {
     }
 }
 
+/// Gets every file of a parcel ready to go.
+pub fn leave(files: Vec<Stored>) -> io::Result<Vec<Leaving>> {
+    let mut room = MAX_WORKED;
+    let prepare = |stored| Leaving::prepare(stored, &mut room);
+    files.into_iter().map(prepare).collect()
+}
+
 impl Leaving {
     /// `room` is what is left for contents in memory.
     fn prepare(stored: Stored, room: &mut u64) -> io::Result<Self> {
-        let Stored { name, size, file } = stored;
-        let (digest, packed) = if size <= *room {
+        let Stored {
+            name,
+            size,
+            file,
+            known,
+        } = stored;
+        let (digest, packed) = if let Some(Worked { digest, packed }) = known {
+            (digest, packed)
+        } else if size <= *room {
             *room -= size;
             let content = Stored::read(&file, size)?;
             let packed = Some(pack::compress(&content));
@@ -425,7 +450,10 @@ impl Bases {
             }
             is_useful
         });
-        let mark = |Stored { name, size, file }| {
+        let mark = |stored| {
+            let Stored {
+                name, size, file, ..
+            } = stored;
             let marks = pack::marks(&Stored::read(&file, size)?);
             let blocks = (marks.len() / MARK) as u32;
             let info = Base { name, blocks };
@@ -439,7 +467,7 @@ impl Bases {
         let known = in_background(move || stored.into_iter().map(mark).collect()).await;
         Ok(Self {
             files: known.map_err(not_received)?,
-            _folder: Some(folder),
+            _folder: folder,
         })
     }
 

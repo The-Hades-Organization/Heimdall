@@ -48,6 +48,7 @@ pub enum Sheet {
     HowToFix,
     HowToConnect,
     Shortcuts,
+    Ahead,
 }
 
 /// What was opened over the root screen; each one is a history entry.
@@ -446,7 +447,11 @@ impl App {
             Layer::Setup => true,
             Layer::Sheet(Sheet::HowToFix) => true,
             Layer::Sheet(
-                Sheet::HowTo | Sheet::HowToConnect | Sheet::Shortcuts | Sheet::Save(_),
+                Sheet::HowTo
+                | Sheet::HowToConnect
+                | Sheet::Shortcuts
+                | Sheet::Ahead
+                | Sheet::Save(_),
             )
             | Layer::Backups(_)
             | Layer::Restore(_)

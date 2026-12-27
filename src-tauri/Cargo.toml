@@ -19,7 +19,11 @@ heimdall-privileged = { path = "../crates/heimdall-privileged" }
 serde.workspace = true
 serde_json.workspace = true
 tauri = "2.13"
-tokio = { version = "1.55", features = ["sync", "time"] }
+tokio = { version = "1.55", features = ["macros", "rt", "sync", "time"] }
+
+# The version that Tauri uses.
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
 
 [dev-dependencies]
 tokio = { version = "1.55", features = ["macros", "rt", "test-util"] }

@@ -114,8 +114,8 @@ fn terms(request: &Request) -> &'static Terms {
     match request {
         Request::ReadSaves => &SAVES,
         Request::Backups => &BACKUPS,
-        Request::Catalog => &CATALOG,
-        Request::Stage { .. } => &STAGE,
+        Request::Catalog | Request::Survey => &CATALOG,
+        Request::Stage { .. } | Request::StageUnless { .. } | Request::Prepare { .. } => &STAGE,
         Request::Restore { .. } => &RESTORE,
         Request::Accept { .. } => &ACCEPT,
         Request::Install { .. } => &INSTALL,
@@ -211,7 +211,9 @@ impl Access {
             Request::ReadSaves => self.saves.get(self.run(door, request)).await,
             Request::Backups => self.backups.get(self.run(door, request)).await,
             Request::Catalog => self.catalog.get(self.run(door, request)).await,
-            Request::Stage { .. } => {
+            // Nothing in the app asks for this.
+            Request::Survey => self.run(door, request).await,
+            Request::Stage { .. } | Request::StageUnless { .. } | Request::Prepare { .. } => {
                 let _turn = self.writing.lock().await;
                 self.run(door, request).await
             }
@@ -248,8 +250,13 @@ impl Access {
 
     async fn run(&self, door: &impl Door, request: &Request) -> Answer {
         let needs_boxes = match request {
-            Request::Catalog | Request::Stage { .. } | Request::Install { .. } => true,
+            Request::Catalog
+            | Request::Stage { .. }
+            | Request::StageUnless { .. }
+            | Request::Prepare { .. }
+            | Request::Install { .. } => true,
             Request::ReadSaves
+            | Request::Survey
             | Request::Backups
             | Request::Restore { .. }
             | Request::Accept { .. }

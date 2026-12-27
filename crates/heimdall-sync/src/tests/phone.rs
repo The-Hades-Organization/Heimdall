@@ -101,6 +101,7 @@ impl Handset {
             private: root.join("private"),
             outbox: root.join("outbox"),
             inbox: root.join("inbox"),
+            ready: root.join("ready"),
         };
         let (sender, states) = watch::channel(Vec::new());
         let phone = FakePhone {
@@ -241,12 +242,15 @@ impl Phone for FakePhone {
         })
     }
 
-    async fn stage(&self, save_id: &str) -> Result<Parcel> {
+    async fn stage(&self, save_id: &str, known: Option<&str>) -> Result<Option<Parcel>> {
         let mut android = lock(&self.android);
         if let Some(error) = &android.stage_error {
             return Err(error.clone());
         }
         let content = android.saves.get(save_id).ok_or("no such save")?.clone();
+        if known == Some(fingerprint(&content).as_str()) {
+            return Ok(None);
+        }
         android.parcels += 1;
         let id = android.parcels.to_string();
         let folder = parcel_folder(&self.outbox, &id).unwrap();
@@ -259,11 +263,11 @@ impl Phone for FakePhone {
         fs::write(folder.join("1"), vec![7; filler]).unwrap();
         let map = if android.has_map { FILLER } else { 0 };
         fs::write(folder.join("2"), vec![7; map]).unwrap();
-        Ok(Parcel {
+        Ok(Some(Parcel {
             id,
             fingerprint: fingerprint(&content),
             size: filler as u64,
-        })
+        }))
     }
 
     async fn check(&self, save_id: &str, parcel_id: &str) -> Result<()> {

@@ -33,7 +33,7 @@ fn played(world: &str) -> String {
 }
 
 /// Both with `world()`, and a newer one on the phone that `direction` starts from.
-async fn played_pair(direction: Direction) -> (Handset, Handset, String) {
+pub async fn played_pair(direction: Direction) -> (Handset, Handset, String) {
     let (ana, bia) = pair().await;
     let old = world();
     ana.play(WORLD, &old);
@@ -44,7 +44,7 @@ async fn played_pair(direction: Direction) -> (Handset, Handset, String) {
     (ana, bia, new)
 }
 
-fn source<'a>(direction: Direction, ana: &'a Handset, bia: &'a Handset) -> &'a Handset {
+pub fn source<'a>(direction: Direction, ana: &'a Handset, bia: &'a Handset) -> &'a Handset {
     match direction {
         Direction::Send => ana,
         Direction::Receive => bia,
@@ -60,7 +60,7 @@ fn opposite(direction: Direction) -> Direction {
 
 /// Ana leads over a wire that is cut after `budget` bytes. Returns the bytes used and
 /// the failure of the only copy.
-async fn sync_over(ana: &Handset, bia: &Handset, budget: u64) -> (u64, Option<String>) {
+pub async fn sync_over(ana: &Handset, bia: &Handset, budget: u64) -> (u64, Option<String>) {
     let wire = Wire::to(bia.address(), budget).await;
     ana.only_knows(wire.address);
     let mut failure = Some("no comparison".into());

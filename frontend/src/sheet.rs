@@ -4,6 +4,7 @@ use heimdall_types::{Comparison, SETUP_STEPS, Save};
 use leptos::html;
 use leptos::prelude::*;
 
+use crate::ahead::AheadSheet;
 use crate::app::{App, Layer, Sheet, hold_focus};
 use crate::compare::{Decisions, FailureNote, Sides, UndoButton};
 use crate::icons::{Icon, draw};
@@ -21,6 +22,7 @@ pub fn Sheets() -> impl IntoView {
             Sheet::HowTo => view! { <HowTo /> }.into_any(),
             Sheet::HowToFix => view! { <HowToFix /> }.into_any(),
             Sheet::Shortcuts => view! { <ShortcutsSheet /> }.into_any(),
+            Sheet::Ahead => view! { <AheadSheet /> }.into_any(),
             Sheet::HowToConnect => view! { <HowToConnect /> }.into_any(),
         })
     }

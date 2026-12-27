@@ -80,21 +80,15 @@ impl Phone for AndroidPhone {
         parse_list(&ask(&self.app, &Request::Catalog).await?)
     }
 
-    async fn stage(&self, save_id: &str) -> Result<Parcel> {
-        let request = Request::Stage {
-            save_id: save_id.into(),
-        };
-        let json = ask(&self.app, &request).await?;
+    async fn stage(&self, save_id: &str, known: Option<&str>) -> Result<Option<Parcel>> {
+        let json = ask(&self.app, &stage(save_id, known)).await?;
         self.app.state::<OpenHere>().note(&json);
-        parse_or(&json, UNREADABLE_PARCEL)
+        parse_staged(&json, known)
     }
 
     /// Without noting an open game: if it still is open later, the install says so.
-    async fn stage_base(&self, save_id: &str) -> Result<Parcel> {
-        let request = Request::Stage {
-            save_id: save_id.into(),
-        };
-        parse_or(&ask(&self.app, &request).await?, UNREADABLE_PARCEL)
+    async fn stage_base(&self, save_id: &str, known: Option<&str>) -> Result<Option<Parcel>> {
+        parse_staged(&ask(&self.app, &stage(save_id, known)).await?, known)
     }
 
     /// In the app itself, which owns the inbox: another trip to the privileged process
@@ -155,6 +149,24 @@ impl Phone for AndroidPhone {
     }
 }
 
+fn stage(save_id: &str, known: Option<&str>) -> Request {
+    let save_id = save_id.into();
+    match known {
+        Some(known) => Request::StageUnless {
+            save_id,
+            known: known.into(),
+        },
+        None => Request::Stage { save_id },
+    }
+}
+
+fn parse_staged(json: &str, known: Option<&str>) -> Result<Option<Parcel>> {
+    match known {
+        Some(_) => parse_or(json, UNREADABLE_PARCEL),
+        None => parse_or(json, UNREADABLE_PARCEL).map(Some),
+    }
+}
+
 fn parse_installed(json: std::result::Result<String, Failure>) -> Result<Restored> {
     parse_or(&json?, UNREADABLE_INSTALL)
 }
@@ -189,6 +201,18 @@ mod tests {
             serde_json::from_str(r#"{"addresses":["192.168.0.7:4000","[fd00::1]:4000"]}"#).unwrap();
         assert!(found.addresses[0].is_ipv4() && found.addresses[1].is_ipv6());
         assert!(found.addresses.iter().all(|address| address.port() == 4000));
+    }
+
+    #[test]
+    fn only_a_known_version_can_do_without_a_parcel() {
+        let parcel = r#"{"ok":{"id":"a","fingerprint":"b","size":1}}"#;
+        for known in [None, Some("b")] {
+            let staged = parse_staged(parcel, known).unwrap();
+            assert_eq!(staged.unwrap().id, "a");
+        }
+        let nothing = r#"{"ok":null}"#;
+        assert_eq!(parse_staged(nothing, Some("b")), Ok(None));
+        assert_eq!(parse_staged(nothing, None), Err(UNREADABLE_PARCEL.into()));
     }
 
     #[test]

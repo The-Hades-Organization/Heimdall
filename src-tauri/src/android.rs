@@ -12,7 +12,7 @@ use tokio::time::{sleep, timeout};
 use crate::access::{Access, Door, Errand};
 use crate::connection::private_folder;
 
-const KEY_FOLDER: &str = "adb";
+pub const KEY_FOLDER: &str = "adb";
 
 /// The phone says yes to a key a moment before it stores it.
 const GRANT_TRIES: u32 = 3;

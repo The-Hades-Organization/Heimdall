@@ -30,6 +30,7 @@ Transferência direta por Wi-Fi entre os dois aparelhos, sem servidor, sem conta
 - Ler e gravar os saves via ADB funcionou em aparelho real com Android 17, e os dois jogos abriram e salvaram por cima do arquivo regravado. A sincronização entre dois aparelhos reais ainda não foi testada.
 - A interface precisa ser entendida de relance; o detalhamento fica a um toque.
 - O app precisa estar aberto nos dois celulares para começar a cópia. São guardados 10 backups por save.
+- Com a permissão da pessoa, o app deixa os saves conferidos e comprimidos enquanto está fechado. Esse trabalho nunca substitui um save.
 
 ## Evidence on Hand
 Todos os nomes, datas e números do protótipo são inventados. Sem logotipos nem artes dos jogos.

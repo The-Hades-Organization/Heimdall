@@ -22,6 +22,10 @@ type Result<T> = std::result::Result<T, String>;
 const NO_PRIVATE_FOLDER: &str = "O Heimdall não encontrou a própria pasta no celular. \
      Feche o app, abra de novo e repita.";
 
+/// In the private folder.
+pub const LINK_FOLDER: &str = "link";
+pub const READY_FOLDER: &str = "ready";
+
 #[derive(Default)]
 pub struct Connection {
     /// Opened on first use, so that a failure can be tried again.
@@ -78,7 +82,8 @@ async fn open(app: &AppHandle) -> Result<Link<AndroidPhone>> {
         .call::<()>("createBoxes", ())
         .await?;
     let folders = Folders {
-        private: private.join("link"),
+        ready: private.join(READY_FOLDER),
+        private: private.join(LINK_FOLDER),
         outbox: PathBuf::from(OUTBOX),
         inbox: PathBuf::from(INBOX),
     };

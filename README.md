@@ -17,6 +17,7 @@ Android app to sync Terraria and Stardew Valley saves between two Android device
 - **Safety:** the game must be closed on both phones. An arriving save is checked whole, and the version it replaces becomes a backup first.
 - **Conflicts:** when a save changed on both phones, Heimdall asks which one to keep. It also asks when the version that changed has less progress, such as a restored backup. It does not merge saves. Deleting a save on one phone does not delete it on the other.
 - **Outside the app:** a Quick Settings tile and a widget show the last known state and open the app. Their button compares both phones and, when nothing needs an answer, copies. Once started, the copy goes on with the app in the background, with its progress in a notification.
+- **With the app closed (off by default):** about once an hour, on Wi-Fi and with the battery not low, Heimdall copies, checks and compresses the saves that changed, so that sending them later is faster. It turns Wireless debugging on if needed, never replaces a save and sends nothing. The copies stay on the phone, 128 MB at most, and one is only sent if the save is still the same.
 
 ## Save locations
 

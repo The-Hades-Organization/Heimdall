@@ -81,6 +81,7 @@ internal object Surfaces {
 
     fun onAppVisible(context: Context) {
         isAppVisible = true
+        AheadJob.halt()
         Notifications.clear(context)
     }
 

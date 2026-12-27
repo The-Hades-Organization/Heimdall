@@ -417,6 +417,14 @@ pub fn MenuPopup() -> impl IntoView {
                 {draw(Icon::Widget)}
                 <span>"Atalhos e widgets"</span>
             </button>
+            <button
+                class="body-large pressable"
+                role="menuitem"
+                on:click=move |_| app.replace_top(Layer::Sheet(Sheet::Ahead))
+            >
+                {draw(Icon::Clock)}
+                <span>"Com o app fechado"</span>
+            </button>
             <button class="body-large pressable" role="menuitem" on:click=move |_| app.open_pairing(true)>
                 {draw(Icon::Phones)}
                 <span>{pair_label}</span>

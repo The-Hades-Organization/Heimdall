@@ -6,6 +6,7 @@ mod hostile;
 mod packing;
 mod pairing;
 mod phone;
+mod ready;
 mod syncing;
 
 use heimdall_types::{Comparison, Plan, Verdict};

@@ -102,6 +102,10 @@ pub fn prepare() {
     }
 }
 
+pub fn works_ahead() -> bool {
+    scene() == "ahead-on"
+}
+
 /// Opens sheets and triggers changes after the first read.
 pub fn stage(app: App) {
     let sheet = |sheet| Some(Layer::Sheet(sheet));
@@ -116,6 +120,7 @@ pub fn stage(app: App) {
         "silent-help" => sheet(Sheet::HowToFix),
         "check-steps" | "check-steps-wifi" | "check-steps-forgotten" => Some(Layer::Setup),
         "backups-target" | "backups-target-collapsed" => Some(Layer::Backups(Some("vale".into()))),
+        "ahead" | "ahead-on" => sheet(Sheet::Ahead),
         name if name.starts_with("shortcuts") => sheet(Sheet::Shortcuts),
         // The tap has to bring the list back.
         "sync-shortcut-running" => Some(Layer::Backups(None)),

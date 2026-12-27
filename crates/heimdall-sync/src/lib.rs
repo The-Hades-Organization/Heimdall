@@ -15,6 +15,7 @@ mod parcel;
 mod plan;
 mod qr;
 mod reach;
+mod ready;
 mod secure;
 mod serve;
 mod store;
@@ -36,6 +37,8 @@ use heimdall_types::{
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
+pub use ready::Ready;
+
 use inner::{Inner, Limits};
 use serve::Listener;
 
@@ -51,11 +54,21 @@ pub trait Phone: Send + Sync + 'static {
     /// How this phone introduces itself.
     fn name(&self) -> String;
     fn catalog(&self) -> impl Future<Output = Result<Catalog>> + Send;
-    fn stage(&self, save_id: &str) -> impl Future<Output = Result<Parcel>> + Send;
+    /// Copies a save to the outbox. `None` only if the version in place is still `known`,
+    /// by every check that the copy would go through.
+    fn stage(
+        &self,
+        save_id: &str,
+        known: Option<&str>,
+    ) -> impl Future<Output = Result<Option<Parcel>>> + Send;
     /// The same, of a save about to be replaced. Failing only makes the copy slower, so
     /// the person does not hear of it.
-    fn stage_base(&self, save_id: &str) -> impl Future<Output = Result<Parcel>> + Send {
-        self.stage(save_id)
+    fn stage_base(
+        &self,
+        save_id: &str,
+        known: Option<&str>,
+    ) -> impl Future<Output = Result<Option<Parcel>>> + Send {
+        self.stage(save_id, known)
     }
     /// Whether a received parcel is a whole `save_id`, before it gets anywhere near the
     /// games. A format that Heimdall does not know is no reason to refuse it.
@@ -82,6 +95,8 @@ pub struct Folders {
     pub private: PathBuf,
     pub outbox: PathBuf,
     pub inbox: PathBuf,
+    /// Private too: see [`Ready`].
+    pub ready: PathBuf,
 }
 
 /// Everything but [`Link::open`] must be called inside a Tokio runtime.
@@ -191,6 +206,14 @@ impl<P: Phone> Link<P> {
         *listener = Some(started);
         Ok(port)
     }
+}
+
+/// Whether the phone with this private folder has a pair, without opening the connection.
+pub fn is_paired(private: &Path) -> bool {
+    private.is_dir()
+        && store::Store::open(private.to_owned())
+            .and_then(|store| store.paired())
+            .is_ok_and(|paired| paired.is_some())
 }
 
 /// Where the parcel `id` lives. `None` if `id` is not a plain name.
