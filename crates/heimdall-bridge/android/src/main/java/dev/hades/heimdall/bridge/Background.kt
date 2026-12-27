@@ -141,7 +141,6 @@ class AheadJob : JobService() {
         fun keepScheduled(context: Context) {
             val jobs = context.getSystemService(JobScheduler::class.java) ?: return
             if (!Memory(context).worksAhead) return jobs.cancel(JOB)
-            if (jobs.getPendingJob(JOB) != null) return
             // Asking for Wi-Fi here would leave out one without internet: Android only
             // looks at the default network, which then is the mobile data. The run itself
             // looks for Wi-Fi, and ends at once without it.
@@ -150,6 +149,12 @@ class AheadJob : JobService() {
                 .setRequiresBatteryNotLow(true)
                 .setPersisted(true)
                 .build()
+            // One from an earlier version of the app may ask for something else.
+            val pending = jobs.getPendingJob(JOB)
+            val isSame = pending != null && pending.intervalMillis == job.intervalMillis &&
+                pending.requiredNetwork == null && pending.isRequireBatteryNotLow &&
+                pending.isPersisted
+            if (isSame) return
             if (jobs.schedule(job) != JobScheduler.RESULT_SUCCESS) {
                 Log.w(LOG_TAG, "Android refused the work ahead")
             }
