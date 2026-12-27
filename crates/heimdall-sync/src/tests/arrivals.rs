@@ -1,6 +1,6 @@
 //! Versions left on the other phone while the app of this one is closed.
 
-use heimdall_types::{Arrival, Conflict, Direction, LinkState, Verdict, Version};
+use heimdall_types::{Arrival, Choice, Conflict, Direction, LinkState, Verdict, Version};
 
 use super::phone::{CUT, FARM, Handset, WORLD};
 use super::ready::prepare;
@@ -178,4 +178,39 @@ async fn a_phone_without_a_pair_has_nowhere_to_go() {
     let courier = courier.unwrap().unwrap();
     assert!(courier.is_synced(WORLD, "print-one"));
     assert!(!courier.is_synced(WORLD, "print-two") && !courier.is_synced(FARM, "print-one"));
+}
+
+/// Everything decided, with this answer to the only question, if there is one.
+async fn sync(leader: &Handset, other: &Handset, answer: Direction) {
+    leader.only_knows(other.address());
+    let plan = leader.link.compare().await.unwrap();
+    let choices = match super::verdict(&plan) {
+        Verdict::Ask(_) => vec![Choice {
+            save_id: WORLD.into(),
+            direction: answer,
+        }],
+        _ => vec![],
+    };
+    let report = leader.link.sync(&plan.id, &choices).await.unwrap();
+    assert_eq!(report.copied[0].failure, None);
+}
+
+#[tokio::test]
+async fn a_version_that_a_sync_went_past_is_not_offered() {
+    let (ana, bia) = delivered().await;
+    ana.link.resume().await.unwrap();
+    ana.play(WORLD, "three");
+    sync(&ana, &bia, Direction::Send).await;
+    assert_eq!(bia.save(WORLD).as_deref(), Some("three"));
+    assert_eq!(bia.link.arrivals().await.unwrap(), []);
+}
+
+#[tokio::test]
+async fn a_version_refused_in_a_conflict_is_not_offered() {
+    let (ana, bia) = delivered().await;
+    ana.link.resume().await.unwrap();
+    bia.play(WORLD, "mine");
+    sync(&ana, &bia, Direction::Receive).await;
+    assert_eq!(ana.save(WORLD).as_deref(), Some("mine"));
+    assert_eq!(bia.link.arrivals().await.unwrap(), []);
 }
