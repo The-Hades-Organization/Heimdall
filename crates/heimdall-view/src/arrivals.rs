@@ -94,6 +94,7 @@ mod tests {
             warning: None,
         };
         Arrival {
+            from: None,
             comparison: Comparison {
                 save_id: save.id.clone(),
                 here: is_here.then(|| save.clone()),

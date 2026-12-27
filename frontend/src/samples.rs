@@ -120,6 +120,7 @@ pub fn arrivals() -> Vec<Arrival> {
         let mut saves = snapshot().games.into_iter().flat_map(|game| game.saves);
         let save = saves.find(|save| save.id == id)?;
         Some(Arrival {
+            from: None,
             comparison: Comparison {
                 save_id: id.into(),
                 here: Some(save.clone()),

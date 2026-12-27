@@ -418,6 +418,7 @@ async fn what_arrived_waits_for_the_person() {
     let session = compared().await;
     assert!(session.may_leave());
     let mut arrival = Arrival {
+        from: None,
         comparison: plan("any", 1).comparisons.remove(0),
         fingerprint: "new".into(),
         expected: None,

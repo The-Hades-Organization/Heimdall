@@ -1,5 +1,6 @@
 //! Types exchanged between the core, the Kotlin layer (as JSON) and the interface.
 
+mod cloud;
 mod glance;
 mod sync;
 
@@ -7,6 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+pub use cloud::*;
 pub use glance::*;
 pub use sync::*;
 

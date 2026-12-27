@@ -12,6 +12,7 @@ publish = false
 heimdall-types = { path = "crates/heimdall-types" }
 heimdall-core = { path = "crates/heimdall-core" }
 heimdall-sync = { path = "crates/heimdall-sync" }
+heimdall-cloud = { path = "crates/heimdall-cloud" }
 heimdall-engine = { path = "crates/heimdall-engine" }
 heimdall-view = { path = "crates/heimdall-view" }
 heimdall-adb = { path = "crates/heimdall-adb" }
