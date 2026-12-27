@@ -104,7 +104,7 @@ pub fn has(region: &str, file: &str, city: &City) -> bool {
     cities.any(|(own_file, own_id, counter)| {
         (*own_file, *own_id) == (file, city.id.as_str())
             && if (region, file) == DEDUCED {
-                city.times_saved <= *counter && city.played <= DEDUCED_PLAYED
+                city.times_saved <= *counter && (0..=DEDUCED_PLAYED).contains(&city.played)
             } else {
                 city.times_saved == *counter
             }
