@@ -97,6 +97,12 @@ jobs:
           mkdir -p screenshots
           timeout 10m nsh test --target linux --headless --junit screenshots/tests.xml
 
+      # GTK has no such button, and the simulated phone draws nothing.
+      - name: The back button of Android
+        if: ${{ !cancelled() }}
+        working-directory: nsh
+        run: timeout 12m nsh test Back.test.tsx
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

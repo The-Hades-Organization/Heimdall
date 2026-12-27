@@ -61,7 +61,7 @@ async function show(app: App, line: string) {
 const says = (app: App, text: string) => app.texts().some((own) => own.startsWith(text));
 
 async function everyStage(options: Options, suffix: string, only?: readonly string[]) {
-  const app = await start(options);
+  let app = await start(options);
   const wrong: string[] = [];
   for (const [line, file, expected] of STAGES) {
     if (only && !only.includes(file)) continue;
@@ -72,8 +72,8 @@ async function everyStage(options: Options, suffix: string, only?: readonly stri
     } catch (error) {
       wrong.push(`${line}: ${(error as Error).message.slice(0, 200)}`);
     }
-    // A dialog, a screen and the setup each take their own.
-    for (let i = 0; i < 3 && !says(app, "3 saves para sincronizar"); i++) await app.back();
+    // The button of Android that leaves these screens is not one that GTK has.
+    app = await start(options);
   }
   expect(wrong).toEqual([]);
 }
@@ -119,14 +119,14 @@ test("a game closes only after the answer", async () => {
 }, LONG);
 
 test("the ways out are explained", async () => {
-  const app = await start();
+  let app = await start();
   await show(app, "Preparo do zero");
   await app.press("text:Como fazer");
   await app.waitFor("id:help-title");
   await picture(app, "help-how-to.png");
   await app.press("label:Fechar");
   await app.waitFor("id:help-title", { state: "gone" });
-  await app.back();
+  app = await start();
   for (const [state, name] of [
     ["Outro celular não achado", "help-connect"],
     ["Sem acesso aos saves", "help-fix"],
@@ -151,18 +151,6 @@ test("a version that arrived is used or thrown away", async () => {
   await app.press("text:Usar esta versão");
   await app.waitFor("text:Ravena atualizado");
   expect(app.count("id:arrivals")).toBe(0);
-}, LONG);
-
-test("leaving during a copy only says that it goes on", async () => {
-  const app = await start();
-  await app.press("label:Mais opções");
-  await app.press("text:Estados");
-  await app.press("id:Copiando");
-  await app.waitFor("text:Enviando Ravena");
-  await app.back();
-  await app.waitFor("text:A cópia continua. Deixe o Heimdall aberto nos dois celulares.");
-  await picture(app, "copy-guard.png");
-  expect(says(app, "Enviando Ravena")).toBe(true);
 }, LONG);
 
 test("a wide window", async () => {
