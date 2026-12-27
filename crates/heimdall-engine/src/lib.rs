@@ -5,7 +5,8 @@
 //! # What a host has to provide
 //!
 //! A host is the program that has the screens. It implements [`Host`], makes one
-//! [`Engine`] per process and calls [`Engine::start`] once:
+//! [`Engine`] per process and calls [`Engine::start`], with whether the app is on the
+//! screen at that moment. What it owes:
 //!
 //! - **The data folder** ([`Host::private_folder`]). The key of this phone, the pair and
 //!   the ledger are there. For whoever comes from v1.x it has to be the folder that Tauri
@@ -14,9 +15,12 @@
 //!   work with the app closed.
 //! - **A Tokio runtime** ([`Host::runtime`]), with time and I/O enabled, that lives as
 //!   long as the process and not as long as a screen. The futures of the engine have to
-//!   be polled inside it, and best in tasks of it: a sync dropped because its screen is
-//!   gone stops being followed. Several run at the same time, so one that waits, such as
+//!   be polled inside it. Several run at the same time, so one that waits, such as
 //!   [`Engine::wait_for_peer`] or [`Engine::pair`], must not hold back the others.
+//!   Dropping one only loses its answer when it is a [`Engine::sync`],
+//!   [`Engine::use_arrival`], [`Engine::restore`], [`Engine::accept`],
+//!   [`Engine::close_game`] or [`Engine::pair`]: those go on to their end. Any other
+//!   stops where it was, which changes no save.
 //! - **The calls to Kotlin** ([`Host::call`]), by the names and the JSON of the
 //!   `@Command` methods of `BridgePlugin.kt`:
 //!   `status`, `colors`, `openGameInfo`, `openAboutPhone`, `openWirelessDebugging`,
@@ -25,16 +29,34 @@
 //!   `allowLocalNetwork`, `scan`, `keepScreenOn`, `showCopy`, `endCopy`,
 //!   `allowNotifications`, `showGlance`, `shortcuts`, `addTile`, `addWidget`,
 //!   `takeShortcut`, `worksAhead` and `setWorksAhead`.
-//! - **The way to the interface** ([`Host::tell`]). An [`Event`] is news and not a
-//!   queue: an interface that was not there asks for [`Engine::link_state`],
-//!   [`Engine::arrivals`] and [`Engine::take_shortcut`] when it comes.
-//! - **Whether the app is on the screen** ([`Engine::set_on_screen`]), each time that
-//!   changes. The engine takes it to be there from the start. It only listens for the
-//!   other phone while it is, or while a copy goes on.
+//!   Each runs on the main thread, whatever thread the engine calls from: the Kotlin side
+//!   has no locks and counts on it.
+//! - **What Tauri did for `BridgePlugin.kt`**, all on the main thread. One object, made
+//!   with the first activity, which also schedules the work with the app closed
+//!   (`AheadJob.keepScheduled`). `Surfaces.onAppVisible` in each `onResume` and
+//!   `Surfaces.onAppLeft` in each `onStop` of the interface: without them that work runs
+//!   while the person uses the app, may refuse a restore, and is not ended by opening it.
+//! - **The way to the interface** ([`Host::tell`]), in the order of the calls: one queue,
+//!   and not one task for each event. A host that cannot keep the order reads
+//!   [`Engine::link_state`] at each [`Event::Link`], or a copy that ended may seem to go
+//!   on. No event is kept for later: an interface that was not there asks for
+//!   [`Engine::link_state`], [`Engine::arrivals`] and [`Engine::take_shortcut`] when it
+//!   comes.
+//! - **Whether the app is on the screen** ([`Engine::set_on_screen`]), in each `onResume`
+//!   and `onPause`, in order. Not `onStart`: the tile and the widgets may only pause the
+//!   app, and coming back is when the engine looks for a press. The other phone can only
+//!   reach this one, and leave a save in place here, while the app is on the screen or a
+//!   copy goes on.
+//! - **A log.** Failures that the person does not see go to the standard error, which
+//!   Android throws away: the host sends it to logcat. The lines never have the name of a
+//!   save, a code or a key.
+//!
+//! `CopyService.onTaskRemoved` counts on the process ending with the last activity, as
+//! Tauri does. Where it lives on, a copy goes on after the app is swiped away.
 //!
 //! The work with the app closed needs no engine: `Background.kt` calls the functions of
-//! `background.rs` by their JNI names, in the library that `Native` loaded. The host only
-//! has to link this crate in that library.
+//! `background.rs` by their JNI names, in the library that `Native` loaded. The host has
+//! to link this crate in that library, besides what is said above of the Kotlin side.
 //!
 //! Every message in an error is ready for the person to read, in Portuguese.
 
@@ -52,9 +74,11 @@ mod shortcuts;
 #[cfg(test)]
 mod tests;
 
-use std::future::Future;
+use std::future::{Future, pending};
+use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use heimdall_types::LinkState;
 use serde::Serialize;
@@ -86,7 +110,8 @@ pub trait Host: Send + Sync + 'static {
         payload: impl Serialize + Send,
     ) -> impl Future<Output = Result<T, String>> + Send;
 
-    /// Must not wait for the interface.
+    /// Must deliver in the order of the calls, and neither wait nor panic: the engine may
+    /// hold a lock.
     fn tell(&self, event: Event);
 }
 
@@ -110,6 +135,7 @@ pub struct Engine<H: Host> {
     pairing: Pairing,
     press: Press,
     last_list: LastList,
+    has_started: AtomicBool,
 }
 
 impl<H: Host> Engine<H> {
@@ -122,15 +148,37 @@ impl<H: Host> Engine<H> {
             pairing: Pairing::default(),
             press: Press::default(),
             last_list: LastList::default(),
+            has_started: AtomicBool::new(false),
         })
     }
 
-    /// Begins to listen for the other phone, and to show the copies outside the app.
-    pub fn start(self: &Arc<Self>) {
+    /// Begins to follow the screen, to listen for the other phone while the app is there,
+    /// and to show the copies outside the app. Without a screen, `is_on_screen` is false.
+    /// Only the first call counts.
+    pub fn start(self: &Arc<Self>, is_on_screen: bool) {
+        if self.has_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.connection.presence().set_on_screen(is_on_screen);
         let runtime = self.host.runtime();
         runtime.spawn(connection::follow_the_screen(self.clone()));
         runtime.spawn(shortcuts::follow_the_copies(self.clone()));
         runtime.spawn(phone::keep_screen_on_while_copying(self.clone()));
+    }
+
+    /// Goes on to its end even if whoever asked stops waiting for it.
+    pub(crate) async fn own<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> T {
+        match self.host.runtime().spawn(work).await {
+            Ok(done) => done,
+            Err(error) => match error.try_into_panic() {
+                Ok(panic) => resume_unwind(panic),
+                // The runtime is ending, and whoever waits with it.
+                Err(_) => pending().await,
+            },
+        }
     }
 
     /// Where an interface may also keep what is its own, in a folder of its own.

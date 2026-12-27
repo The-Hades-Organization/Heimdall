@@ -183,6 +183,12 @@ impl<H: Host> Engine<H> {
     }
 
     pub async fn sync(self: &Arc<Self>, plan_id: String, choices: Vec<Choice>) -> Result<Report> {
+        let engine = self.clone();
+        self.own(async move { engine.sync_now(plan_id, choices).await })
+            .await
+    }
+
+    async fn sync_now(self: &Arc<Self>, plan_id: String, choices: Vec<Choice>) -> Result<Report> {
         let queue = self.connection.queue(&plan_id, &choices);
         if queue.is_empty() {
             return self.link().await?.sync(&plan_id, &choices).await;
@@ -215,9 +221,13 @@ impl<H: Host> Engine<H> {
     }
 
     pub async fn use_arrival(self: &Arc<Self>, arrival: Arrival) -> Result<Copied> {
-        // Leaving the screen does not stop the app from listening halfway.
-        let _cover = self.connection.presence.cover();
-        self.link().await?.use_arrival(&arrival).await
+        let engine = self.clone();
+        self.own(async move {
+            // Leaving the screen does not stop the app from listening halfway.
+            let _cover = engine.connection.presence.cover();
+            engine.link().await?.use_arrival(&arrival).await
+        })
+        .await
     }
 
     pub async fn drop_arrival(

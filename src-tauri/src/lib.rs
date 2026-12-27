@@ -141,7 +141,9 @@ pub fn run() {
         .plugin(heimdall_bridge::init())
         .plugin(engine())
         .setup(|app| {
-            app.state::<Arc<Engine<Tauri>>>().start();
+            // This only runs with an activity, and Android does not report the first time
+            // that it shows up.
+            app.state::<Arc<Engine<Tauri>>>().start(true);
             Ok(())
         })
         .on_window_event(on_window_event)

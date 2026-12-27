@@ -1,21 +1,30 @@
 //! The engine with a host that is not Tauri, as the contract at the top of the crate says.
 
 use std::fs;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use heimdall_types::{Action, Game, GlanceList, LinkState};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use tokio::net::TcpStream;
 use tokio::runtime::Handle;
+use tokio::sync::Notify;
+use tokio::time::{sleep, timeout};
 
+use crate::android::key_store;
 use crate::{Engine, Event, Host};
 
 struct FakeHost {
     folder: PathBuf,
     calls: Mutex<Vec<(String, Value)>>,
     events: Mutex<Vec<Event>>,
+    /// The command that Android only answers when the test says so.
+    slow: Option<&'static str>,
+    answer: Notify,
 }
 
 impl Host for FakeHost {
@@ -38,8 +47,12 @@ impl Host for FakeHost {
     ) -> Result<T, String> {
         let payload = serde_json::to_value(payload).unwrap();
         self.calls.lock().unwrap().push((command.into(), payload));
+        if self.slow == Some(command) {
+            self.answer.notified().await;
+        }
         let answer = match command {
             "phone" => json!({ "name": "Galaxy", "addresses": [] }),
+            "privilegedProgram" => json!({ "path": "/data/app/program" }),
             "takeShortcut" => json!({ "pressed": true }),
             _ => Value::Null,
         };
@@ -51,7 +64,28 @@ impl Host for FakeHost {
     }
 }
 
+impl FakeHost {
+    fn has_heard(&self, command: &str) -> bool {
+        let calls = self.calls.lock().unwrap();
+        calls.iter().any(|(name, _)| name == command)
+    }
+
+    async fn hear(&self, command: &str) {
+        let heard = async {
+            while !self.has_heard(command) {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let limit = Duration::from_secs(10);
+        assert!(timeout(limit, heard).await.is_ok(), "no {command}");
+    }
+}
+
 fn engine(name: &str) -> Arc<Engine<FakeHost>> {
+    slow_engine(name, None)
+}
+
+fn slow_engine(name: &str, slow: Option<&'static str>) -> Arc<Engine<FakeHost>> {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../.tmp/heimdall-engine-tests")
         .join(format!("{}-{name}", std::process::id()));
@@ -60,7 +94,93 @@ fn engine(name: &str) -> Arc<Engine<FakeHost>> {
         folder,
         calls: Mutex::default(),
         events: Mutex::default(),
+        slow,
+        answer: Notify::new(),
     })
+}
+
+/// As if it had been paired with another phone in an earlier run.
+fn pair_with_another(engine: &Engine<FakeHost>) {
+    let link = engine.host.folder.join("link");
+    fs::create_dir_all(&link).unwrap();
+    let peer = json!({ "key": "07".repeat(32), "name": "Moto", "addresses": [] });
+    fs::write(link.join("peer.json"), peer.to_string()).unwrap();
+}
+
+/// Whether the other phone gets in, which is how a save is installed here.
+async fn lets_in(port: u16) -> bool {
+    TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+        .await
+        .is_ok()
+}
+
+#[tokio::test]
+async fn the_other_phone_cannot_get_in_with_the_app_closed() {
+    let engine = engine("closed");
+    pair_with_another(&engine);
+    // The process is there for the work ahead, a widget or the tile.
+    engine.start(false);
+    sleep(Duration::from_millis(300)).await;
+    assert!(engine.host.calls.lock().unwrap().is_empty());
+
+    engine.set_on_screen(true);
+    engine.host.hear("announce").await;
+    let calls = engine.host.calls.lock().unwrap().clone();
+    let announced = calls.iter().find(|(name, _)| name == "announce").unwrap();
+    let port = u16::try_from(announced.1["port"].as_u64().unwrap()).unwrap();
+    assert!(lets_in(port).await);
+
+    engine.set_on_screen(false);
+    engine.host.hear("stopNetwork").await;
+    assert!(!lets_in(port).await);
+    fs::remove_dir_all(&engine.host.folder).unwrap();
+}
+
+#[tokio::test]
+async fn starting_again_changes_nothing() {
+    let engine = engine("twice");
+    let tasks = || Handle::current().metrics().num_alive_tasks();
+    engine.start(false);
+    let once = tasks();
+    assert!(once > 0);
+    engine.start(true);
+    assert_eq!(tasks(), once);
+    sleep(Duration::from_millis(100)).await;
+    assert!(engine.host.calls.lock().unwrap().is_empty());
+    fs::remove_dir_all(&engine.host.folder).unwrap();
+}
+
+/// A screen that is gone must not leave the work halfway.
+#[tokio::test]
+async fn what_changes_something_goes_on_without_whoever_asked() {
+    for (name, slow, next) in [
+        ("pair", "awaitPairingCode", "endPairing"),
+        ("restore", "privilegedProgram", "findAdb"),
+        ("accept", "privilegedProgram", "findAdb"),
+        ("close", "privilegedProgram", "findAdb"),
+    ] {
+        let engine = slow_engine(name, Some(slow));
+        let store = key_store(&engine.host).unwrap();
+        store.confirm(&store.for_pairing().unwrap()).unwrap();
+        let asked = tokio::spawn({
+            let engine = engine.clone();
+            async move {
+                match name {
+                    "pair" => drop(engine.pair().await),
+                    "restore" => drop(engine.restore("7".into()).await),
+                    "accept" => drop(engine.accept("Worlds/a.wld".into()).await),
+                    _ => drop(engine.close_game(Game::Terraria).await),
+                }
+            }
+        });
+        engine.host.hear(slow).await;
+        asked.abort();
+        assert!(asked.await.unwrap_err().is_cancelled());
+        assert!(!engine.host.has_heard(next));
+        engine.host.answer.notify_one();
+        engine.host.hear(next).await;
+        fs::remove_dir_all(&engine.host.folder).unwrap();
+    }
 }
 
 /// Hosts run these in tasks.

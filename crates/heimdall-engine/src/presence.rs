@@ -28,11 +28,11 @@ impl State {
 
 pub struct Presence(watch::Sender<State>);
 
+/// Away, until someone says that the app is on the screen.
 impl Default for Presence {
     fn default() -> Self {
-        // Android does not report the first time the app shows up.
         Self(watch::Sender::new(State {
-            on_screen: true,
+            on_screen: false,
             covers: 0,
             pairings: 0,
         }))
@@ -146,6 +146,7 @@ mod tests {
     /// Time is simulated, so the waits take no time and always end in order.
     async fn run(fake: &Fake, person: impl AsyncFnOnce(&Presence)) {
         let presence = Presence::default();
+        presence.set_on_screen(true);
         let story = async {
             sleep(LONG).await;
             person(&presence).await;
@@ -169,6 +170,21 @@ mod tests {
         .await;
         assert_eq!(*fake.calls.borrow(), ["open", "close", "open"]);
         assert!(fake.is_open.get());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_opens_before_the_app_is_on_the_screen() {
+        let (fake, presence) = (Fake::default(), Presence::default());
+        let story = async {
+            sleep(LONG).await;
+            presence.paired();
+            sleep(LONG).await;
+        };
+        tokio::select! {
+            () = follow(&presence, &fake) => panic!("stopped following"),
+            () = story => {}
+        }
+        assert!(fake.calls.borrow().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

@@ -63,22 +63,26 @@ impl<H: Host> Engine<H> {
     }
 
     pub async fn restore(self: &Arc<Self>, id: String) -> Result<Restored, RestoreFailure> {
-        parse_restored(self.ask(&Request::Restore { backup_id: id }).await)
+        let engine = self.clone();
+        let request = Request::Restore { backup_id: id };
+        parse_restored(self.own(async move { engine.ask(&request).await }).await)
     }
 
     /// The person says that a save left in pieces is good.
     pub async fn accept(self: &Arc<Self>, id: String) -> Result<(), RestoreFailure> {
-        let answer = self.ask(&Request::Accept { save_id: id }).await;
+        let engine = self.clone();
+        let request = Request::Accept { save_id: id };
+        let answer = self.own(async move { engine.ask(&request).await }).await;
         parse_change(answer, UNREADABLE_ACCEPT)
     }
 
     /// Only for a tap of the person who was told what may be lost: nothing else here asks
     /// for it.
     pub async fn close_game(self: &Arc<Self>, game: Game) -> Result<(), String> {
-        parse_or(
-            &self.ask(&Request::CloseGame { game }).await?,
-            UNREADABLE_CLOSE,
-        )
+        let engine = self.clone();
+        let request = Request::CloseGame { game };
+        let answer = self.own(async move { engine.ask(&request).await }).await;
+        parse_or(&answer?, UNREADABLE_CLOSE)
     }
 
     /// Whether the person lets Heimdall work with the app closed.
@@ -153,7 +157,11 @@ fn parse_change<T: DeserializeOwned>(
 /// `None` when the text is not a valid reply.
 fn parse_reply<T: DeserializeOwned>(json: &str) -> Option<Reply<T>> {
     serde_json::from_str(json)
-        .inspect_err(|error| eprintln!("unreadable reply from the privileged program: {error}"))
+        .inspect_err(|error| {
+            // Not the error itself, which may quote the name of a save.
+            let (kind, column) = (error.classify(), error.column());
+            eprintln!("unreadable reply from the privileged program: {kind:?} at {column}");
+        })
         .ok()
 }
 

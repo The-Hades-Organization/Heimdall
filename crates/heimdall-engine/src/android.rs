@@ -39,7 +39,7 @@ fn explain(error: &KeyError) -> String {
     }
 }
 
-fn key_store(host: &impl Host) -> Result<KeyStore, String> {
+pub fn key_store(host: &impl Host) -> Result<KeyStore, String> {
     Ok(KeyStore::new(host.private_folder()?.join(KEY_FOLDER)))
 }
 
@@ -190,6 +190,11 @@ impl<H: Host> Engine<H> {
 
     /// `false` when the person gave up.
     pub async fn pair(self: &Arc<Self>) -> Result<bool, String> {
+        let engine = self.clone();
+        self.own(async move { engine.pair_now().await }).await
+    }
+
+    async fn pair_now(self: &Arc<Self>) -> Result<bool, String> {
         let _turn = self.pairing.0.try_lock().map_err(|_| ALREADY_PAIRING)?;
         let result = self.pair_with_a_key().await;
         let is_paired = result == Ok(true);

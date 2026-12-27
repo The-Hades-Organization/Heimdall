@@ -139,7 +139,8 @@ mod platform {
         let (sender, mut events) = mpsc::unbounded_channel();
         let handle = runtime.handle().clone();
         let engine = Engine::new(Phone::new(java, WAITING.clone(), handle.clone(), sender));
-        engine.start();
+        // Kotlin tells the real state right after `start`, and each change of it.
+        engine.start(false);
         let live = Session::new(engine, handle);
         runtime.spawn({
             let live = live.clone();
