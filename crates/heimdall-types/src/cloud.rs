@@ -48,6 +48,17 @@ pub struct CloudVersion {
     pub standing: Standing,
 }
 
+/// Sending by itself, with the app closed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CloudAuto {
+    pub on: bool,
+    /// Android did not let it turn on Wireless debugging, so nothing is being sent.
+    pub refused: bool,
+    /// Why the last versions did not go, for the person to read.
+    pub failure: Option<String>,
+}
+
 /// Everything on Drive, with games in `Game::ALL` order and the newest first in each save.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

@@ -25,7 +25,7 @@ use crate::{Closed, Cover, GoogleAccount, Keeper, Note, Reading, Session, Shelf,
 pub struct Keeps {
     pub is_pressed: Mutex<bool>,
     pub snapshot: Mutex<Snapshot>,
-    folder: Option<PathBuf>,
+    pub folder: Option<PathBuf>,
     /// What each restore answers, the first one last.
     pub answers: Mutex<Vec<Result<Restored, RestoreFailure>>>,
     pub restored: Mutex<Vec<String>>,

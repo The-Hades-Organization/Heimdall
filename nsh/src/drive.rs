@@ -4,17 +4,18 @@
 use heimdall_host::{Drive, Task};
 use heimdall_types::{CloudState, CloudVersion, Game};
 use heimdall_view::drive::{
-    self as view_of, BRING, EMPTY, FACTS, INTRO, LIST, RETRY, SEND, SENDING, SENT, SIGN_IN,
-    SIGN_OUT, SIGN_OUT_NOTE, TITLE,
+    self as view_of, AUTO, AUTO_SUPPORT, BRING, EMPTY, FACTS, INTRO, KEPT, LIST, RETRY, SEND,
+    SENDING, SENT, SIGN_IN, SIGN_OUT, SIGN_OUT_NOTE, TITLE,
 };
 use heimdall_view::icons::Icon;
 use heimdall_view::panel::Tone;
 use nsh_core::LiveRegion;
 use nsh_core::prelude::*;
 
+use crate::ahead::caution_box;
 use crate::cards::{self, Label, live_button};
 use crate::clock;
-use crate::pieces::{Face, Look, icon, icon_button, main_button, spinner};
+use crate::pieces::{Face, Look, icon, icon_button, main_button, spinner, switch_line};
 use crate::screens::Ask;
 use crate::theme::{Type, safe_bottom, words};
 use crate::ui::Ui;
@@ -197,6 +198,7 @@ fn signed_in(ui: Ui) -> impl IntoElement {
                         .child(words(SENT, Type::TitleMedium, color))
                 })),
         )
+        .child(auto_card(ui))
         .child(
             words(LIST, Type::TitleMedium, theme.color(|p| p.on_surface))
                 .role(AccessibilityRole::Header)
@@ -214,6 +216,7 @@ fn signed_in(ui: Ui) -> impl IntoElement {
             }
         }))
         .child(dynamic(move || unread.get().map(note)))
+        .child(note(KEPT.into()))
         .child(
             view()
                 .items_start()
@@ -228,6 +231,37 @@ fn signed_in(ui: Ui) -> impl IntoElement {
                 ))
                 .child(note(SIGN_OUT_NOTE.into())),
         )
+}
+
+/// Sending by itself, once Android says whether it is on.
+fn auto_card(ui: Ui) -> impl IntoElement {
+    let theme = ui.theme;
+    let auto = of(ui, |drive| drive.auto.clone());
+    let is_known = computed(move || auto.with(Option::is_some));
+    let is_on = computed(move || auto.with(|auto| auto.as_ref().is_some_and(|auto| auto.on)));
+    let is_locked = of(ui, |drive| drive.task.is_some());
+    let problem = computed(move || auto.with(|auto| auto.as_ref().and_then(view_of::auto_problem)));
+    when(is_known, move || {
+        view()
+            .test_id("drive-auto")
+            .rounded(px(20.0))
+            .bg(theme.color(|p| p.surface_bright))
+            .child(switch_line(
+                theme,
+                AUTO,
+                Some(AUTO_SUPPORT),
+                is_on,
+                is_locked,
+                move |_| ui.ask(Ask::Drive(Task::Auto(!is_on.get_untracked()))),
+            ))
+            .child(
+                view()
+                    .accessibility_live_region(|| LiveRegion::Polite)
+                    .child(dynamic(move || {
+                        problem.get().map(|text| caution_box(theme, text))
+                    })),
+            )
+    })
 }
 
 fn game_versions(ui: Ui, game: Game, versions: Vec<CloudVersion>) -> impl IntoElement {

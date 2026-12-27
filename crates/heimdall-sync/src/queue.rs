@@ -11,8 +11,6 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 use crate::store::Store;
 
-const FILE: &str = "queue.json";
-
 /// For how long a save has to stay the same, with its game closed, to be a version.
 pub const SETTLE: Duration = Duration::from_secs(60);
 /// After the first failure to find the other phone, doubling from there. A bit less than
@@ -54,9 +52,11 @@ fn millis(time: Duration) -> u64 {
 }
 
 impl Queue {
+    pub const FILE: &str = "queue.json";
+
     /// A damaged one starts over: a version may go by a sync instead.
     pub fn open(folder: &Path, peer: &str) -> Result<Self> {
-        let queue: Self = Store::open(folder.to_owned())?.read_or_default(FILE)?;
+        let queue: Self = Store::open(folder.to_owned())?.read_or_default(Self::FILE)?;
         Ok(if queue.peer == peer {
             queue
         } else {
@@ -67,8 +67,16 @@ impl Queue {
         })
     }
 
+    /// What is there the first time is news too.
+    pub fn from_nothing(mut self) -> Self {
+        if self.looked.is_empty() && self.settled.is_empty() {
+            self.looked = Game::ALL.to_vec();
+        }
+        self
+    }
+
     pub fn save(&self, folder: &Path) -> Result<()> {
-        Store::open(folder.to_owned())?.write(FILE, self)
+        Store::open(folder.to_owned())?.write(Self::FILE, self)
     }
 
     /// Takes note of what is on this phone at `now`. A new version that settled is to be
@@ -368,7 +376,7 @@ mod tests {
         let other = Queue::open(&folder, "caio").unwrap();
         assert!(other.looked.is_empty() && other.to_send.is_empty());
 
-        std::fs::write(folder.join(FILE), "{").unwrap();
+        std::fs::write(folder.join(Queue::FILE), "{").unwrap();
         assert!(Queue::open(&folder, "bia").unwrap().to_send.is_empty());
         std::fs::remove_dir_all(folder).unwrap();
     }

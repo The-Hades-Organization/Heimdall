@@ -1,6 +1,6 @@
 //! What an interface can ask of the saves on Drive. Nothing here replaces a save: what is
-//! fetched waits among the arrivals, for [`Engine::use_arrival`]. Nothing here deletes
-//! anything from Drive either.
+//! fetched waits among the arrivals, for [`Engine::use_arrival`]. What is deleted from Drive
+//! are only old versions of this phone, after a send: see [`Mailbox::clean`].
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,17 +11,18 @@ use heimdall_cloud::{
 };
 use heimdall_types::games::kind_of;
 use heimdall_types::{
-    Arrival, Catalog, CloudFailure, CloudList, CloudSent, CloudState, CloudVersion, Game, SaveKind,
-    Standing, Version, Warning,
+    Arrival, Catalog, CloudAuto, CloudFailure, CloudList, CloudSent, CloudState, CloudVersion,
+    Game, SaveKind, Standing, Version, Warning,
 };
 use tokio::sync::OnceCell;
 
-use crate::{Engine, Host};
+use crate::auto::clean;
+use crate::{Engine, Host, auto};
 
 type Result<T> = std::result::Result<T, String>;
 
 /// In the private folder.
-const FOLDER: &str = "cloud";
+pub const FOLDER: &str = "cloud";
 
 const NO_ACCOUNT: &str = "Este celular não consegue usar o Google Drive. \
      A cópia direta entre os celulares continua funcionando.";
@@ -60,7 +61,7 @@ impl Cloud {
     }
 }
 
-fn explain(error: MailError) -> String {
+pub fn explain(error: MailError) -> String {
     let message = match error {
         MailError::Shelf(ShelfError::Offline) => OFFLINE,
         MailError::Shelf(ShelfError::NeedsPerson) => NEEDS_PERSON,
@@ -120,6 +121,23 @@ impl<H: Host> Engine<H> {
         account.sign_out().await.map_err(explain_shelf)
     }
 
+    pub async fn cloud_auto(&self) -> Result<CloudAuto> {
+        let auto: CloudAuto = self.host.call("driveAuto", ()).await?;
+        let failure = auto::failure(&self.host.private_folder()?);
+        Ok(CloudAuto {
+            failure: failure.filter(|_| auto.on),
+            ..auto
+        })
+    }
+
+    /// Only sends. Nothing is ever brought without a tap.
+    pub async fn set_cloud_auto(&self, on: bool) -> Result<()> {
+        let payload = serde_json::json!({ "on": on });
+        self.host.call::<()>("setDriveAuto", payload).await?;
+        auto::forget(&self.host.private_folder()?);
+        Ok(())
+    }
+
     /// Sends the version in place of one save, or of all of them. One that fails does not
     /// stop the others, unless they would fail in the same way.
     pub async fn cloud_send(self: &Arc<Self>, save_id: Option<String>) -> Result<CloudSent> {
@@ -162,6 +180,12 @@ impl<H: Host> Engine<H> {
                 Err(reason) => told.failures.push(CloudFailure { save_id, reason }),
             }
         }
+        if !told.sent.is_empty() {
+            clean(self.mailbox().await?, &shelf, &told.sent).await;
+        }
+        let went = [&told.sent[..], &told.already].concat();
+        let is_all = told.failures.is_empty() && told.unread.is_empty();
+        auto::went_by_hand(&self.host.private_folder()?, &went, is_all);
         Ok(told)
     }
 

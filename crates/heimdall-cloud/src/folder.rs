@@ -26,6 +26,8 @@ struct State {
     says_no_digest: bool,
     /// Ids up to this one were reserved and are no longer known.
     forgotten: u64,
+    /// The names of what was deleted by its id.
+    deleted: Vec<String>,
 }
 
 impl FolderShelf {
@@ -63,6 +65,20 @@ impl FolderShelf {
     /// The ids reserved until now are good for nothing.
     pub fn forget_reserved(&self) {
         self.state(|state| state.forgotten = state.clock);
+    }
+
+    pub fn now(&self) -> u64 {
+        self.state(|state| state.clock)
+    }
+
+    /// For what is there to be older.
+    pub fn pass_time(&self, ms: u64) {
+        self.state(|state| state.clock += ms);
+    }
+
+    /// The names of what was deleted since the last question.
+    pub fn take_deleted(&self) -> Vec<String> {
+        self.state(|state| std::mem::take(&mut state.deleted))
     }
 
     pub fn hide_digests(&self) {
@@ -103,7 +119,7 @@ impl FolderShelf {
         }
     }
 
-    fn entries(&self) -> Vec<Entry> {
+    pub(crate) fn entries(&self) -> Vec<Entry> {
         let folders = fs::read_dir(&self.folder).unwrap();
         let ids = folders.map(|entry| entry.unwrap().file_name().into_string().unwrap());
         ids.filter_map(|id| self.entry(&id)).collect()
@@ -218,7 +234,12 @@ impl Shelf for FolderShelf {
 
     fn delete<'a>(&'a self, id: &'a str) -> Work<'a, ()> {
         Box::pin(async move {
-            self.call(|| fs::remove_dir_all(self.folder.join(id)).map_err(|_| ShelfError::NotFound))
+            self.call(|| {
+                let name = self.entry(id).ok_or(ShelfError::NotFound)?.name;
+                fs::remove_dir_all(self.folder.join(id)).map_err(|_| ShelfError::NotFound)?;
+                self.state(|state| state.deleted.push(name));
+                Ok(())
+            })
         })
     }
 }

@@ -33,7 +33,7 @@ use tokio::sync::{broadcast, watch};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::Reading;
-use crate::drive::{DriveWork, WithDrive};
+use crate::drive::{Drive, DriveWork, WithDrive};
 use crate::screens::{ScreenWork, Screens};
 use crate::store::Store;
 pub use outside::{Cover, Keeper};
@@ -168,7 +168,10 @@ pub(crate) struct State {
 impl State {
     fn new(store: &Store) -> Self {
         Self {
-            screens: Screens::default(),
+            screens: Screens {
+                drive: Drive::after(store.was_sending()),
+                ..Screens::default()
+            },
             status: None,
             snapshot: store.snapshot(),
             failure: None,
@@ -366,7 +369,7 @@ pub struct Session<W> {
     shown: watch::Sender<Reading>,
     notes: broadcast::Sender<Note>,
     outward: watch::Sender<Outward>,
-    store: Store,
+    pub(crate) store: Store,
     /// The comparison that the store has.
     kept: Mutex<Option<Record>>,
 }

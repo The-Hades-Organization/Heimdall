@@ -7,8 +7,10 @@ use std::sync::Arc;
 
 use heimdall_cloud::AccountState;
 use heimdall_engine::{Engine, Host};
-use heimdall_types::{Arrival, CloudList, CloudSent, CloudState, DriveTrouble};
-use heimdall_view::drive::{BROUGHT, NOT_READ, NOTHING_TO_SEND, folder_not_sent, not_all_sent};
+use heimdall_types::{Arrival, CloudAuto, CloudList, CloudSent, CloudState, DriveTrouble};
+use heimdall_view::drive::{
+    BROUGHT, NOT_READ, NOTHING_TO_SEND, SEND_CUT, folder_not_sent, not_all_sent,
+};
 
 use crate::google::GoogleAccount;
 use crate::session::{BROKE, Note, Session, Work, caught};
@@ -22,6 +24,8 @@ pub trait DriveWork: Send + Sync + 'static {
     /// Waits for the person on the screen of Google.
     fn drive_sign_in(&self) -> impl Future<Output = Answer<()>> + Send;
     fn drive_sign_out(&self) -> impl Future<Output = Answer<()>> + Send;
+    fn drive_auto(&self) -> impl Future<Output = Result<CloudAuto, String>> + Send;
+    fn drive_set_auto(&self, on: bool) -> impl Future<Output = Result<(), String>> + Send;
     fn drive_list(&self) -> impl Future<Output = Result<CloudList, String>> + Send;
     /// Every save. One that fails does not stop the others.
     fn drive_send(&self) -> impl Future<Output = Result<CloudSent, String>> + Send;
@@ -68,6 +72,14 @@ impl<H: Host> DriveWork for WithDrive<H> {
         self.account.leave().await
     }
 
+    async fn drive_auto(&self) -> Result<CloudAuto, String> {
+        self.engine.cloud_auto().await
+    }
+
+    async fn drive_set_auto(&self, on: bool) -> Result<(), String> {
+        self.engine.set_cloud_auto(on).await
+    }
+
     async fn drive_list(&self) -> Result<CloudList, String> {
         self.engine.cloud_list().await
     }
@@ -88,6 +100,8 @@ pub enum Task {
     Load,
     SignIn,
     SignOut,
+    /// Turns sending by itself on or off.
+    Auto(bool),
     Send,
     /// The version with this id.
     Bring(String),
@@ -98,8 +112,14 @@ pub struct Drive {
     /// `None` until Android says it.
     pub state: Option<CloudState>,
     pub task: Option<Task>,
+    /// `None` until Android says it.
+    pub auto: Option<CloudAuto>,
     /// `None` until the first list.
     pub list: Option<CloudList>,
+    /// Its screen shows, or did when the app was left.
+    pub is_open: bool,
+    /// The app was closed in the middle of the last send.
+    pub was_cut: bool,
     /// Everything was sent since the screen opened.
     pub is_sent: bool,
     /// The saves may have changed since the list was asked for.
@@ -109,6 +129,16 @@ pub struct Drive {
 }
 
 impl Drive {
+    /// What a send that the end of the process cut leaves for the next one to tell.
+    pub(crate) fn after(was_sending: bool) -> Self {
+        let told = DriveTrouble::Told(SEND_CUT.into());
+        Self {
+            was_cut: was_sending,
+            trouble: was_sending.then_some((Task::Send, told)),
+            ..Self::default()
+        }
+    }
+
     /// Both read the saves, or write where a copy does.
     pub(crate) fn is_moving(&self) -> bool {
         self.task.as_ref().is_some_and(Task::moves)
@@ -123,8 +153,16 @@ impl Task {
 
 impl<W: Work> Session<W> {
     pub fn open_drive(self: &Arc<Self>) {
-        self.change(|state| state.screens.drive.is_sent = false);
+        self.change(|state| {
+            state.screens.drive.is_open = true;
+            state.screens.drive.is_sent = false;
+        });
         self.run_drive(Task::Load);
+    }
+
+    /// Nothing more is asked of Drive by itself.
+    pub fn close_drive(&self) {
+        self.change(|state| state.screens.drive.is_open = false);
     }
 
     /// Does nothing while another one goes on.
@@ -146,7 +184,10 @@ impl<W: Work> Session<W> {
     fn list_again(self: &Arc<Self>) {
         let is_due = self.change(|state| {
             let drive = &state.screens.drive;
-            drive.is_old && drive.task.is_none() && drive.state == Some(CloudState::SignedIn)
+            drive.is_open
+                && drive.is_old
+                && drive.task.is_none()
+                && drive.state == Some(CloudState::SignedIn)
         });
         if is_due {
             self.begin_drive(Task::Load, true);
@@ -165,13 +206,15 @@ impl<W: Work> Session<W> {
                 drive.task = Some(task.clone());
                 drive.is_old = false;
                 // What a send told stays while only the list is made again.
-                let stays = is_again
+                let is_told = is_again
                     && matches!(
                         drive.trouble,
                         Some((Task::Send | Task::Bring(_), DriveTrouble::Told(_)))
                     );
-                if !stays {
+                let is_cut = drive.was_cut && task == Task::Load;
+                if !is_told && !is_cut {
                     drive.trouble = None;
+                    drive.was_cut = false;
                 }
             }
             begins
@@ -202,7 +245,10 @@ impl<W: Work> Session<W> {
                 let state = self.work.drive_state().await?;
                 self.know_drive(state);
                 match state {
-                    CloudState::SignedIn => self.list_drive().await?,
+                    CloudState::SignedIn => {
+                        self.know_auto().await?;
+                        self.list_drive().await?;
+                    }
                     CloudState::NeedsPerson => return Err(DriveTrouble::NeedsPerson),
                     CloudState::Unavailable => return Err(DriveTrouble::NoServices),
                     CloudState::SignedOut => {}
@@ -213,20 +259,31 @@ impl<W: Work> Session<W> {
                 // It may be another account.
                 self.know_drive(CloudState::SignedOut);
                 self.know_drive(CloudState::SignedIn);
+                self.know_auto().await?;
                 self.list_drive().await?;
             }
             Task::SignOut => {
                 self.work.drive_sign_out().await?;
                 self.know_drive(CloudState::SignedOut);
             }
+            Task::Auto(on) => {
+                let changed = self.work.drive_set_auto(*on).await;
+                self.know_auto().await?;
+                changed.map_err(DriveTrouble::Told)?;
+            }
             Task::Send => {
                 self.change(|state| state.screens.drive.is_sent = false);
-                let sent = self.send_drive().await;
+                self.store.keep_sending(true);
+                let sent = caught(BROKE, async { Ok(self.send_drive().await) }).await;
+                let sent = sent.unwrap_or(Err(DriveTrouble::Failed));
+                self.store.keep_sending(false);
                 self.change(|state| {
                     let drive = &mut state.screens.drive;
                     // A save that changed on the way may have gone as it was before.
                     drive.is_sent = sent.is_ok() && !drive.is_old;
                 });
+                // What it said of the last automatic one may no longer hold.
+                self.know_auto().await.ok();
                 // Some may be there even so.
                 let listed = self.list_drive().await;
                 sent.and(listed)?;
@@ -239,6 +296,12 @@ impl<W: Work> Session<W> {
                 self.notify(BROUGHT);
             }
         }
+        Ok(())
+    }
+
+    async fn know_auto(&self) -> Answer<()> {
+        let auto = self.work.drive_auto().await.map_err(DriveTrouble::Told)?;
+        self.change(|state| state.screens.drive.auto = Some(auto));
         Ok(())
     }
 
@@ -289,6 +352,7 @@ impl<W: Work> Session<W> {
             let drive = &mut state.screens.drive;
             if drive.state != Some(now) {
                 drive.list = None;
+                drive.auto = None;
                 drive.is_sent = false;
             }
             drive.state = Some(now);

@@ -96,6 +96,11 @@ impl Name {
         format!("{PREFIX}-{kind}-{}-{}", self.phone, self.tag)
     }
 
+    /// Whether it is of Heimdall, even of one that this one does not understand.
+    pub fn is_ours(text: &str) -> bool {
+        text.starts_with("heimdall")
+    }
+
     pub fn parse(text: &str) -> Option<Self> {
         let mut parts = text.split('-');
         if parts.next()? != PREFIX {

@@ -77,7 +77,7 @@ fn row(ui: Ui, switch: Switch) -> impl IntoElement {
     )
 }
 
-fn caution_box(theme: Theme, text: String) -> impl IntoElement {
+pub fn caution_box(theme: Theme, text: String) -> impl IntoElement {
     let ink = theme.color(|p| p.on_tertiary_container);
     view()
         .flex_row()

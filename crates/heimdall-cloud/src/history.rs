@@ -28,6 +28,10 @@ pub struct History {
     /// An install under way, or one that nobody saw the end of.
     #[serde(default)]
     pending: Option<Pending>,
+    /// In place at the last look, with the game open. It came after `head`, and may never
+    /// be seen again.
+    #[serde(default)]
+    passing: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -60,8 +64,41 @@ impl History {
         &self.ancestors
     }
 
+    /// The same as [`Self::observe`], with the game open: a version that another one takes
+    /// the place of before the game closes is not told of as an ancestor, since nobody will
+    /// ever have it. This only claims less, and what was seen is still known when it is back.
+    pub fn observe_open(&mut self, now: Option<&str>) {
+        let is_new = |now: &str| self.pending.is_none() && self.head.is_some() && !self.saw(now);
+        match now {
+            Some(now) if self.passing.as_deref() == Some(now) => {}
+            Some(now) if is_new(now) => {
+                put(&mut self.left, self.passing.replace(now.into()));
+            }
+            _ => self.observe(now),
+        }
+    }
+
+    fn saw(&self, fingerprint: &str) -> bool {
+        let old = self.ancestors.iter().chain(&self.left);
+        old.chain(&self.head).any(|old| old == fingerprint)
+    }
+
+    /// What was passing counts as any other version from here on.
+    fn stop(&mut self) {
+        if let Some(passing) = self.passing.take() {
+            self.observe(Some(&passing));
+        }
+    }
+
     /// `now` is what was found in place, `None` when there is surely no save.
     pub fn observe(&mut self, now: Option<&str>) {
+        if self.passing.as_deref() == now {
+            self.passing = None;
+        } else if now.is_some_and(|now| !self.saw(now)) {
+            put(&mut self.left, self.passing.take());
+        } else {
+            self.stop();
+        }
         if now == self.head.as_deref() {
             return;
         }
@@ -98,6 +135,7 @@ impl History {
     /// Before an install. `ancestors` are those of the new version, and `follows` says that
     /// it also came after the one in place.
     pub fn expect(&mut self, fingerprint: &str, ancestors: &[String], follows: bool) {
+        self.stop();
         self.pending = Some(Pending {
             fingerprint: fingerprint.into(),
             ancestors: ancestors.to_vec(),
@@ -111,6 +149,7 @@ impl History {
     /// Before a backup may take the place of this save. Whatever is found next came after
     /// nothing, even if the person plays before anybody looks.
     pub fn doubt(&mut self) {
+        self.stop();
         self.pending = Some(Pending {
             fingerprint: UNKNOWN.into(),
             ancestors: Vec::new(),
@@ -155,6 +194,7 @@ impl History {
 
     /// Another phone has the same version, and knows what it came after.
     pub fn learn(&mut self, fingerprint: &str, ancestors: &[String]) {
+        self.stop();
         if self.head.as_deref() == Some(fingerprint) && self.pending.is_none() {
             let head = self.head.clone();
             // What was put aside here on purpose stays so.
@@ -173,6 +213,11 @@ impl History {
 
     /// Of the version `fingerprint`, which came after `ancestors`, to the one in place.
     pub fn relation(&self, fingerprint: &str, ancestors: &[String]) -> Relation {
+        if self.passing.is_some() {
+            let mut stopped = self.clone();
+            stopped.stop();
+            return stopped.relation(fingerprint, ancestors);
+        }
         let Some(head) = &self.head else {
             return if self.left.is_empty() {
                 Relation::New
@@ -293,5 +338,101 @@ mod tests {
         assert_eq!(history.ancestors, texts(&[]));
         assert_eq!(history.relation("x", &[]), Relation::Left);
         assert_eq!(history.relation("a", &[]), Relation::Left);
+    }
+
+    #[test]
+    fn what_passed_with_the_game_open_is_no_ancestor() {
+        let mut history = after(&[Some("a")]);
+        for now in ["b", "c", "d", "d"] {
+            history.observe_open(Some(now));
+        }
+        // Still the one in place, whatever is offered meanwhile.
+        assert_eq!(history.relation("e", &texts(&["a"])), Relation::Apart);
+        assert_eq!(history.relation("d", &[]), Relation::Same);
+        history.observe(Some("d"));
+        assert_eq!(history.ancestors, texts(&["a"]));
+        // One of them is back, so it came after nothing.
+        history.observe(Some("b"));
+        assert_eq!(history.ancestors, texts(&[]));
+    }
+
+    /// Beside a phone that looks in the same way with the game open and closed: whatever
+    /// happens, no more is claimed, and nothing that was seen is forgotten.
+    #[test]
+    fn looking_with_the_game_open_never_claims_more() {
+        let mut seed = 7_u64;
+        let mut below = |limit: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 16) as usize % limit
+        };
+        let mut fewer = 0;
+        for _ in 0..3000 {
+            let mut plain = History::default();
+            let mut open = History::default();
+            let mut prints: Vec<String> = vec!["p0".into()];
+            for step in 1..25 {
+                let old = prints[below(prints.len())].clone();
+                let past: Vec<_> = (0..below(4))
+                    .map(|_| prints[below(prints.len())].clone())
+                    .filter(|print| *print != old)
+                    .collect();
+                match below(14) {
+                    0 => {
+                        plain.observe(None);
+                        open.observe_open(None);
+                    }
+                    1 | 2 => {
+                        plain.observe(Some(&old));
+                        open.observe_open(Some(&old));
+                    }
+                    3 => {
+                        let follows = plain.relation(&old, &past) == Relation::After;
+                        plain.expect(&old, &past, follows);
+                        open.expect(&old, &past, follows);
+                    }
+                    4 => {
+                        plain.doubt();
+                        open.doubt();
+                    }
+                    5 => {
+                        plain.trust();
+                        open.trust();
+                    }
+                    6 => {
+                        plain.learn(&old, &past);
+                        open.learn(&old, &past);
+                    }
+                    look => {
+                        let now = format!("p{step}");
+                        plain.observe(Some(&now));
+                        if look < 11 {
+                            open.observe_open(Some(&now));
+                        } else {
+                            open.observe(Some(&now));
+                        }
+                        prints.push(now);
+                    }
+                }
+                for print in &prints {
+                    let seen = open.saw(print) || open.passing.as_ref() == Some(print);
+                    assert_eq!(plain.saw(print), seen);
+                    // Offered to this phone, from any past.
+                    let (was, is) = (plain.relation(print, &past), open.relation(print, &past));
+                    for claim in [Relation::Same, Relation::After, Relation::Before] {
+                        assert!(is != claim || was == claim, "{was:?}, {is:?}");
+                    }
+                    for claim in [Relation::New, Relation::Gone] {
+                        assert_eq!(was == claim, is == claim);
+                    }
+                }
+                // And what it tells the others.
+                let is_told = |print: &String| plain.ancestors.contains(print);
+                assert!(open.ancestors.iter().all(is_told));
+                fewer += plain.ancestors.len() - open.ancestors.len();
+            }
+        }
+        assert!(fewer > 1000);
     }
 }

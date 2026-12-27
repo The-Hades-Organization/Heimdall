@@ -23,7 +23,7 @@ import com.google.android.gms.common.api.Scope
  */
 internal class DriveCommands(private val context: Context) {
     // Not the account, which Google does not tell.
-    private val memory = context.getSharedPreferences("drive", Context.MODE_PRIVATE)
+    private val memory = memoryOf(context)
 
     private var isOn: Boolean
         get() = memory.getBoolean(ON, false)
@@ -100,9 +100,35 @@ internal class DriveCommands(private val context: Context) {
     fun driveSignOut(invoke: Invoke) {
         isOn = false
         asksAccount = true
+        setAuto(false)
         val token = given ?: return invoke.resolve()
         given = null
         forget(token) { invoke.resolve() }
+    }
+
+    /** Whether new saves go by themselves, with the app closed. */
+    @Command
+    fun driveAuto(invoke: Invoke) {
+        val ahead = Memory(context)
+        if (ahead.refusedAhead && WirelessDebugging.isOn(context) == true) {
+            ahead.refusedAhead = false
+        }
+        invoke.resolve(
+            JSObject().put("on", isAuto(context)).put("refused", ahead.refusedAhead),
+        )
+    }
+
+    @Command
+    fun setDriveAuto(invoke: Invoke) {
+        setAuto(isOn && invoke.getArgs().getBoolean("on"))
+        invoke.resolve()
+    }
+
+    private fun setAuto(isAuto: Boolean) {
+        memory.edit { putBoolean(AUTO, isAuto) }
+        // It tries again from here.
+        if (isAuto) Memory(context).refusedAhead = false
+        AheadJob.keepScheduled(context)
     }
 
     private fun Invoke.signedIn(result: AuthorizationResult) {
@@ -150,7 +176,14 @@ internal class DriveCommands(private val context: Context) {
         }
     }
 
-    private companion object {
+    companion object {
+        private const val AUTO = "auto"
+
+        fun isAuto(context: Context) = memoryOf(context).getBoolean(AUTO, false)
+
+        private fun memoryOf(context: Context) =
+            context.getSharedPreferences("drive", Context.MODE_PRIVATE)
+
         const val SCOPE = "https://www.googleapis.com/auth/drive.appdata"
         const val ON = "on"
         const val ASKS_ACCOUNT = "asks_account"

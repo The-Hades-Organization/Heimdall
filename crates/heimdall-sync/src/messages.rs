@@ -36,6 +36,7 @@ pub const NOT_RECOGNIZED: &str = "O outro celular não reconheceu este como par.
 
 pub const NOT_SAVED: &str = "O Heimdall não conseguiu gravar os próprios dados. Libere espaço no \
      celular e tente de novo.";
+pub const FREE_ROOM: &str = "Libere espaço no celular e tente de novo.";
 pub const NOT_READ: &str = "O Heimdall não conseguiu ler os próprios dados. Nas configurações do \
      Android, limpe os dados do app e pareie de novo. Seus saves não são apagados, mas os backups \
      guardados no Heimdall podem ser.";

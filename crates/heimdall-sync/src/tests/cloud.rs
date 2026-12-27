@@ -265,6 +265,100 @@ async fn a_restored_backup_is_a_question_to_the_other_phone() {
     assert!(matches!(arrival.comparison.verdict, Verdict::Ask(_)));
 }
 
+/// Nothing can be written, and even so the restore does not pass for what came after.
+#[tokio::test]
+async fn a_restore_that_cannot_be_noted_is_still_a_question() {
+    let ana = Handset::new("Ana");
+    let drive = Drive::beside(&ana);
+    ana.play(WORLD, "a2");
+    drive.send(&ana).await.unwrap();
+    let bia = Handset::new("Bia");
+    let arrival = drive.bring_only(&bia).await;
+    accept(&bia, &arrival).await;
+
+    let link = ana.root.join("private");
+    let draft = link.join(".history.json.draft");
+    std::fs::create_dir(&draft).unwrap();
+    ana.link.before_replacing().unwrap();
+    assert!(!link.join("history.json").exists());
+    ana.play(WORLD, "a1");
+    // Not even now, and then the app dies.
+    ana.link.after_replacing().await.ok();
+    let ana = ana.restart().await;
+    std::fs::remove_dir(&draft).unwrap();
+    drive.send(&ana).await.unwrap();
+    let arrival = drive.bring_only(&bia).await;
+    assert!(matches!(arrival.comparison.verdict, Verdict::Ask(_)));
+
+    // When not even that can be done, it is an error, for nothing to be restored.
+    std::fs::create_dir(&draft).unwrap();
+    std::fs::remove_file(link.join("history.json")).unwrap();
+    std::fs::create_dir_all(link.join("history.json/full")).unwrap();
+    assert!(ana.link.before_replacing().is_err());
+}
+
+/// Somebody looks between the note and the restore, and what is there is not the last word.
+#[tokio::test]
+async fn a_look_in_the_middle_of_a_restore_settles_nothing() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Case {
+        /// Forgotten because it could not be written.
+        NoRoom,
+        /// And by whoever has no connection.
+        NoLink,
+        /// Written, when nothing was known of the save yet.
+        Unknown,
+        Noted,
+    }
+    for case in [Case::NoRoom, Case::NoLink, Case::Unknown, Case::Noted] {
+        let ana = Handset::new("Ana");
+        let drive = Drive::beside(&ana);
+        ana.play(WORLD, "a2");
+        drive.send(&ana).await.unwrap();
+        let bia = Handset::new("Bia");
+        let arrival = drive.bring_only(&bia).await;
+        accept(&bia, &arrival).await;
+
+        let private = ana.root.join("private");
+        let draft = private.join(".history.json.draft");
+        match case {
+            Case::NoRoom => {
+                std::fs::create_dir(&draft).unwrap();
+                ana.link.before_replacing().unwrap();
+                std::fs::remove_dir(&draft).unwrap();
+            }
+            Case::NoLink => crate::forget_past(&private).unwrap(),
+            Case::Unknown => {
+                crate::forget_past(&private).unwrap();
+                crate::restore_ended(&private);
+                ana.link.before_replacing().unwrap();
+            }
+            Case::Noted => ana.link.before_replacing().unwrap(),
+        }
+        for _ in 0..2 {
+            ana.link.histories().await.unwrap();
+        }
+        ana.play(WORLD, "a1");
+        if case == Case::NoLink {
+            crate::restore_ended(&private);
+        } else {
+            ana.link.after_replacing().await.unwrap();
+        }
+        drive.send(&ana).await.unwrap();
+        let arrival = drive.bring_only(&bia).await;
+        let verdict = arrival.comparison.verdict;
+        assert!(matches!(verdict, Verdict::Ask(_)), "{case:?}");
+        // From there on, what is played counts again.
+        ana.play(WORLD, "a1.a3");
+        let (_, histories) = ana.link.histories().await.unwrap();
+        assert_eq!(
+            histories[WORLD].ancestors(),
+            [fingerprint("a1")],
+            "{case:?}"
+        );
+    }
+}
+
 struct Random(u64);
 
 impl Random {
