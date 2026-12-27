@@ -20,6 +20,8 @@ mod store;
 mod tests;
 #[cfg(test)]
 mod tests_screens;
+#[cfg(test)]
+mod tests_together;
 
 pub use arrivals::Arrivals;
 pub use pairing::{Code, Pairing};

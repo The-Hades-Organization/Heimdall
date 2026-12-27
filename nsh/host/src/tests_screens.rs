@@ -18,7 +18,7 @@ use crate::session::wall_clock;
 use crate::tests::{FakeWork, copied, is_planned, plan, ready, session, until};
 use crate::{Code, Note, Reading, ScreenWork, Session};
 
-type Answers<T> = Mutex<VecDeque<Result<T, String>>>;
+pub type Answers<T> = Mutex<VecDeque<Result<T, String>>>;
 
 #[derive(Default)]
 pub struct FakeScreens {
@@ -29,10 +29,10 @@ pub struct FakeScreens {
     guests: Answers<Peer>,
     scans: Answers<Option<Peer>>,
     codes: Answers<bool>,
-    closings: Answers<()>,
+    pub closings: Answers<()>,
     forgets: Answers<()>,
-    uses: Answers<Copied>,
-    arrivals: Mutex<Vec<Arrival>>,
+    pub uses: Answers<Copied>,
+    pub arrivals: Mutex<Vec<Arrival>>,
     calls: Mutex<Vec<String>>,
 }
 
@@ -41,7 +41,7 @@ impl FakeScreens {
         self.calls.lock().unwrap().push(call.into());
     }
 
-    fn count(&self, call: &str) -> usize {
+    pub fn count(&self, call: &str) -> usize {
         let calls = self.calls.lock().unwrap();
         calls.iter().filter(|name| *name == call).count()
     }
@@ -117,13 +117,13 @@ impl ScreenWork for FakeWork {
     }
 }
 
-type Live = Arc<Session<FakeWork>>;
+pub type Live = Arc<Session<FakeWork>>;
 
-fn screens(session: &Live) -> &FakeScreens {
+pub fn screens(session: &Live) -> &FakeScreens {
     &session.work().screens
 }
 
-async fn once(session: &Live, is_it: impl Fn(&Reading) -> bool) -> Reading {
+pub async fn once(session: &Live, is_it: impl Fn(&Reading) -> bool) -> Reading {
     let mut reading = session.follow();
     let reading = tokio::time::timeout(
         Duration::from_secs(3600),
@@ -132,7 +132,7 @@ async fn once(session: &Live, is_it: impl Fn(&Reading) -> bool) -> Reading {
     reading.await.expect("it never got there").unwrap().clone()
 }
 
-fn put<T>(answers: &Answers<T>, answer: Result<T, String>) {
+pub fn put<T>(answers: &Answers<T>, answer: Result<T, String>) {
     answers.lock().unwrap().push_back(answer);
 }
 
@@ -162,7 +162,7 @@ async fn compared() -> Live {
     session
 }
 
-const COPYING: fn() -> LinkState = || LinkState::Copying {
+pub const COPYING: fn() -> LinkState = || LinkState::Copying {
     leads: false,
     save_id: "farm".into(),
     name: "farm".into(),

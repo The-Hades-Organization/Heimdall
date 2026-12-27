@@ -1,6 +1,6 @@
 //! With a Kotlin side, an engine and another phone that are not there.
 
-mod keeper;
+pub mod keeper;
 
 use std::collections::VecDeque;
 use std::fs;
@@ -187,7 +187,7 @@ pub struct FakeWork {
     /// A sync waits for it.
     pub may_end: Notify,
     breaks: Mutex<Option<&'static str>>,
-    keeps: keeper::Keeps,
+    pub keeps: keeper::Keeps,
 }
 
 impl Work for FakeWork {

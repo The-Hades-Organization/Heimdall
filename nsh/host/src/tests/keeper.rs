@@ -27,10 +27,10 @@ pub struct Keeps {
     pub snapshot: Mutex<Snapshot>,
     folder: Option<PathBuf>,
     /// What each restore answers, the first one last.
-    answers: Mutex<Vec<Result<Restored, RestoreFailure>>>,
-    restored: Mutex<Vec<String>>,
+    pub answers: Mutex<Vec<Result<Restored, RestoreFailure>>>,
+    pub restored: Mutex<Vec<String>>,
     /// A restore waits for it.
-    may_restore: Notify,
+    pub may_restore: Notify,
     accepted: AtomicUsize,
     glances: Mutex<Vec<Glance>>,
     lists: Mutex<Vec<GlanceList>>,
@@ -112,7 +112,7 @@ fn backup() -> Backup {
     }
 }
 
-fn request() -> Request {
+pub fn request() -> Request {
     Request {
         errand: Errand::Restore("old".into()),
         save_name: "farm".into(),
@@ -122,7 +122,7 @@ fn request() -> Request {
 }
 
 /// Nothing to ask, so a shortcut may copy it.
-fn sure_plan(id: &str) -> heimdall_types::Plan {
+pub fn sure_plan(id: &str) -> heimdall_types::Plan {
     let mut plan = plan(id, 1);
     plan.comparisons.truncate(1);
     plan
@@ -285,13 +285,13 @@ async fn the_widgets_hear_of_each_comparison_and_doubt_what_a_restore_touches() 
     assert_eq!(farm.unwrap().side, GlanceSide::Unknown);
 }
 
-async fn press(session: &Arc<Session<FakeWork>>) {
+pub async fn press(session: &Arc<Session<FakeWork>>) {
     *session.work().keeps.is_pressed.lock().unwrap() = true;
     session.on_event(Event::Shortcut);
     sleep(Duration::from_millis(100)).await;
 }
 
-fn synced(session: &Arc<Session<FakeWork>>) -> Vec<String> {
+pub fn synced(session: &Arc<Session<FakeWork>>) -> Vec<String> {
     let synced = session.work().synced.lock().unwrap();
     synced.iter().map(|(id, _)| id.clone()).collect()
 }
