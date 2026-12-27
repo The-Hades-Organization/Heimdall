@@ -1,18 +1,15 @@
-//! The sheet of a save and, in place of the menu of the app, the list of made-up states.
+//! The sheet of a save.
 
 use heimdall_types::{Comparison, Direction, Save, Warning};
 use heimdall_view::compare::file_note;
 use heimdall_view::text;
-use nsh_base::button;
 use nsh_core::prelude::*;
 
 use crate::clock;
 use crate::compare::Versions;
 use crate::pieces::{
-    Face, Look, bottom_sheet, icon, main_button, state_layer, step_progress, switch_row,
-    text_button,
+    Face, Look, bottom_sheet, icon, main_button, text_button,
 };
-use crate::samples::Scene;
 use crate::theme::{Theme, Type, words};
 use crate::ui::Ui;
 use heimdall_view::icons::Icon;
@@ -130,7 +127,17 @@ fn content(ui: Ui, details: Details) -> impl IntoElement {
             peer,
         }) if matches!(story.body, Body::Sides(_) | Body::Choice) => view()
             .children(side_warnings(theme, comparison, peer))
-            .child(Versions::new(theme, comparison, peer, story.body, ui.picked, ui.now).view()),
+            .child(
+                Versions::new(
+                    theme,
+                    comparison,
+                    peer,
+                    story.body,
+                    ui.picked,
+                    ui.now.get_untracked(),
+                )
+                .view(),
+            ),
         _ => {
             let failure = compared.and_then(|compared| compared.story.failure);
             view()
@@ -200,7 +207,11 @@ fn warning_note(theme: Theme, title: String, explanation: &'static str) -> View 
 
 fn facts(ui: Ui, save: &Save) -> Option<View> {
     let theme = ui.theme;
-    let facts = text::facts(save, clock::moment(save.saved_at), clock::moment(ui.now));
+    let facts = text::facts(
+        save,
+        clock::moment(save.saved_at),
+        clock::moment(ui.now.get_untracked()),
+    );
     (!facts.is_empty()).then(|| {
         view()
             .mt(px(16.0))
@@ -288,118 +299,4 @@ fn decisions(ui: Ui, details: &Details) -> Option<View> {
         Body::Facts | Body::Sides(_) => return None,
     };
     Some(view().pt(px(12.0)).gap(px(4.0)).child(main).child(leave))
-}
-
-/// Where the app has its menu. Each line puts the screen in one state.
-pub fn states(ui: Ui) -> impl IntoElement {
-    let theme = ui.theme;
-    let line = move |label: &'static str, run: Box<dyn Fn()>| {
-        let ink = theme.color(|p| p.on_surface);
-        button()
-            .test_id(label)
-            .on_press(run)
-            .group()
-            .justify_center()
-            .min_h(px(48.0))
-            .py(px(8.0))
-            .px(px(12.0))
-            .mx(px(-12.0))
-            .overflow_hidden()
-            .rounded(px(12.0))
-            .child(state_layer(ink))
-            .child(words(label, Type::BodyLarge, ink))
-    };
-    bottom_sheet(
-        theme,
-        ui.is_menu_open,
-        || "Estados de exemplo".into(),
-        move || {
-            view()
-                .child(
-                    words(
-                        "Estados de exemplo",
-                        Type::HeadlineSmall,
-                        theme.color(|p| p.on_surface),
-                    )
-                    .role(AccessibilityRole::Header)
-                    .mb(px(8.0)),
-                )
-                .children(
-                    Scene::ALL.map(|(scene, label)| line(label, Box::new(move || ui.show(scene)))),
-                )
-                .child(line(
-                    "Peças",
-                    Box::new(move || {
-                        ui.is_menu_open.set(false);
-                        ui.are_pieces_open.set(true);
-                    }),
-                ))
-                .child(line(
-                    "Atualizar widget e botão",
-                    Box::new(move || ui.share()),
-                ))
-                .child(line(
-                    "Verificar acesso",
-                    Box::new(move || ui.check_access()),
-                ))
-        },
-        || None::<View>,
-    )
-}
-
-/// The pieces that the main screen does not use yet.
-pub fn pieces(ui: Ui) -> impl IntoElement {
-    let theme = ui.theme;
-    let steps = signal([true, false, false]);
-    let first = signal(true);
-    let second = signal(false);
-    bottom_sheet(
-        theme,
-        ui.are_pieces_open,
-        || "Peças".into(),
-        move || {
-            view()
-                .gap(px(16.0))
-                .child(
-                    words("Peças", Type::HeadlineSmall, theme.color(|p| p.on_surface))
-                        .role(AccessibilityRole::Header),
-                )
-                .child(
-                    view()
-                        .child(switch_row(theme, "Avisar quando terminar", first))
-                        .child(switch_row(theme, "Mostrar os mundos", second)),
-                )
-                .child(step_progress(theme, move || steps.get()))
-                .child(main_button(
-                    theme,
-                    || Face::new(Look::Tonal, Icon::Check, "Próxima etapa"),
-                    move || {
-                        steps.update(|steps| match steps.iter().position(|done| !done) {
-                            Some(next) => steps[next] = true,
-                            None => *steps = [false; 3],
-                        });
-                    },
-                ))
-                .child(main_button(
-                    theme,
-                    || Face {
-                        busy: true,
-                        disabled: true,
-                        ..Face::new(Look::Tonal, Icon::Refresh, "Lendo os saves")
-                    },
-                    || {},
-                ))
-                .child(text_button(
-                    Some(Icon::Restore),
-                    "Mostrar um aviso",
-                    Type::TitleMedium,
-                    theme.color(|p| p.primary),
-                    move || {
-                        ui.are_pieces_open.set(false);
-                        ui.notify("Backup de Fazenda Cambucá restaurado", true);
-                    },
-                ))
-        },
-        || None::<View>,
-    )
 }

@@ -1,54 +1,202 @@
-//! Calls to `NshBridge.kt` and its answers.
+//! From `NshBridge.kt` to the session of the process, and back.
 
-use std::collections::BTreeMap;
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Arc;
 
-use serde::Serialize;
-use tokio::sync::oneshot;
+use heimdall_engine::Engine;
+use heimdall_host::{Phone, Session};
 
-type Answer = Result<String, String>;
+pub type Live = Session<Arc<Engine<Phone<platform::Java>>>>;
 
-static WAITING: Mutex<BTreeMap<i64, oneshot::Sender<Answer>>> = Mutex::new(BTreeMap::new());
-static NEXT: AtomicI64 = AtomicI64::new(1);
-
-/// The answer is JSON. The error is ready for the person to read.
-pub async fn call(command: &str, payload: &impl Serialize) -> Answer {
-    let payload = serde_json::to_string(payload).map_err(|error| error.to_string())?;
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let (sender, receiver) = oneshot::channel();
-    waiting().insert(id, sender);
-    if let Err(error) = platform::send(id, command, &payload) {
-        waiting().remove(&id);
-        return Err(format!("{command}: {error}"));
-    }
-    receiver
-        .await
-        .unwrap_or_else(|_| Err(format!("{command}: sem resposta")))
-}
-
-fn waiting() -> std::sync::MutexGuard<'static, BTreeMap<i64, oneshot::Sender<Answer>>> {
-    WAITING
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+/// The one of this process, made the first time. The error is for the person to read.
+pub fn live() -> Result<&'static Arc<Live>, &'static str> {
+    platform::live().map_err(|error| {
+        heimdall_core::log(&format!("bridge: {error}"));
+        "O Heimdall não conseguiu começar. Feche o app e abra de novo."
+    })
 }
 
 #[cfg(not(target_os = "android"))]
 mod platform {
-    pub fn send(_id: i64, _command: &str, _payload: &str) -> Result<(), String> {
-        Err("só existe no Android".into())
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use heimdall_host::Kotlin;
+
+    use super::Live;
+
+    pub enum Java {}
+
+    impl Kotlin for Java {
+        fn private_folder(&self) -> PathBuf {
+            match *self {}
+        }
+
+        fn package(&self) -> String {
+            match *self {}
+        }
+
+        fn send(&self, _id: i64, _command: &str, _payload: &str) -> Result<(), String> {
+            match *self {}
+        }
+    }
+
+    pub fn live() -> Result<&'static Arc<Live>, &'static str> {
+        Err("only Android has it")
     }
 }
 
 #[cfg(target_os = "android")]
 mod platform {
+    use std::path::PathBuf;
+    use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+
+    use heimdall_engine::Engine;
+    use heimdall_host::{Kotlin, Phone, Session, Waiting};
     use jni::objects::{JClass, JObject, JString, JValue};
-    use jni::sys::jlong;
+    use jni::sys::{jint, jlong};
     use jni::{JNIEnv, JavaVM};
+    use serde::Deserialize;
+    use tokio::runtime::Runtime;
+    use tokio::sync::mpsc;
+
+    use super::Live;
 
     const CLASS: &str = "dev.hades.heimdall.bridge.NshBridge";
 
-    pub fn send(id: i64, command: &str, payload: &str) -> Result<(), String> {
+    // The same numbers are in `NshBridge.kt`.
+    #[allow(dead_code)] // What any other number also means.
+    const STOPPED: jint = 0;
+    const STARTED: jint = 1;
+    const PAUSED: jint = 2;
+    const RESUMED: jint = 3;
+
+    static WAITING: LazyLock<Arc<Waiting>> = LazyLock::new(Arc::default);
+    /// The states of the screen, until there is a session to take them.
+    static SCREEN: LazyLock<Screen> = LazyLock::new(|| {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        (sender, Mutex::new(Some(receiver)))
+    });
+
+    type Screen = (
+        mpsc::UnboundedSender<jint>,
+        Mutex<Option<mpsc::UnboundedReceiver<jint>>>,
+    );
+
+    /// What never changes while the app is installed.
+    #[derive(Deserialize)]
+    pub struct Java {
+        folder: PathBuf,
+        package: String,
+    }
+
+    impl Kotlin for Java {
+        fn private_folder(&self) -> PathBuf {
+            self.folder.clone()
+        }
+
+        fn package(&self) -> String {
+            self.package.clone()
+        }
+
+        fn send(&self, id: i64, command: &str, payload: &str) -> Result<(), String> {
+            with_bridge(|env, class, context| {
+                let command = env.new_string(command)?;
+                let payload = env.new_string(payload)?;
+                env.call_static_method(
+                    class,
+                    "call",
+                    "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)V",
+                    &[
+                        JValue::Object(context),
+                        JValue::Object(&command),
+                        JValue::Object(&payload),
+                        JValue::Long(id),
+                    ],
+                )?;
+                Ok(())
+            })
+        }
+    }
+
+    /// Outlives every screen, as the runtime is never dropped.
+    struct Process {
+        _runtime: Runtime,
+        live: Arc<Live>,
+    }
+
+    pub fn live() -> Result<&'static Arc<Live>, &'static str> {
+        static PROCESS: OnceLock<Result<Process, String>> = OnceLock::new();
+        let process = PROCESS.get_or_init(begin);
+        process.as_ref().map(|p| &p.live).map_err(String::as_str)
+    }
+
+    fn begin() -> Result<Process, String> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .map_err(|error| error.to_string())?;
+        let java: Java = serde_json::from_str(&start()?).map_err(|error| error.to_string())?;
+        let (sender, mut events) = mpsc::unbounded_channel();
+        let handle = runtime.handle().clone();
+        let engine = Engine::new(Phone::new(java, WAITING.clone(), handle.clone(), sender));
+        engine.start();
+        let live = Session::new(engine, handle);
+        runtime.spawn({
+            let live = live.clone();
+            async move {
+                while let Some(event) = events.recv().await {
+                    live.on_event(event);
+                }
+            }
+        });
+        let states = SCREEN
+            .1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(mut states) = states {
+            let live = live.clone();
+            runtime.spawn(async move {
+                while let Some(state) = states.recv().await {
+                    match state {
+                        STARTED => live.set_shown(true),
+                        // Kotlin starts by telling the last state only.
+                        RESUMED => {
+                            live.set_shown(true);
+                            live.set_on_screen(true);
+                        }
+                        PAUSED => live.set_on_screen(false),
+                        _ => {
+                            live.set_on_screen(false);
+                            live.set_shown(false);
+                        }
+                    }
+                }
+            });
+        }
+        Ok(Process {
+            _runtime: runtime,
+            live,
+        })
+    }
+
+    fn start() -> Result<String, String> {
+        with_bridge(|env, class, context| {
+            let answer = env
+                .call_static_method(
+                    class,
+                    "start",
+                    "(Landroid/content/Context;)Ljava/lang/String;",
+                    &[JValue::Object(context)],
+                )?
+                .l()?;
+            Ok(env.get_string(&JString::from(answer))?.into())
+        })
+    }
+
+    fn with_bridge<T>(
+        work: impl FnOnce(&mut JNIEnv<'_>, &JClass<'_>, &JObject<'_>) -> jni::errors::Result<T>,
+    ) -> Result<T, String> {
         let android = ndk_context::android_context();
         // SAFETY: Native Shell stored the VM of the process before any code of the app ran.
         let vm = unsafe { JavaVM::from_raw(android.vm().cast()) }.map_err(|e| e.to_string())?;
@@ -56,49 +204,28 @@ mod platform {
         // SAFETY: a global reference that Native Shell never deletes.
         let context = unsafe { JObject::from_raw(android.context().cast()) };
         // The engine thread never returns to Java, which would free these references.
-        let sent = env.with_local_frame(16, |env| call(env, &context, id, command, payload));
-        sent.map_err(|error| {
+        let done = env.with_local_frame(16, |env| {
+            // A thread made by Rust only finds the classes of the system by name.
+            let loader = env
+                .call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
+                .l()?;
+            let name = env.new_string(CLASS)?;
+            let class = env
+                .call_method(
+                    &loader,
+                    "loadClass",
+                    "(Ljava/lang/String;)Ljava/lang/Class;",
+                    &[JValue::Object(&name)],
+                )?
+                .l()?;
+            work(env, &JClass::from(class), &context)
+        });
+        done.map_err(|error: jni::errors::Error| {
             // With an exception pending, any other call would crash the app.
             env.exception_describe().ok();
             env.exception_clear().ok();
             error.to_string()
         })
-    }
-
-    fn call(
-        env: &mut JNIEnv<'_>,
-        context: &JObject<'_>,
-        id: i64,
-        command: &str,
-        payload: &str,
-    ) -> jni::errors::Result<()> {
-        // A thread made by Rust only finds the classes of the system by name.
-        let loader = env
-            .call_method(context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?
-            .l()?;
-        let name = env.new_string(CLASS)?;
-        let class = env
-            .call_method(
-                &loader,
-                "loadClass",
-                "(Ljava/lang/String;)Ljava/lang/Class;",
-                &[JValue::Object(&name)],
-            )?
-            .l()?;
-        let command = env.new_string(command)?;
-        let payload = env.new_string(payload)?;
-        env.call_static_method(
-            JClass::from(class),
-            "call",
-            "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;J)V",
-            &[
-                JValue::Object(context),
-                JValue::Object(&command),
-                JValue::Object(&payload),
-                JValue::Long(id),
-            ],
-        )?;
-        Ok(())
     }
 
     /// `NshBridge.answer`: exactly one of the two texts is not null.
@@ -117,9 +244,17 @@ mod platform {
             Some(error) => Err(error),
             None => Ok(read(&value).unwrap_or_default()),
         };
-        if let Some(sender) = super::waiting().remove(&id) {
-            // Whoever asked may have left the screen.
-            sender.send(answer).ok();
-        }
+        WAITING.answer(id, answer);
+    }
+
+    /// `NshBridge.screen`, in the main thread.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_hades_heimdall_bridge_NshBridge_screen(
+        _env: JNIEnv<'_>,
+        _class: JClass<'_>,
+        state: jint,
+    ) {
+        // The receiver only goes away with the process.
+        SCREEN.0.send(state).ok();
     }
 }

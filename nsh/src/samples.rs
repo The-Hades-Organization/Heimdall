@@ -4,16 +4,14 @@
 
 use heimdall_types::{
     Access, Comparison, Conflict, Copied, Details, Difficulty, Direction, FolderState, Game,
-    GameSaves, Glance, GlanceGame, GlanceList, GlanceSave, GlanceSide, GlanceTone, InstalledGame,
-    Obstacle, Peer, Plan, Report, Save, SaveKind, Season, Snapshot, Status, Verdict, Warning,
-    WorldMode,
+    GameSaves, InstalledGame, Obstacle, Peer, Plan, Report, Save, SaveKind, Season, Snapshot,
+    Status, Verdict, Warning, WorldMode,
 };
 use nsh_core::prelude::{ImageAsset, asset};
 
-use crate::ui::Reading;
+use heimdall_host::Reading;
 use heimdall_view::outlook::{CopyStep, Copying, Outlook, Phase};
 use heimdall_view::panel::Failure;
-use heimdall_view::text;
 
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;
@@ -77,7 +75,7 @@ pub fn reading(scene: Scene, now: u64) -> Reading {
         status: Some(status()),
         snapshot: Some(snapshot(now)),
         failure: None,
-        outlook: None,
+        ..Reading::default()
     };
     let every_save = |change: &dyn Fn(&mut GameSaves), reading: &mut Reading| {
         for game in reading.snapshot.iter_mut().flat_map(|s| &mut s.games) {
@@ -133,6 +131,8 @@ pub fn reading(scene: Scene, now: u64) -> Reading {
         let saves = reading.snapshot.iter().flat_map(|s| &s.games);
         let saves: Vec<Save> = saves.flat_map(|game| game.saves.clone()).collect();
         reading.outlook = Some(outlook(scene, &saves));
+    } else {
+        reading.is_unpaired = true;
     }
     reading
 }
@@ -368,40 +368,4 @@ fn outlook(scene: Scene, saves: &[Save]) -> Outlook {
         _ => {}
     }
     outlook
-}
-
-/// What the widgets and the tile show.
-pub fn glance(now: u64) -> Glance {
-    let games = Game::ALL.map(|game| GlanceGame {
-        game,
-        name: game.name().into(),
-        package: game.package().into(),
-        saves: snapshot(now)
-            .games
-            .iter()
-            .flat_map(|game| &game.saves)
-            .filter(|save| save.game == game)
-            .map(|save| GlanceSave {
-                id: save.id.clone(),
-                name: save.name.clone(),
-                kind: save.kind,
-                side: GlanceSide::Here,
-                here: save.details.as_ref().and_then(|d| text::progress(d, None)),
-                there: None,
-            })
-            .collect(),
-    });
-    Glance {
-        tone: GlanceTone::Action,
-        title: "3 saves para sincronizar".into(),
-        action: Some("Sincronizar".into()),
-        short: "3 para copiar".into(),
-        seen_at: now,
-        ..Glance::default()
-    }
-    .with_list(GlanceList::new(
-        Some("Outro celular".into()),
-        Some(now),
-        games.into(),
-    ))
 }

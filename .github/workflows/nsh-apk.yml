@@ -31,7 +31,7 @@ env:
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,7 +46,7 @@ jobs:
         with:
           shared-key: nsh-apk
           cache-on-failure: true
-          cache-directories: nsh/.nsh/rust
+          cache-directories: nsh/target
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -77,7 +77,8 @@ jobs:
           CARGO_PROFILE_RELEASE_LTO: "off"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
         run: |
-          cargo build --locked --release -p heimdall-privileged --target "$TARGET"
+          cargo build --locked --release -p heimdall-privileged --target "$TARGET" \
+            --features heimdall-core/prototype
           install -D "target/$TARGET/release/heimdall-privileged" \
             nsh/android/jniLibs/arm64-v8a/libheimdall_privileged.so
 
@@ -123,19 +124,36 @@ jobs:
         run: |
           grep -E ':extractNativeLibs\(0x[0-9a-f]+\)=true' out/manifest.txt
           grep -E ':allowBackup\(0x[0-9a-f]+\)=false' out/manifest.txt
-          for name in SyncTile SyncWidget SaveWidget CopyService PairingService ScanActivity ChoiceActivity ShortcutActivity; do
+          for name in SyncTile SyncWidget SaveWidget CopyService PairingService ScanActivity ChoiceActivity ShortcutActivity AskActivity ScreenWatch; do
             grep "\"dev.hades.heimdall.bridge.$name\"" out/manifest.txt
           done
           for name in xml/heimdall_widget layout/heimdall_widget drawable/heimdall_mark; do
             grep -m1 "$name" out/resources.txt
           done
           readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          # Kotlin calls this function in the library that has the interface.
+          # Kotlin calls these functions in the library that has the interface.
           unzip -p out/heimdall-nsh.apk lib/arm64-v8a/libnsh.so > "$RUNNER_TEMP/libnsh.so"
-          "$readelf" --dyn-syms --wide "$RUNNER_TEMP/libnsh.so" | grep NshBridge_answer
+          "$readelf" --dyn-syms --wide "$RUNNER_TEMP/libnsh.so" > "$RUNNER_TEMP/symbols"
+          for name in NshBridge_answer NshBridge_screen Native_isWorthwhile Native_prepare Native_stop; do
+            grep "Java_dev_hades_heimdall_bridge_$name" "$RUNNER_TEMP/symbols"
+          done
           # A library has no interpreter.
           unzip -p out/heimdall-nsh.apk lib/arm64-v8a/libheimdall_privileged.so > "$RUNNER_TEMP/program"
           "$readelf" --program-headers --wide "$RUNNER_TEMP/program" | grep -E '^ +INTERP '
+          # Today's app may be on the same phone: none of its folders is used here.
+          for file in program libnsh.so; do
+            grep -aqF Android/data/dev.hades.heimdall.nsh/files/ "$RUNNER_TEMP/$file"
+            for folder in Android/data/dev.hades.heimdall/ Documents/Heimdall/; do
+              if grep -aqF "$folder" "$RUNNER_TEMP/$file"; then
+                echo "$file has $folder"
+                exit 1
+              fi
+            done
+          done
+          grep -aqF Documents/Heimdall-NSH/ "$RUNNER_TEMP/program"
+          # Kotlin finds the commands by their names.
+          unzip -p out/heimdall-nsh.apk 'classes*.dex' > "$RUNNER_TEMP/dex"
+          grep -aqF awaitPairingCode "$RUNNER_TEMP/dex"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

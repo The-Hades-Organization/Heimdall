@@ -7,15 +7,17 @@ publish = false
 
 # Apart from the workspace of the app: the spike must not change its lock file.
 [workspace]
+members = ["host"]
 
 [features]
-default = ["samples"]
-# Made-up saves in every state of the screen, in place of those of the phone.
+# Made-up saves in every state of the screen, in place of those of the phone. For the
+# pictures: `nsh-screens.yml` turns it on.
 samples = []
 
 [dependencies]
-heimdall-adb = { path = "../crates/heimdall-adb" }
 heimdall-core = { path = "../crates/heimdall-core" }
+heimdall-engine = { path = "../crates/heimdall-engine" }
+heimdall-host = { path = "host" }
 heimdall-types = { path = "../crates/heimdall-types" }
 heimdall-view = { path = "../crates/heimdall-view" }
 libc = "0.2"
@@ -23,7 +25,7 @@ nsh-base = { version = "=0.11.1", default-features = false }
 nsh-core = "=0.11.1"
 serde = "1"
 serde_json = "1"
-tokio = { version = "1.55", features = ["sync"] }
+tokio = { version = "1.55", features = ["rt-multi-thread", "sync"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # The versions Native Shell uses: `ndk-context` holds what it stored there.

@@ -9,6 +9,7 @@ on:
       - nsh/App.test.tsx
       - nsh/assets/**
       - nsh/Cargo.*
+      - nsh/host/**
       - nsh/src/**
 
 permissions:
@@ -16,7 +17,8 @@ permissions:
 
 concurrency:
   group: nsh-screens
-  cancel-in-progress: true
+  # The next one starts from what this one built.
+  cancel-in-progress: false
 
 env:
   CARGO_INCREMENTAL: 0
@@ -59,6 +61,9 @@ jobs:
           opt-level = 0
           debug = false
           END
+
+      - name: Made-up saves
+        run: sed -i 's/^\[features\]$/&\ndefault = ["samples"]/' nsh/Cargo.toml
 
       - name: Development host
         working-directory: nsh

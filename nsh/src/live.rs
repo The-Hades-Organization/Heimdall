@@ -1,0 +1,84 @@
+//! The screen on the saves of this phone. The work goes on in the session of the process,
+//! which outlives the screen: here is only the way there and back.
+
+use heimdall_host::Note;
+use heimdall_view::outlook::Decision;
+use heimdall_view::panel::PanelAction;
+use nsh_core::platform::Lifecycle;
+use nsh_core::prelude::*;
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::theme::Palette;
+use crate::ui::Ui;
+use crate::{bridge, clock};
+
+impl Ui {
+    /// Shows what the session knows, now and at each change.
+    pub fn begin(self) {
+        let live = match bridge::live() {
+            Ok(live) => live,
+            Err(reason) => return self.notify(reason, false),
+        };
+        self.start(async move {
+            let mut readings = live.follow();
+            loop {
+                let reading = readings.borrow_and_update().clone();
+                self.now.set(clock::now());
+                self.reading.set(reading);
+                if readings.changed().await.is_err() {
+                    return;
+                }
+            }
+        });
+        self.start(async move {
+            let mut notes = live.notes();
+            loop {
+                match notes.recv().await {
+                    Ok(Note::Notice(text)) => self.notify(text, false),
+                    Ok(Note::Spoken(text)) => announce_for_accessibility(text),
+                    Err(RecvError::Lagged(_)) => {}
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        });
+        // The wallpaper may have changed while the app was away.
+        effect(move || {
+            if lifecycle() == Lifecycle::Background {
+                return;
+            }
+            self.now.set(clock::now());
+            self.start(async move {
+                if let Some(colors) = live.colors().await {
+                    self.theme.0.set(Palette::from(&colors));
+                }
+            });
+        });
+    }
+
+    pub fn keep_answer(self, save_id: String, decision: Decision) {
+        if let Ok(live) = bridge::live() {
+            live.decide(save_id, decision);
+        }
+    }
+
+    pub fn run(self, action: PanelAction) {
+        let live = match bridge::live() {
+            Ok(live) => live,
+            Err(reason) => return self.notify(reason, false),
+        };
+        match action {
+            PanelAction::Sync | PanelAction::SyncOthers(_) => live.sync(),
+            PanelAction::Search
+            | PanelAction::Verify
+            | PanelAction::Retry
+            | PanelAction::Refresh => live.reload(true),
+            PanelAction::CompareVersions | PanelAction::Decide => self.open_question(),
+            PanelAction::CloseGame(_)
+            | PanelAction::OpenDebugging
+            | PanelAction::HowToFix
+            | PanelAction::HowToConnect
+            | PanelAction::PairThisPhone
+            | PanelAction::Pair => self.has_no_screen_yet(),
+        }
+    }
+}

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What only the app drawn by Native Shell needs, on top of the manifest of the module. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- `taskAffinity` is that of the app, so it opens over the screen that asked. -->
+        <activity
+            android:name="dev.hades.heimdall.bridge.AskActivity"
+            android:exported="false"
+            android:theme="@style/HeimdallAsk" />
+
+        <!-- Has no data. Android creates it before the first activity, which has to be seen. -->
+        <provider
+            android:name="dev.hades.heimdall.bridge.ScreenWatch"
+            android:authorities="${applicationId}.screen"
+            android:exported="false" />
+    </application>
+</manifest>

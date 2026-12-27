@@ -1,0 +1,22 @@
+[package]
+name = "heimdall-host"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+# With boxes and backups of its own: this app and today's may be on the same phone.
+heimdall-core = { path = "../../crates/heimdall-core", features = ["prototype"] }
+heimdall-engine = { path = "../../crates/heimdall-engine" }
+heimdall-types = { path = "../../crates/heimdall-types" }
+heimdall-view = { path = "../../crates/heimdall-view" }
+serde = "1"
+serde_json = "1"
+tokio = { version = "1.55", features = ["macros", "rt-multi-thread", "sync", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1.55", features = ["test-util"] }
+
+[lints.rust]
+unsafe_code = "forbid"

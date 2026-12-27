@@ -21,7 +21,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_1_8
     }
 
-    // The Kotlin layer of the app as it is, without the class that talks to Tauri.
+    // The Kotlin layer of the app as it is. `app.tauri` here stands in for Tauri.
     sourceSets.getByName("main") {
         manifest.srcFile("$app/AndroidManifest.xml")
         res.srcDir("$app/res")
@@ -37,7 +37,8 @@ kotlin {
 }
 
 tasks.withType<KotlinCompile>().configureEach {
-    exclude("**/BridgePlugin.kt")
+    // The name of the library, which is another here.
+    exclude { it.name == "Library.kt" && it.file.path.contains("heimdall-bridge") }
 }
 
 dependencies {

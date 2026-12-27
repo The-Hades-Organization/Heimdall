@@ -1,41 +1,102 @@
 package dev.hades.heimdall.bridge
 
+import android.app.Activity
 import android.content.Context
 import android.util.Log
 import androidx.core.content.ContextCompat
+import app.tauri.annotation.Command
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
 import org.json.JSONObject
 
-/** What Rust calls in the app drawn by Native Shell, in place of `BridgePlugin`. */
-object NshBridge {
+/**
+ * Takes the calls of Rust to the commands of [BridgePlugin], the same that Tauri calls, and
+ * tells Rust what happens to the screen.
+ */
+internal object NshBridge {
+    // The same numbers are in `bridge.rs`.
+    const val STOPPED = 0
+    const val STARTED = 1
+    const val PAUSED = 2
+    const val RESUMED = 3
+
+    private const val NO_SCREEN = "O Heimdall precisa estar aberto na tela. Abra o app e repita."
+    private const val UNEXPLAINED =
+        "O Heimdall encontrou um erro inesperado. Feche o app, abra de novo e repita."
+
+    private val commands: Map<String, Method> = BridgePlugin::class.java.methods
+        .filter { it.isAnnotationPresent(Command::class.java) }
+        .associateBy { it.name }
+
+    /** Lives as long as the process, as with Tauri. Only for the main thread. */
+    private var plugin: BridgePlugin? = null
+
+    /** Rust takes the events from here on. */
+    @Volatile
+    private var isListening = false
+    private var last = STOPPED
+
     /** In Rust. Exactly one of the two texts is not null. */
     @JvmStatic
     external fun answer(id: Long, value: String?, error: String?)
 
+    /** In Rust. Must return at once. */
+    @JvmStatic
+    external fun screen(state: Int)
+
+    /** Called once by Rust, before any command. The answer has what never changes. */
+    @JvmStatic
+    fun start(context: Context): String {
+        onMain(context) {
+            isListening = true
+            screen(last)
+        }
+        return JSONObject()
+            .put("folder", context.applicationContext.dataDir.path)
+            .put("package", context.packageName)
+            .toString()
+    }
+
     /** From any thread. The command runs on the main one, as with Tauri. */
     @JvmStatic
-    fun call(context: Context, command: String, payload: String, id: Long) {
-        ContextCompat.getMainExecutor(context).execute {
-            try {
-                answer(id, run(context, command, payload), null)
-            } catch (e: Exception) {
-                Log.e(LOG_TAG, "$command failed", e)
-                answer(id, null, (e as? ReadableFailure)?.message ?: "Erro inesperado: $command")
-            }
+    fun call(context: Context, command: String, payload: String, id: Long) =
+        onMain(context) { run(command, payload) { value, error -> answer(id, value, error) } }
+
+    private fun onMain(context: Context, run: () -> Unit) =
+        ContextCompat.getMainExecutor(context).execute(run)
+
+    private fun run(command: String, payload: String, answer: (String?, String?) -> Unit) {
+        val plugin = plugin ?: return answer(null, NO_SCREEN)
+        try {
+            val method = requireNotNull(commands[command]) { "unknown command: $command" }
+            // `null` is a call without arguments.
+            val args = if (payload == "null") JSObject() else JSObject(payload)
+            method.invoke(plugin, Invoke(args, answer))
+        } catch (e: Exception) {
+            Log.e(LOG_TAG, "$command failed", (e as? InvocationTargetException)?.cause ?: e)
+            answer(null, UNEXPLAINED)
         }
     }
 
-    private fun run(context: Context, command: String, payload: String): String {
-        when (command) {
-            "colors" -> return SystemColors.read(context).toString()
-            "privilegedProgram" -> return JSONObject.quote(PrivilegedSide.program(context))
-            "showGlance" -> Surfaces.show(context, Glance(JSONObject(payload)))
-            "appVisible" -> {
-                Surfaces.onAppVisible(context)
-                return ShortcutActivity.takePress().toString()
-            }
-            "appLeft" -> Surfaces.onAppLeft(context)
-            else -> throw IllegalArgumentException("unknown command: $command")
-        }
-        return "null"
+    fun onCreated(activity: Activity) {
+        if (plugin == null) plugin = BridgePlugin(activity)
+    }
+
+    fun onResumed(activity: Activity) {
+        plugin?.onShown(activity)
+        onScreen(RESUMED)
+    }
+
+    fun onStopped(activity: Activity) {
+        plugin?.onHidden(activity)
+        // A new font size or theme recreates it at once: no one left.
+        if (!activity.isChangingConfigurations) onScreen(STOPPED)
+    }
+
+    fun onScreen(state: Int) {
+        last = state
+        if (isListening) screen(state)
     }
 }

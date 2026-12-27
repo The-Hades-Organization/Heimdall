@@ -1,21 +1,20 @@
 //! Main screen: the games, their saves and the status panel at the bottom.
 
-use heimdall_types::{Colors, Game, Save, SaveKind};
+use heimdall_types::{Game, Save, SaveKind};
 use heimdall_view::text;
 use nsh_base::{button, collapsible};
 use nsh_core::LiveRegion;
-use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 
 use crate::pieces::{
     Face, Look, badge, cookie, icon, icon_button, main_button, panel_colors, progress_bar,
-    question_dialog, snackbar, state_layer, text_button,
+    snackbar, state_layer, text_button,
 };
 use crate::theme::{
-    EASE_OUT, Palette, Theme, Type, is_large_text, is_wide, panel_motion, safe_bottom, words,
+    EASE_OUT, Theme, Type, is_large_text, is_wide, panel_motion, safe_bottom, words,
 };
 use crate::ui::Ui;
-use crate::{bridge, clock, sheets};
+use crate::{clock, sheets};
 use heimdall_view::icons::Icon;
 use heimdall_view::outlook::{BadgeTone, Mark};
 use heimdall_view::panel::{self, Group, Panel, PanelAction, Tone};
@@ -23,12 +22,7 @@ use heimdall_view::panel::{self, Group, Panel, PanelAction, Tone};
 pub fn home() -> impl IntoElement {
     let ui = Ui::new();
     let theme = ui.theme;
-    effect(move || {
-        let is_visible = lifecycle() != Lifecycle::Background;
-        spawn(async move {
-            follow_app(is_visible, ui).await;
-        });
-    });
+    ui.begin();
     let panel_height = signal(0.0_f32);
     view()
         .flex_1()
@@ -65,45 +59,23 @@ pub fn home() -> impl IntoElement {
             move || ui.notify("Restauração de Fazenda Cambucá desfeita", false),
         ))
         .child(sheets::details(ui))
-        .child(sheets::states(ui))
-        .child(sheets::pieces(ui))
-        .child(question_dialog(
-            theme,
-            ui.is_closing_asked,
-            move || closing_question(ui.open_game.get()),
-            move || (Icon::Stop, text::close_label(ui.open_game.get())),
-            move || ui.close_game(),
-        ))
+        .children(samples_only(ui))
 }
 
-fn closing_question(game: Game) -> (String, &'static str) {
-    (
-        format!("Fechar o {}?", game.name()),
-        "O que não foi salvo no jogo se perde.",
-    )
+#[cfg(not(feature = "samples"))]
+fn samples_only(_ui: Ui) -> [AnyElement; 0] {
+    []
 }
 
-/// The color of the wallpaper may have changed while the app was away.
-async fn follow_app(is_visible: bool, ui: Ui) {
-    if !is_visible {
-        if let Err(error) = bridge::call("appLeft", &()).await {
-            heimdall_core::log(&error);
-        }
-        return;
-    }
-    match bridge::call("appVisible", &()).await {
-        Ok(pressed) if pressed == "true" => ui.notify("Aberto pelo atalho", false),
-        Ok(_) => {}
-        Err(error) => heimdall_core::log(&error),
-    }
-    match bridge::call("colors", &()).await {
-        Ok(json) => {
-            if let Ok(colors) = serde_json::from_str::<Colors>(&json) {
-                ui.theme.0.set(Palette::from(&colors));
-            }
-        }
-        Err(error) => heimdall_core::log(&error),
-    }
+/// What is not yet part of the app.
+#[cfg(feature = "samples")]
+fn samples_only(ui: Ui) -> [AnyElement; 3] {
+    use crate::scenes;
+    [
+        scenes::states(ui).into_element(),
+        scenes::pieces(ui).into_element(),
+        scenes::closing(ui).into_element(),
+    ]
 }
 
 fn top_bar(ui: Ui) -> impl IntoElement {
@@ -115,7 +87,7 @@ fn top_bar(ui: Ui) -> impl IntoElement {
                 (Some(outlook), _) => Some(format!("Pareado com o {}", outlook.peer)),
                 (None, Some(snapshot)) => Some(text::read_label(
                     clock::moment(snapshot.taken_at),
-                    clock::moment(ui.now),
+                    clock::moment(ui.now.get()),
                 )),
                 (None, None) => None,
             }
@@ -151,9 +123,19 @@ fn top_bar(ui: Ui) -> impl IntoElement {
         .child(icon_button(theme, Icon::History, "Backups", move || {
             ui.notify("Os backups ainda não existem na nova interface", false);
         }))
-        .child(icon_button(theme, Icon::More, "Mais opções", move || {
-            ui.is_menu_open.set(true);
-        }))
+        .children(menu_button(ui))
+}
+
+/// The menu has nothing to offer yet.
+#[cfg(not(feature = "samples"))]
+fn menu_button(_ui: Ui) -> Option<AnyElement> {
+    None
+}
+
+#[cfg(feature = "samples")]
+fn menu_button(ui: Ui) -> Option<AnyElement> {
+    let open = move || ui.scenes.is_menu_open.set(true);
+    Some(icon_button(ui.theme, Icon::More, "Mais opções", open).into_element())
 }
 
 /// One game with its saves, which the person opens and closes. A summary stands for them
@@ -385,7 +367,7 @@ fn save_row(ui: Ui, save: ReadSignal<Save>) -> impl IntoElement {
             .unwrap_or_else(|| save.get());
         version.warning.is_none().then(|| {
             let saved = clock::moment(version.saved_at);
-            text::support(&version, saved, clock::moment(ui.now))
+            text::support(&version, saved, clock::moment(ui.now.get()))
         })
     });
     let warning = computed(move || {
@@ -519,6 +501,7 @@ fn status_panel(ui: Ui, height: Signal<f32>) -> impl IntoElement {
         }
     });
 
+    let is_busy = computed(move || ui.reading.with(|reading| reading.is_busy));
     // Looking again after everything went well, or just reading again, is optional.
     let look = move || {
         let is_optional = tone.get() == Tone::Neutral
@@ -586,6 +569,20 @@ fn status_panel(ui: Ui, height: Signal<f32>) -> impl IntoElement {
                 theme,
                 move || {
                     let action = primary.get().unwrap_or(PanelAction::Refresh);
+                    let reads = matches!(
+                        action,
+                        PanelAction::Refresh
+                            | PanelAction::Retry
+                            | PanelAction::Search
+                            | PanelAction::Verify
+                    );
+                    if reads && is_busy.get() {
+                        return Face {
+                            busy: true,
+                            disabled: true,
+                            ..Face::new(look(), action.icon(), "Lendo os saves")
+                        };
+                    }
                     Face::new(look(), action.icon(), action.label())
                 },
                 move || {
