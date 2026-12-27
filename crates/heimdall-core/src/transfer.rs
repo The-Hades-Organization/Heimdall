@@ -13,11 +13,20 @@ use crate::backup::processes::Processes;
 use crate::{backup, saves};
 
 /// Both are written by this process and by the app.
+#[cfg(not(feature = "prototype"))]
 pub const OUTBOX: &str = "/sdcard/Android/data/dev.hades.heimdall/files/outbox";
+#[cfg(feature = "prototype")]
+pub const OUTBOX: &str = "/sdcard/Android/data/dev.hades.heimdall.nsh/files/outbox";
+#[cfg(not(feature = "prototype"))]
 pub const INBOX: &str = "/sdcard/Android/data/dev.hades.heimdall/files/inbox";
+#[cfg(feature = "prototype")]
+pub const INBOX: &str = "/sdcard/Android/data/dev.hades.heimdall.nsh/files/inbox";
 /// Where saves copied ahead of time wait for the app to take them. Apart from the outbox,
 /// which each copy to be sent clears.
+#[cfg(not(feature = "prototype"))]
 pub const AHEAD: &str = "/sdcard/Android/data/dev.hades.heimdall/files/ahead";
+#[cfg(feature = "prototype")]
+pub const AHEAD: &str = "/sdcard/Android/data/dev.hades.heimdall.nsh/files/ahead";
 
 /// Never fails as a whole: what could not be read says so inside.
 pub fn catalog(root: &Path) -> Catalog {

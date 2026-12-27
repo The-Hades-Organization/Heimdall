@@ -14,10 +14,10 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONObject
 
-/** The library of the app, which Tauri loads too. None of this needs the interface. */
+/** The library of the app, which the interface loads too. None of this needs it. */
 internal object Native {
     init {
-        System.loadLibrary("heimdall_app_lib")
+        System.loadLibrary(LIBRARY)
     }
 
     /** Whether there is something to do. If not, deletes what earlier runs kept. */

@@ -28,7 +28,7 @@ use wire::MAX_REPLY_BYTES;
 const MAX_ID_BYTES: usize = 4 * 1024;
 
 /// Abstract socket held while a save is replaced or copied to be sent. See
-/// [`alone`].
+/// [`alone`]. The same in every Heimdall of the phone, as the saves are the same.
 const RESTORE_LOCK: &str = "dev.hades.heimdall.restore";
 
 /// Every request holds the lock for an instant at least, which is no reason to fail.

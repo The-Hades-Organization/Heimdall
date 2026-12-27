@@ -91,15 +91,21 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     }
 
     override fun onResume(activity: AppCompatActivity) {
+        if (activity !== currentActivity) handleBack(activity)
+        onShown(activity)
+    }
+
+    override fun onStop(activity: AppCompatActivity) = onHidden(activity)
+
+    internal fun onShown(activity: Activity) {
         if (activity !== currentActivity) {
             currentActivity = activity
-            handleBack(activity)
             applyScreenStaysOn()
         }
         Surfaces.onAppVisible(context)
     }
 
-    override fun onStop(activity: AppCompatActivity) {
+    internal fun onHidden(activity: Activity) {
         // The camera is still the app, and so is the activity about to be recreated.
         if (pendingScan == null && !activity.isChangingConfigurations) Surfaces.onAppLeft(context)
     }

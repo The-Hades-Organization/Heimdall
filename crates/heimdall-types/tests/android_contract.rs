@@ -35,6 +35,7 @@ const APP_CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
 const BACKUP: &str = include_str!("../../heimdall-core/src/backup.rs");
 const TRANSFER: &str = include_str!("../../heimdall-core/src/transfer.rs");
 const JOB: &str = kotlin!("Background.kt");
+const LIBRARY: &str = kotlin!("Library.kt");
 const WORK_AHEAD: &str = include_str!("../../heimdall-engine/src/background.rs");
 const APP_PACKAGE: &str = include_str!("../../../src-tauri/Cargo.toml");
 const SCAN: &str = kotlin!("ScanActivity.kt");
@@ -325,7 +326,8 @@ fn parcels_live_in_folders_the_app_creates() {
 fn the_job_finds_the_library_and_its_functions() {
     let library = "heimdall_app_lib";
     assert!(APP_PACKAGE.contains(&format!("name = \"{library}\"")));
-    assert!(JOB.contains(&format!("System.loadLibrary(\"{library}\")")));
+    assert!(JOB.contains("System.loadLibrary(LIBRARY)"));
+    assert!(LIBRARY.contains(&format!("const val LIBRARY = \"{library}\"")));
     for function in ["isWorthwhile", "prepare", "stop"] {
         assert!(JOB.contains(&format!("external fun {function}(")));
         let native = format!("fn Java_dev_hades_heimdall_bridge_Native_{function}(");

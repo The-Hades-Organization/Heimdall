@@ -31,10 +31,16 @@ use vault::Vault;
 
 /// Where the backups live on the phone, out of what uninstalling the app deletes.
 /// The person and other apps can change what is in it.
+#[cfg(not(feature = "prototype"))]
 pub const STORE: &str = "/sdcard/Documents/Heimdall/backups";
+#[cfg(feature = "prototype")]
+pub const STORE: &str = "/sdcard/Documents/Heimdall-NSH/backups";
 
 /// Where they lived until 0.3.
+#[cfg(not(feature = "prototype"))]
 pub const OLD_STORE: &str = "/sdcard/Android/data/dev.hades.heimdall/files/backups";
+#[cfg(feature = "prototype")]
+pub const OLD_STORE: &str = "/sdcard/Android/data/dev.hades.heimdall.nsh/files/backups";
 
 /// Copies kept per save; the oldest goes first.
 pub const KEPT_PER_SAVE: usize = 10;

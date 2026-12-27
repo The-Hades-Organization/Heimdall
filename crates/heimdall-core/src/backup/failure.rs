@@ -4,6 +4,8 @@ use std::io;
 
 use heimdall_types::Game;
 
+use super::STORE;
+
 #[derive(Debug)]
 pub enum Failure {
     /// Another call holds the store.
@@ -135,11 +137,11 @@ impl Failure {
             Self::Busy => "Já há um backup ou uma restauração em andamento. Espere terminar e \
                            tente de novo."
                 .into(),
-            Self::StoreUnavailable => {
-                "Não deu para abrir a pasta de backups, Documents/Heimdall/backups. Se houver um \
-                 arquivo com um desses nomes no lugar da pasta, mude o nome dele e tente de novo."
-                    .into()
-            }
+            Self::StoreUnavailable => format!(
+                "Não deu para abrir a pasta de backups, {}. Se houver um arquivo com um desses \
+                 nomes no lugar da pasta, mude o nome dele e tente de novo.",
+                STORE.trim_start_matches("/sdcard/")
+            ),
             Self::UnknownBackup => "Esse backup não existe mais ou está danificado. Nada foi \
                                     alterado. Atualize a lista e escolha outro."
                 .into(),
