@@ -427,3 +427,40 @@ async fn working_ahead_is_as_the_person_left_it() {
     session.set_works_ahead(on).await.unwrap();
     assert_eq!(session.works_ahead().await, Ok(on));
 }
+
+/// From the session to what Kotlin gets, with the real engine in between.
+#[tokio::test]
+async fn the_widgets_and_the_switches_reach_kotlin() {
+    let (phone, _, _events) = super::phone("keeper");
+    let folder = heimdall_engine::Host::private_folder(&phone).unwrap();
+    let calls = phone.kotlin().calls.clone();
+    let engine = heimdall_engine::Engine::new(phone);
+    let session = Session::new(engine, Handle::current());
+    assert!(folder.join("screen").is_dir());
+    assert!(session.works_ahead().await.unwrap().on);
+    let sends = Ahead {
+        on: true,
+        sends: true,
+        refused: false,
+    };
+    session.set_works_ahead(sends).await.unwrap();
+    // This Kotlin has no status to give, and the widgets say so.
+    session.set_shown(true);
+    let payload_of = |wanted: &str| {
+        let calls = calls.lock().unwrap();
+        let mut found = calls.iter().filter(|(_, command, _)| command == wanted);
+        found.next().map(|(_, _, payload)| payload.clone())
+    };
+    let glance = loop {
+        match payload_of("showGlance") {
+            Some(glance) => break glance,
+            None => sleep(Duration::from_millis(5)).await,
+        }
+    };
+    let glance: serde_json::Value = serde_json::from_str(&glance).unwrap();
+    assert_eq!(glance["glance"]["title"], heimdall_view::panel::NO_STATUS);
+    let switches: serde_json::Value =
+        serde_json::from_str(&payload_of("setWorksAhead").unwrap()).unwrap();
+    assert_eq!(switches, serde_json::json!({ "on": true, "sends": true }));
+    fs::remove_dir_all(folder).unwrap();
+}

@@ -24,7 +24,7 @@ use crate::{Kotlin, Phone, Reading, Session, Waiting, Work};
 struct FakeKotlin {
     folder: PathBuf,
     waiting: Arc<Waiting>,
-    calls: Mutex<Vec<(i64, String, String)>>,
+    calls: Arc<Mutex<Vec<(i64, String, String)>>>,
 }
 
 impl Kotlin for FakeKotlin {
@@ -46,6 +46,7 @@ impl Kotlin for FakeKotlin {
             "colors" => Ok("{}".into()),
             "scan" => Err("A câmera não abriu.".into()),
             "phone" => Ok(json!({ "name": "Galaxy", "addresses": [] }).to_string()),
+            "worksAhead" => Ok(json!({ "on": true, "sends": false, "refused": false }).to_string()),
             "takeShortcut" => Ok(json!({ "pressed": true }).to_string()),
             _ => Ok("null".into()),
         };
@@ -66,7 +67,7 @@ fn phone(name: &str) -> (Phone<FakeKotlin>, Arc<Waiting>, Events) {
     let kotlin = FakeKotlin {
         folder,
         waiting: waiting.clone(),
-        calls: Mutex::default(),
+        calls: Arc::default(),
     };
     let (sender, events) = mpsc::unbounded_channel();
     let phone = Phone::new(kotlin, waiting.clone(), Handle::current(), sender);
