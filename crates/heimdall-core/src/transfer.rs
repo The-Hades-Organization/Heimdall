@@ -80,6 +80,11 @@ fn explain(refusal: &Refusal) -> RestoreFailure {
 /// Whether the parcel `parcel_id` is a whole save, by the same checks that [`install`]
 /// makes first. Needs no access to the games. The error is for the person.
 pub fn check(inbox: &Path, save_id: &str, parcel_id: &str) -> Result<(), String> {
+    identify(inbox, save_id, parcel_id).map(|_| ())
+}
+
+/// The same check. Gives the fingerprint that the save will have once in place.
+pub fn identify(inbox: &Path, save_id: &str, parcel_id: &str) -> Result<String, String> {
     backup::check_parcel(inbox, save_id, parcel_id).map_err(|refusal| refusal.message_for_install())
 }
 

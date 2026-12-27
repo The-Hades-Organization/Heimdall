@@ -170,15 +170,18 @@ impl Vault<'_> {
 
 /// What [`Vault::install`] demands of a parcel, for whoever can still ask for another.
 /// Looks at nothing outside it.
-pub fn check(inbox: &Path, save_id: &str, parcel_id: &str) -> Result<()> {
+///
+/// Says which version it is, from the content itself.
+pub fn check(inbox: &Path, save_id: &str, parcel_id: &str) -> Result<String> {
     if !is_plain_name(parcel_id) {
         return Err(Refusal::MissingParcel);
     }
     let source = open_store(inbox)
         .and_then(|inbox| inbox.subfolder(parcel_id.as_bytes()))
         .map_err(missing_or_failed)?;
-    let (manifest, _) = read_whole(&source, save_id)?;
-    Ok(verify(&source, &manifest)?)
+    let (manifest, location) = read_whole(&source, save_id)?;
+    verify(&source, &manifest)?;
+    Ok(fingerprint::of(&location, &manifest.files)?)
 }
 
 /// Everything but whether the content is the one that the manifest describes.

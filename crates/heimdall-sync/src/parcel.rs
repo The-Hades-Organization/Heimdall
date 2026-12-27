@@ -82,7 +82,7 @@ impl Drop for Folder {
 
 /// A parcel of the outbox, as the privileged process left it, or one made ahead of time.
 pub struct Staged {
-    files: Vec<Stored>,
+    pub files: Vec<Stored>,
     /// One made ahead stays for the next time.
     folder: Option<Folder>,
 }
@@ -137,8 +137,8 @@ pub fn open_files(folder: &Path) -> io::Result<Vec<Stored>> {
 }
 
 impl Stored {
-    /// Only for what fits in [`MAX_WORKED`].
-    fn read(file: &fs::File, size: u64) -> io::Result<Vec<u8>> {
+    /// Only for what fits in memory.
+    pub fn read(file: &fs::File, size: u64) -> io::Result<Vec<u8>> {
         let mut content = vec![0; size as usize];
         file.read_exact_at(&mut content, 0)?;
         Ok(content)
@@ -548,6 +548,20 @@ impl Incoming {
 
     pub fn path(&self) -> &Path {
         &self.folder.0
+    }
+
+    /// Of what was in memory. The names are plain ones.
+    pub fn of(inbox: &Path, files: Vec<heimdall_cloud::File>) -> io::Result<Self> {
+        let incoming = Self::create(inbox, Vec::new()).map_err(io::Error::other)?;
+        for file in files {
+            if !is_plain_name(&file.name) {
+                return Err(io::ErrorKind::InvalidInput.into());
+            }
+            let mut copy = fs::File::create_new(incoming.path().join(&file.name))?;
+            io::Write::write_all(&mut copy, &file.content)?;
+            copy.set_permissions(fs::Permissions::from_mode(FILE_MODE))?;
+        }
+        Ok(incoming)
     }
 
     /// Of files already checked, for the privileged process to read.

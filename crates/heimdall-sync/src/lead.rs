@@ -438,15 +438,21 @@ impl<P: Phone> Meeting<P> {
             answer => return self.refusal(answer),
         };
         check_files(&files)?;
+        // The rest is what the person chose over the one here.
+        let synced = merge(&self.mine, &self.theirs);
+        let base = synced.get(&task.save_id).map(|record| &record.fingerprint);
+        let follows = expected.is_none() || base == expected.as_ref();
         let installed = match self.fetch(inner, task, expected.as_deref(), files).await? {
             Ok(incoming) => {
                 let install = Install {
-                    peer: self.peer.id.clone(),
+                    peer: Some(self.peer.id.clone()),
                     save_id: task.save_id.clone(),
                     expected,
                     record,
                     incoming,
                     is_common: true,
+                    follows,
+                    ancestors: Vec::new(),
                 };
                 let mut installed = inner.install(install, self.turn.clone()).await;
                 installed.failure = installed.failure.map(|message| messages::here(&message));

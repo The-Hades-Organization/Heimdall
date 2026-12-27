@@ -113,7 +113,7 @@ impl Phone {
     }
 
     fn check(&self, save_id: &str) -> Result<(), Refusal> {
-        super::super::parcel::check(&self.inbox(), save_id, NAME)
+        super::super::parcel::check(&self.inbox(), save_id, NAME).map(|_| ())
     }
 
     fn fingerprint(&self, save_id: &str) -> Option<String> {

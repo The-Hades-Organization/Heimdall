@@ -286,6 +286,12 @@ impl Phone for FakePhone {
         Ok(())
     }
 
+    async fn identify(&self, save_id: &str, parcel_id: &str) -> Result<String> {
+        self.check(save_id, parcel_id).await?;
+        let folder = parcel_folder(&self.inbox, parcel_id).unwrap();
+        Ok(fingerprint(&fs::read_to_string(folder.join("0")).unwrap()))
+    }
+
     async fn install(
         &self,
         save_id: &str,

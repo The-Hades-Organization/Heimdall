@@ -14,6 +14,7 @@ use crate::inner::{Inner, Install, lock};
 use crate::ledger::{Record, Records, merge, next_round};
 use crate::parcel::{Bases, Incoming, Unreceived, in_background};
 use crate::secure::{Connection, Fault, Wire};
+use crate::turns::LocalTurn;
 use crate::view::View;
 use crate::wire::{Answer, Delivery, check_delivery};
 use crate::{MAX_KEPT, Phone, Result, messages, plan};
@@ -273,6 +274,22 @@ impl<P: Phone> Inner<P> {
     /// Only a version that surely came after the one here is to be received; any other is
     /// a question. One that cannot be used now is here too, to be discarded.
     pub async fn arrivals(&self) -> Result<Vec<Arrival>> {
+        let mut arrivals = self.left_here().await?;
+        for fetched in self.fetched_arrivals().await? {
+            // Both ways brought the same.
+            let is_same = |arrival: &Arrival| {
+                arrival.fingerprint == fetched.fingerprint
+                    && arrival.comparison.save_id == fetched.comparison.save_id
+            };
+            if !arrivals.iter().any(is_same) {
+                arrivals.push(fetched);
+            }
+        }
+        Ok(arrivals)
+    }
+
+    /// Those of the paired phone.
+    async fn left_here(&self) -> Result<Vec<Arrival>> {
         let Some(peer) = self.paired().map(|paired| paired.peer().id) else {
             return Ok(Vec::new());
         };
@@ -317,7 +334,7 @@ impl<P: Phone> Inner<P> {
             });
         }
         for (save_id, fingerprint) in old {
-            self.drop_arrival(&save_id, &fingerprint)?;
+            self.drop_left(&save_id, &fingerprint)?;
         }
         Ok(arrivals)
     }
@@ -329,6 +346,11 @@ impl<P: Phone> Inner<P> {
 
     /// Forgets it, unless a newer one came in its place.
     pub fn drop_arrival(&self, save_id: &str, fingerprint: &str) -> Result<()> {
+        self.drop_fetched(save_id, fingerprint)?;
+        self.drop_left(save_id, fingerprint)
+    }
+
+    fn drop_left(&self, save_id: &str, fingerprint: &str) -> Result<()> {
         let _guard = lock(&self.waiting);
         let Some(peer) = self.paired().map(|paired| paired.peer().id) else {
             return Ok(());
@@ -342,12 +364,24 @@ impl<P: Phone> Inner<P> {
         Ok(())
     }
 
+    pub async fn take_turn(&self) -> Result<LocalTurn> {
+        let turn = timeout(self.limits.turn, async {
+            let turn = self.turns.ask().await;
+            turn.confirm().await;
+            turn
+        });
+        turn.await.map_err(|_| messages::BUSY.into())
+    }
+
     /// Puts it in place, as the person asked after seeing `arrival`. The version replaced
     /// becomes a backup, and anything that changed since is an error, as in any sync.
     pub async fn use_arrival(self: &Arc<Self>, arrival: &Arrival) -> Result<Copied> {
         let save_id = arrival.comparison.save_id.as_str();
         if matches!(arrival.comparison.verdict, Verdict::Blocked(_)) {
             return Err(messages::NOT_NOW.into());
+        }
+        if arrival.from.is_some() {
+            return self.use_fetched(arrival).await;
         }
         let peer = self.paired().ok_or(messages::NOT_PAIRED)?.peer().id;
         // Before the turn, so that no sync waits for whatever holds the list.
@@ -356,12 +390,7 @@ impl<P: Phone> Inner<P> {
             .remove(save_id)
             .filter(|left| left.fingerprint == arrival.fingerprint)
             .ok_or(messages::NO_LONGER_HERE)?;
-        let turn = timeout(self.limits.turn, async {
-            let turn = self.turns.ask().await;
-            turn.confirm().await;
-            turn
-        });
-        let turn = turn.await.map_err(|_| messages::BUSY)?;
+        let turn = self.take_turn().await?;
         let known = self.record_of(&peer, save_id)?;
         if !left.is_current(known.as_ref()) {
             // A sync decided about it in the meantime.
@@ -399,7 +428,9 @@ impl<P: Phone> Inner<P> {
             round: next_round(&mine, &theirs, save_id),
         };
         let install = Install {
-            peer,
+            peer: Some(peer),
+            follows: is_common,
+            ancestors: Vec::new(),
             save_id: save_id.into(),
             expected: arrival.expected.clone(),
             record,
@@ -409,7 +440,7 @@ impl<P: Phone> Inner<P> {
         // Checks everything again, and does not count on anyone waiting for it.
         let installed = self.install(install, turn).await;
         if installed.failure.is_none()
-            && let Err(message) = self.drop_arrival(save_id, &arrival.fingerprint)
+            && let Err(message) = self.drop_left(save_id, &arrival.fingerprint)
         {
             // The next look finds that it is already in place.
             eprintln!("arrived: used, but still listed: {message}");

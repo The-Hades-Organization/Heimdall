@@ -2,6 +2,7 @@
 //! replaced.
 
 mod arrivals;
+mod cloud;
 mod cuts;
 mod hostile;
 mod packing;

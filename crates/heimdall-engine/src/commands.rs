@@ -65,7 +65,24 @@ impl<H: Host> Engine<H> {
     pub async fn restore(self: &Arc<Self>, id: String) -> Result<Restored, RestoreFailure> {
         let engine = self.clone();
         let request = Request::Restore { backup_id: id };
-        parse_restored(self.own(async move { engine.ask(&request).await }).await)
+        let work = async move {
+            engine.before_restoring().await;
+            let answer = engine.ask(&request).await;
+            let reply = answer.as_ref().ok().and_then(|json| parse_reply(json));
+            // Or the program may still be at it.
+            let is_over = matches!(
+                reply,
+                Some(Reply::<Restored>::Ok(_) | Reply::Error(_) | Reply::GameOpen { .. })
+            ) || matches!(answer, Err(Failure::NotStarted(_)));
+            if is_over {
+                let engine = engine.clone();
+                let runtime = engine.host.runtime();
+                // The person does not wait for it.
+                runtime.spawn(async move { engine.after_restoring().await });
+            }
+            answer
+        };
+        parse_restored(self.own(work).await)
     }
 
     /// The person says that a save left in pieces is good.
