@@ -1,0 +1,34 @@
+name: nsh-screens
+
+on:
+  push:
+    branches: [app/native-shell]
+    paths: [.github/workflows/nsh-screens.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
+        with:
+          version: v0.11.1
+      - name: Look
+        working-directory: nsh
+        run: |
+          nproc; free -m; which clang mold ld.lld || true
+          timeout 100 nsh test App.test.tsx --target linux --headless &
+          sleep 70
+          ps -eo args | grep -E '[c]argo|[r]ustc --crate-name nsh' | cut -c1-1500 | head -20
+          for d in linux-host test rust-linux; do
+            echo "=== $d"; ls -Ra .nsh/rust/$d | head -30
+            cat .nsh/rust/$d/Cargo.toml || true; head -60 .nsh/rust/$d/src/*.rs || true
+          done
+          find / -name CACHEDIR.TAG -not -path '/proc/*' 2>/dev/null
+          nsh test --help | tail -40
