@@ -840,6 +840,35 @@ mod tests {
         assert_eq!(pending, [(Game::Stardew, false), (Game::Terraria, true)]);
     }
 
+    /// Half of another region may be inside it, whatever its map still says.
+    #[test]
+    fn a_region_that_nobody_touched_is_listed_once_it_is_in_pieces() {
+        let phone = TestPhone::new("region");
+        let folder = phone.1.saves.join(Game::Theotown.package());
+        let folder = folder.join("files/regions/default");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("region.json"), r#"{"id":"a","cities":{}}"#).unwrap();
+        let shown = || {
+            let games = read(&phone.1).games.into_iter();
+            let mut game = games.filter(|game| game.game == Game::Theotown);
+            let game = game.next().unwrap();
+            (
+                game.saves.len(),
+                game.untouched.len(),
+                game.interrupted_saves.len(),
+            )
+        };
+        assert_eq!(shown(), (0, 1, 0));
+        assert!(settled_catalog(&phone.1).untouched[0].fingerprint.is_some());
+        let journal = STUCK_RESTORE
+            .replace("terraria/Players/ada.plr", "theotown/regions/default")
+            .replace(r#"{"map":"a.map"}"#, r#"{"inside":"1_1.city"}"#)
+            .replace(r#""main""#, r#"{"inside":"2_1.city"}"#);
+        std::fs::write(phone.1.store.join(".pending-theotown"), journal).unwrap();
+        assert_eq!(shown(), (1, 0, 1));
+        assert_eq!(settled_catalog(&phone.1).untouched[0].fingerprint, None);
+    }
+
     #[test]
     fn old_backups_that_are_stuck_stop_everything_but_the_saves() {
         let mut phone = TestPhone::new("adopt");

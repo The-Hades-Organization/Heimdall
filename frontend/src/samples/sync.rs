@@ -271,7 +271,7 @@ fn older(save: &Save, age: u64) -> Save {
         }
         Some(Details::Character { played_ms, .. }) => *played_ms -= HOUR + 35 * MINUTE,
         Some(Details::World { times_saved, .. }) => *times_saved -= 6,
-        None => {}
+        Some(Details::Region { .. }) | None => {}
     }
     save
 }

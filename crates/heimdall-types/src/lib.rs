@@ -119,6 +119,51 @@ pub struct City {
     pub played: u64,
 }
 
+impl Details {
+    /// Whether this has less progress than `old`, as a save restored or made again with the
+    /// same name.
+    pub fn went_back(&self, old: &Self) -> bool {
+        use Details::{Character, Farm, Region, World};
+        match (self, old) {
+            (Farm { played_ms: new, .. }, Farm { played_ms: old, .. })
+            | (Character { played_ms: new, .. }, Character { played_ms: old, .. }) => new < old,
+            // Terraria keeps no play time of a world.
+            (
+                World {
+                    seed: new_seed,
+                    times_saved: new,
+                    ..
+                },
+                World {
+                    seed: old_seed,
+                    times_saved: old,
+                    ..
+                },
+            ) => new_seed != old_seed || new < old,
+            // One city ahead says nothing for another.
+            (
+                Region {
+                    region: new_region,
+                    cities: new,
+                },
+                Region {
+                    region: old_region,
+                    cities: old,
+                },
+            ) => {
+                let is_behind = |(file, old): (&String, &City)| {
+                    new.get(file).is_none_or(|new| {
+                        new.times_saved < old.times_saved || new.played < old.played
+                    })
+                };
+                new_region != old_region || old.iter().any(is_behind)
+            }
+            // The id settles the kind, so both are of the same.
+            _ => false,
+        }
+    }
+}
+
 /// Why the details are missing or cannot be trusted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
