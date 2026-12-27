@@ -154,6 +154,8 @@ jobs:
           "$build_tools/aapt2" dump badging out/heimdall.apk | tee -a out/verification.txt
           "$build_tools/aapt2" dump xmltree --file AndroidManifest.xml out/heimdall.apk > out/manifest.txt
           "$build_tools/aapt2" dump resources out/heimdall.apk > out/resources.txt
+          "$build_tools/aapt2" dump xmltree --file res/xml/nsh_data_extraction_rules.xml \
+            out/heimdall.apk > out/extraction.txt
           unzip -v out/heimdall.apk > out/contents.txt
           (cd out && sha256sum heimdall.apk | tee heimdall.apk.sha256)
           ls -l out
@@ -177,6 +179,10 @@ jobs:
         run: |
           grep -E ':extractNativeLibs\(0x[0-9a-f]+\)=true' out/manifest.txt
           grep -E ':allowBackup\(0x[0-9a-f]+\)=false' out/manifest.txt
+          # A copy of this phone would have its keys, and its name on Drive: nothing goes to
+          # another one. Nine places, for the cloud and for a transfer.
+          test "$(grep -c 'E: exclude ' out/extraction.txt)" -eq 18
+          test "$(grep -c 'E: include ' out/extraction.txt)" -eq 0
           for name in SyncTile SyncWidget SyncButtonWidget GameWidget GamesWidget SavesWidget SaveWidget AheadJob CopyService PairingService ScanActivity ChoiceActivity ShortcutActivity AskActivity ScreenWatch; do
             grep "\"dev.hades.heimdall.bridge.$name\"" out/manifest.txt
           done
