@@ -1,9 +1,15 @@
 {
-  "name": "Heimdall NSH",
-  "id": "dev.hades.heimdall.nsh",
-  "version": "0.0.1",
-  "build": 4,
-  "icon": "../src-tauri/icons/icon.png",
+  "name": "Heimdall",
+  "id": "dev.hades.heimdall",
+  "version": "2.0.0",
+  "build": 2000000,
+  "icon": {
+    "android": {
+      "foreground": "icon/foreground.png",
+      "background": "#17664e",
+      "monochrome": "icon/monochrome.png"
+    }
+  },
   "appearance": "system",
   "rust": ".",
   "root": "App",

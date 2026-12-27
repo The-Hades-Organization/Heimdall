@@ -1,11 +1,11 @@
 [package]
 name = "heimdall-nsh"
-version = "0.0.1"
+version = "2.0.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
-# Apart from the workspace of the app: the spike must not change its lock file.
+# Apart from the workspace of the app that Tauri draws, with its own lock file.
 [workspace]
 members = ["host"]
 
@@ -13,6 +13,9 @@ members = ["host"]
 # Made-up saves in every state of the screen, in place of those of the phone. For the
 # pictures: `nsh-screens.yml` turns it on.
 samples = []
+# An app of its own, beside Heimdall on the same phone. `prototype.sh` turns it on, with
+# the id that goes with it.
+prototype = ["heimdall-core/prototype", "heimdall-host/prototype"]
 
 [dependencies]
 heimdall-core = { path = "../crates/heimdall-core" }

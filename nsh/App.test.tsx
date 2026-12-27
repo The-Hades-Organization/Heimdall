@@ -155,7 +155,7 @@ for (const theme of THEMES) {
     const app = await start({ colorScheme: theme });
     await app.press("label:Backups");
     await app.waitFor("id:backups-title");
-    expect(app.texts().join(" ")).toContain("Documentos/Heimdall-NSH");
+    expect(app.texts().join(" ")).toContain("Documentos/Heimdall");
     await picture(app, `backups-${theme}.png`);
     await app.press("text:Fazenda Cambucá >> nth=0");
     await app.waitFor("text:Restaurar Fazenda Cambucá?");

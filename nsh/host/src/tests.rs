@@ -134,12 +134,20 @@ async fn the_engine_runs_on_this_host() {
     fs::remove_dir_all(folder).unwrap();
 }
 
-/// Both apps may be on the same phone.
+/// Heimdall finds what it kept until 1.5, and the prototype beside it touches none of it.
 #[test]
-fn nothing_of_this_app_is_where_the_other_one_keeps_its_own() {
+fn each_app_keeps_its_own_in_its_own_folders() {
     use heimdall_core::{backup, transfer};
     let config: serde_json::Value = serde_json::from_str(include_str!("../../nsh.json")).unwrap();
-    let id = config["id"].as_str().unwrap();
+    // `prototype.sh` may have changed the file already.
+    let id = config["id"].as_str().unwrap().trim_end_matches(".nsh");
+    assert_eq!(id, "dev.hades.heimdall");
+    let suffix = if cfg!(feature = "prototype") {
+        ".nsh"
+    } else {
+        ""
+    };
+    let id = format!("{id}{suffix}");
     let own = format!("/sdcard/Android/data/{id}/files/");
     for (path, name) in [
         (transfer::OUTBOX, "outbox"),
@@ -153,7 +161,6 @@ fn nothing_of_this_app_is_where_the_other_one_keeps_its_own() {
     // What the screen says is where they are.
     let store = format!("/sdcard/Documents/{}/backups", crate::BACKUPS_FOLDER);
     assert_eq!(backup::STORE, store);
-    assert_eq!(crate::BACKUPS_FOLDER, "Heimdall-NSH");
 }
 
 /// A wrong name here is only noticed by a phone.

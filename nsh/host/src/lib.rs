@@ -32,5 +32,9 @@ pub use session::{Cover, Keeper, Note, Session, Shelf, Work};
 pub use setup::Setup;
 pub use store::Closed;
 
-/// Where the backups of this app are, inside Documents. Today's app has its own.
-pub const BACKUPS_FOLDER: &str = "Heimdall-NSH";
+/// Where the backups are, inside Documents. The prototype has its own.
+pub const BACKUPS_FOLDER: &str = if cfg!(feature = "prototype") {
+    "Heimdall-NSH"
+} else {
+    "Heimdall"
+};

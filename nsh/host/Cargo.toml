@@ -1,13 +1,16 @@
 [package]
 name = "heimdall-host"
-version = "0.0.1"
+version = "2.0.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
+[features]
+# With boxes and backups of its own, for the app that may be beside Heimdall.
+prototype = ["heimdall-core/prototype"]
+
 [dependencies]
-# With boxes and backups of its own: this app and today's may be on the same phone.
-heimdall-core = { path = "../../crates/heimdall-core", features = ["prototype"] }
+heimdall-core = { path = "../../crates/heimdall-core" }
 heimdall-engine = { path = "../../crates/heimdall-engine" }
 heimdall-types = { path = "../../crates/heimdall-types" }
 heimdall-view = { path = "../../crates/heimdall-view" }
