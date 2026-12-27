@@ -9,7 +9,6 @@ use leptos::task::spawn_local;
 use crate::app::{App, Layer};
 use crate::bridge::shortcuts as bridge;
 use crate::icons::{Icon, draw};
-use crate::outlook::peer_name;
 use crate::sheet::SheetFrame;
 use crate::widgets::{self, Miniature, SETS, WidgetSet};
 use crate::{glance, panel, record, storage};
@@ -114,26 +113,17 @@ impl App {
         bridge::keep_list(untrack(|| self.list()))
     }
 
-    /// The saves of both phones, or only of this one while there is no other: without
-    /// them, every widget would look the same.
     fn list(self) -> GlanceList {
         let (peer, record) = (self.link.peer.get(), self.link.record.get());
-        let name = match (&peer, &record) {
-            (Some(peer), _) => Some(&*peer.name),
-            // Who the other phone is may not be known yet.
-            (None, Some(record)) => Some(record.peer_name()),
-            (None, None) => None,
-        };
-        let games = self.snapshot.with(|snapshot| {
-            let snapshot = snapshot.as_ref()?;
-            let decisions = self.link.decisions.get();
-            Some(record::games(record.as_ref(), snapshot, &decisions))
-        });
-        GlanceList::new(
-            name.map(peer_name),
-            record.as_ref().map(|record| record.compared_at),
-            games.unwrap_or_default(),
-        )
+        let decisions = self.link.decisions.get();
+        self.snapshot.with(|snapshot| {
+            record::list(
+                peer.as_ref(),
+                record.as_ref(),
+                snapshot.as_ref(),
+                &decisions,
+            )
+        })
     }
 
     /// `None` while the panel is about to change on its own.

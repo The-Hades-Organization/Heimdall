@@ -1,33 +1,13 @@
 //! A card that says what went wrong and offers the way out.
 
 use heimdall_types::Warning;
+use heimdall_view::problem::Problem;
 use leptos::prelude::*;
 
 use crate::app::App;
 use crate::icons::{Icon, draw};
-use crate::panel::{Failure, NO_STATUS, PanelAction};
+use crate::panel::PanelAction;
 use crate::text;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Problem {
-    pub title: &'static str,
-    pub reason: String,
-    pub action: PanelAction,
-}
-
-impl Problem {
-    /// Only when Android did not even answer the status check.
-    pub fn status(failure: &Failure) -> Option<Self> {
-        match failure {
-            Failure::Status(reason) => Some(Self {
-                title: NO_STATUS,
-                reason: reason.clone(),
-                action: PanelAction::Retry,
-            }),
-            Failure::Read(_) => None,
-        }
-    }
-}
 
 /// The mark of a save, or of a copy of one, that cannot be fully trusted.
 pub fn warning_badge(warning: Warning) -> impl IntoView {

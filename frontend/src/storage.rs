@@ -2,13 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use heimdall_types::{Details, Game, Snapshot};
+use heimdall_types::{Game, Snapshot};
 use leptos::prelude::window;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wasm_bindgen::JsValue;
 
-use crate::record::Record;
+use crate::record::{Record, snapshot_to_store};
 
 const SNAPSHOT: &str = "heimdall-snapshot";
 const RECORD: &str = "heimdall-comparison";
@@ -54,14 +54,7 @@ pub fn snapshot() -> Option<Snapshot> {
 }
 
 pub fn save_snapshot(snapshot: &Snapshot) {
-    let mut copy = snapshot.clone();
-    for save in copy.games.iter_mut().flat_map(|j| &mut j.saves) {
-        // The screen never shows the seed, so there is no need to keep it.
-        if let Some(Details::World { seed, .. }) = &mut save.details {
-            seed.clear();
-        }
-    }
-    write(SNAPSHOT, &copy);
+    write(SNAPSHOT, &snapshot_to_store(snapshot));
 }
 
 pub fn record() -> Option<Record> {

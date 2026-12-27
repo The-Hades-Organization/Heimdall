@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use heimdall_types::{Action, Backup, Backups, Game, Glance, SETUP_STEPS, Snapshot, Status};
+use heimdall_view::restore::{Errand, Request, Stage};
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
@@ -18,7 +19,7 @@ use crate::link::{COPY_CONTINUES, Link};
 use crate::outlook::{Outlook, Phase};
 use crate::pairing::{MenuPopup, Pairing, UnpairDialog};
 use crate::panel::{self, Failure, Panel, PanelAction};
-use crate::restore::{Errand, Request, RestoreDialog, Stage};
+use crate::restore::RestoreDialog;
 use crate::setup::{CodePairing, Setup};
 use crate::sheet::Sheets;
 use crate::shortcuts::Tap;
@@ -651,7 +652,11 @@ impl App {
             return;
         }
         self.restore_stage.set(Stage::Running);
-        if let Some(id) = self.save_of(&request.errand) {
+        let save_id = self.backups.with_untracked(|backups| {
+            let backups = backups.as_deref().unwrap_or_default();
+            request.save_id(backups).map(ToOwned::to_owned)
+        });
+        if let Some(id) = save_id {
             self.link.update_record(|record| record.touch(&id));
         }
         spawn_local(async move {
@@ -672,35 +677,10 @@ impl App {
         });
     }
 
-    /// The save that the dialog is about, unless the backup is not listed any more.
-    fn save_of(self, errand: &Errand) -> Option<String> {
-        match errand {
-            Errand::Accept(save_id) => Some(save_id.clone()),
-            Errand::Restore(backup_id) => self.backups.with_untracked(|backups| {
-                let mut backups = backups.iter().flatten();
-                let backup = backups.find(|backup| backup.id == *backup_id)?;
-                Some(backup.save.id.clone())
-            }),
-        }
-    }
-
     fn notify_restored(self, request: Request, replaced: Option<String>) {
-        let name = &request.save_name;
-        if matches!(request.errand, Errand::Accept(_)) {
-            self.notify(format!("Aviso de {name} resolvido"));
-            return;
-        }
-        if request.question.is_none() {
-            self.notify(format!("Restauração de {name} desfeita"));
-            return;
-        }
         self.show_notice(Notice {
-            text: format!("Backup de {name} restaurado"),
-            undo: replaced.map(|backup_id| Request {
-                errand: Errand::Restore(backup_id),
-                question: None,
-                ..request
-            }),
+            text: request.done(),
+            undo: request.undo(replaced),
         });
     }
 

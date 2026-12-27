@@ -3,13 +3,14 @@
 use std::time::Duration;
 
 use heimdall_types::{Action, SETUP_STEPS, Status};
+use heimdall_view::problem::Problem;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use crate::app::{App, Layer, Sheet};
 use crate::icons::{Icon, draw};
 use crate::panel::{self, AccessGap, PanelAction, Step, StepAction};
-use crate::problem::{Problem, ProblemCard};
+use crate::problem::ProblemCard;
 
 /// The opening step stays hidden, and refuses focus, until its transition starts.
 const STEP_VISIBLE: Duration = Duration::from_millis(60);

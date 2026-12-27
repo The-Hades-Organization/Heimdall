@@ -1,15 +1,13 @@
 //! What Heimdall may do with the app closed.
 
 use heimdall_types::Ahead;
+use heimdall_view::ahead::{Switch, TITLE, problem};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::arrivals::Caution;
 use crate::bridge::ahead as bridge;
 use crate::sheet::SheetFrame;
-
-const REFUSED: &str = "Nada está sendo preparado: o Android não deixou ligar a Depuração por \
-     Wi-Fi nesta rede. Ligue-a nas Opções do desenvolvedor e permita sempre nesta rede.";
 
 #[component]
 pub fn AheadSheet() -> impl IntoView {
@@ -29,18 +27,14 @@ pub fn AheadSheet() -> impl IntoView {
             }
         };
     });
-    let change = move |choose: fn(Ahead) -> Ahead| {
+    let change = move |switch: Switch| {
         let Some(before) = state
             .get_untracked()
             .filter(|_| !is_changing.get_untracked())
         else {
             return;
         };
-        let after = Ahead {
-            // It tries again from here.
-            refused: false,
-            ..choose(before)
-        };
+        let after = switch.press(before);
         is_changing.set(true);
         failure.set(None);
         spawn_local(async move {
@@ -56,45 +50,36 @@ pub fn AheadSheet() -> impl IntoView {
             };
         });
     };
-    let is = move |of: fn(Ahead) -> bool| state.get().is_some_and(of);
     let is_locked = Signal::derive(move || state.get().is_none() || is_changing.get());
+    let row = move |switch: Switch| {
+        view! {
+            <SwitchRow
+                name=switch.name()
+                support=switch.support()
+                is_on=Signal::derive(move || state.get().is_some_and(|ahead| switch.is_on(ahead)))
+                is_locked
+                on_press=move || change(switch)
+            />
+        }
+    };
     view! {
-        <SheetFrame name="Com o app fechado">
+        <SheetFrame name=TITLE>
             <div class="content">
-                <h2 class="headline-small">"Com o app fechado"</h2>
+                <h2 class="headline-small">{TITLE}</h2>
                 <ul class="kept shortcuts">
                     <li>
-                        <SwitchRow
-                            name="Deixar os saves prontos"
-                            support="No Wi-Fi, o Heimdall prepara os saves, sem enviar. Para isso, liga a Depuração por Wi-Fi e a deixa ligada."
-                            is_on=Signal::derive(move || is(|ahead| ahead.on))
-                            is_locked
-                            on_press=move || {
-                                change(|ahead| Ahead { on: !ahead.on, sends: false, ..ahead })
-                            }
-                        />
+                        {row(Switch::Prepares)}
                         <div role="status">
                             {move || {
-                                let is_stuck = is(|ahead| ahead.on && ahead.refused);
                                 failure
                                     .get()
-                                    .or_else(|| is_stuck.then(|| REFUSED.into()))
+                                    .or_else(|| problem(state.get()).map(Into::into))
                                     .map(|text| view! { <Caution tone="to-solve" text /> })
                             }}
                         </div>
                     </li>
-                    <Show when=move || is(|ahead| ahead.on)>
-                        <li>
-                            <SwitchRow
-                                name="Mandar para o outro celular"
-                                support="Tenta de vez em quando e só chega se o Heimdall estiver aberto lá na hora. Lá, nada é trocado sem um toque."
-                                is_on=Signal::derive(move || is(|ahead| ahead.sends))
-                                is_locked
-                                on_press=move || {
-                                    change(|ahead| Ahead { sends: !ahead.sends, ..ahead })
-                                }
-                            />
-                        </li>
+                    <Show when=move || Switch::shown(state.get()).contains(&Switch::Sends)>
+                        <li>{row(Switch::Sends)}</li>
                     </Show>
                 </ul>
             </div>

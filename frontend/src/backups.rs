@@ -1,7 +1,10 @@
 //! Backups screen: the copies kept on this phone, by game and by day.
 
-use heimdall_types::Status;
-use heimdall_view::backups::{Day, GameGroup, Row, current, groups, newest_of};
+use heimdall_view::backups::{
+    Day, EMPTY, GameGroup, Row, closing_note, current, empty_note, groups, left_behind_note,
+    newest_of, problem,
+};
+use heimdall_view::restore::Request;
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -11,49 +14,12 @@ use crate::clock;
 use crate::home::{BACKUPS_BUTTON, GameSection};
 use crate::icons::{Icon, draw};
 use crate::outlook::BadgeTone;
-use crate::panel::{self, Failure, PanelAction};
-use crate::problem::{Problem, ProblemCard, warning_badge};
-use crate::restore::{Errand, Request};
+use crate::problem::{ProblemCard, warning_badge};
 use crate::storage::GameList;
 use crate::text;
 
-fn problem(
-    status: Option<&Status>,
-    failure: Option<&Failure>,
-    backups_failure: Option<&str>,
-) -> Option<Problem> {
-    if let Some(problem) = failure.and_then(Problem::status) {
-        return Some(problem);
-    }
-    if let Some(gap) = status.and_then(panel::access_gap)
-        && let Some(action) = gap.action()
-    {
-        return Some(Problem {
-            title: gap.title(),
-            reason: gap.reason().into(),
-            action,
-        });
-    }
-    backups_failure.map(|reason| Problem {
-        title: "Não deu para ler os backups",
-        reason: reason.into(),
-        action: PanelAction::Retry,
-    })
-}
-
-fn left_behind_note(count: u32) -> Option<String> {
-    match count {
-        0 => None,
-        1 => Some(
-            "1 backup antigo não pôde ser lido. Se você desinstalar o app, ele será apagado."
-                .into(),
-        ),
-        _ => Some(format!(
-            "{count} backups antigos não puderam ser lidos. \
-             Se você desinstalar o app, eles serão apagados."
-        )),
-    }
-}
+/// Inside Documents, as the person sees it.
+const FOLDER: &str = "Heimdall";
 
 #[component]
 pub fn BackupsScreen(
@@ -150,16 +116,16 @@ pub fn BackupsScreen(
                 }}
                 <Show when=is_empty>
                     <div class="empty">
-                        <h2 class="title-medium">"Nenhum backup ainda"</h2>
+                        <h2 class="title-medium">{EMPTY}</h2>
                         <p class="body-medium">
-                            "Quando o Heimdall substituir um save, a versão antiga aparece aqui. Ela fica em Documentos/Heimdall, mesmo se você desinstalar o app."
+                            {empty_note(FOLDER)}
                         </p>
                     </div>
                 </Show>
                 <Show when=has_groups>
                     <Shelf list landing=target.with_value(|t| land(app, t.as_deref())) />
                     <p class="closing-note body-medium">
-                        "O Heimdall guarda uma cópia antes de substituir um save. Os 10 mais recentes de cada save ficam em Documentos/Heimdall, mesmo se você desinstalar o app."
+                        {closing_note(FOLDER)}
                     </p>
                 </Show>
             </div>
@@ -309,23 +275,18 @@ fn BackupRow(initial: Row, day: Memo<Day>, landing: StoredValue<Option<String>>)
         });
     }
     let ask = move |_| {
-        let now = clock::moment(app.now.get_untracked());
         let up_to_date = app.failure.with_untracked(Option::is_none);
         app.ask_restore(backup.with_value(|b| {
             let current = app
                 .snapshot
                 .with_untracked(|s| current(&b.save, s.as_ref(), up_to_date));
-            Request {
-                errand: Errand::Restore(b.id.clone()),
-                save_name: title.get_untracked(),
-                game: b.save.game,
-                question: Some(text::restore_question(
-                    b,
-                    clock::moment(b.created_at),
-                    now,
-                    current,
-                )),
-            }
+            Request::restore(
+                b,
+                title.get_untracked(),
+                current,
+                app.now.get_untracked(),
+                clock::moment,
+            )
         }));
     };
     view! {
@@ -347,33 +308,5 @@ fn BackupRow(initial: Row, day: Memo<Day>, landing: StoredValue<Option<String>>)
                 <span class="row-action label-large">{draw(Icon::Restore)} "Restaurar"</span>
             </button>
         </li>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use heimdall_types::Access;
-
-    use super::*;
-
-    #[test]
-    fn a_silent_phone_explains_more_than_the_failed_read() {
-        let status = |connected| Status {
-            access: Access {
-                paired: true,
-                connected,
-            },
-            developer_options: true,
-            wireless_debugging: Some(true),
-            on_wifi: true,
-            ..Status::default()
-        };
-        let action = |status, reason| problem(Some(&status), None, reason).map(|p| p.action);
-        assert_eq!(
-            action(status(false), Some("x")),
-            Some(PanelAction::PairThisPhone)
-        );
-        assert_eq!(action(status(true), Some("x")), Some(PanelAction::Retry));
-        assert_eq!(action(status(true), None), None);
     }
 }

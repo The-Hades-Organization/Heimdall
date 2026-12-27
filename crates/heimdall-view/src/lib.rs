@@ -5,11 +5,14 @@
 //! Tokio. Whoever draws gives the time, as a [`text::Moment`] in the time zone of the
 //! phone, and draws [`icons::Icon`] from its path.
 
+pub mod ahead;
 pub mod backups;
 pub mod compare;
 pub mod glance;
 pub mod icons;
 pub mod outlook;
 pub mod panel;
+pub mod problem;
 pub mod record;
+pub mod restore;
 pub mod text;

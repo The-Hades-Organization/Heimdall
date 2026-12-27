@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 
-use heimdall_types::{Backup, FolderState, Game, Save, Snapshot};
+use heimdall_types::{Backup, FolderState, Game, Save, Snapshot, Status};
 
+use crate::panel::{self, Failure, PanelAction};
+use crate::problem::Problem;
 use crate::text::{self, Current, Moment};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -160,6 +162,64 @@ pub fn current(save: &Save, snapshot: Option<&Snapshot>, up_to_date: bool) -> Cu
         Current::Gone
     } else {
         Current::Unknown
+    }
+}
+
+pub const EMPTY: &str = "Nenhum backup ainda";
+
+/// `folder` is the one inside Documents.
+pub fn empty_note(folder: &str) -> String {
+    format!(
+        "Quando o Heimdall substituir um save, a versão antiga aparece aqui. Ela fica em \
+         Documentos/{folder}, mesmo se você desinstalar o app."
+    )
+}
+
+pub fn closing_note(folder: &str) -> String {
+    format!(
+        "O Heimdall guarda uma cópia antes de substituir um save. Os 10 mais recentes de cada \
+         save ficam em Documentos/{folder}, mesmo se você desinstalar o app."
+    )
+}
+
+/// What keeps the list from being true, with the way out. Android not answering explains
+/// more than the list that failed.
+pub fn problem(
+    status: Option<&Status>,
+    failure: Option<&Failure>,
+    backups_failure: Option<&str>,
+) -> Option<Problem> {
+    if let Some(problem) = failure.and_then(Problem::status) {
+        return Some(problem);
+    }
+    if let Some(gap) = status.and_then(panel::access_gap)
+        && let Some(action) = gap.action()
+    {
+        return Some(Problem {
+            title: gap.title(),
+            reason: gap.reason().into(),
+            action,
+        });
+    }
+    backups_failure.map(|reason| Problem {
+        title: "Não deu para ler os backups",
+        reason: reason.into(),
+        action: PanelAction::Retry,
+    })
+}
+
+/// The copies of an earlier version that go away with the app.
+pub fn left_behind_note(count: u32) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some(
+            "1 backup antigo não pôde ser lido. Se você desinstalar o app, ele será apagado."
+                .into(),
+        ),
+        _ => Some(format!(
+            "{count} backups antigos não puderam ser lidos. \
+             Se você desinstalar o app, eles serão apagados."
+        )),
     }
 }
 
@@ -494,5 +554,26 @@ mod current_tests {
         assert_eq!(current(&missing, Some(&failed), true), Current::Unknown);
         assert_eq!(current(&missing, None, true), Current::Unknown);
         assert_eq!(current(&missing, Some(&present), false), Current::Present);
+    }
+
+    #[test]
+    fn a_silent_phone_explains_more_than_the_failed_read() {
+        let status = |connected| Status {
+            access: heimdall_types::Access {
+                paired: true,
+                connected,
+            },
+            developer_options: true,
+            wireless_debugging: Some(true),
+            on_wifi: true,
+            ..Status::default()
+        };
+        let action = |status, reason| problem(Some(&status), None, reason).map(|p| p.action);
+        assert_eq!(
+            action(status(false), Some("x")),
+            Some(PanelAction::PairThisPhone)
+        );
+        assert_eq!(action(status(true), Some("x")), Some(PanelAction::Retry));
+        assert_eq!(action(status(true), None), None);
     }
 }

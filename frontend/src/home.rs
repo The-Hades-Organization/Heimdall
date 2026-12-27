@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use heimdall_types::{Game, Save, SaveKind};
+use heimdall_view::restore::{ACCEPT, Request};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
@@ -13,7 +14,6 @@ use crate::icons::{Icon, draw};
 use crate::outlook::{BadgeTone, Mark};
 use crate::panel::{self, Group, Panel, PanelAction, Progress, Shape, Tone};
 use crate::problem::warning_badge;
-use crate::restore::{ACCEPT, Request};
 use crate::storage::GameList;
 use crate::{bridge, clock, text};
 

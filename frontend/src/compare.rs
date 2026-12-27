@@ -1,7 +1,8 @@
 //! What a save's sheet shows once both phones were compared.
 
 use heimdall_types::{Comparison, Direction, Save};
-use heimdall_view::compare::{compare_facts, equal_line, undo_question};
+use heimdall_view::compare::{compare_facts, equal_line};
+use heimdall_view::restore::Request;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -9,7 +10,6 @@ use crate::app::App;
 use crate::clock;
 use crate::icons::{Icon, draw};
 use crate::outlook::{Body, Decision, Story, direction_label, newest};
-use crate::restore::{Errand, Request};
 use crate::text;
 
 const HERE: &str = "Neste celular";
@@ -233,20 +233,11 @@ pub fn Decisions(
 pub fn UndoButton(backup_id: String, save: Save) -> impl IntoView {
     let app = expect_context::<App>();
     let ask = move |_| {
-        let now = clock::moment(app.now.get_untracked());
-        let backup = app.backups.with_untracked(|backups| {
-            backups
-                .iter()
-                .flatten()
-                .find(|b| b.id == backup_id)
-                .cloned()
-        });
-        app.ask_restore_from_sheet(Request {
-            question: Some(undo_question(backup.as_ref(), &save, now, clock::moment)),
-            errand: Errand::Restore(backup_id.clone()),
-            save_name: save.name.clone(),
-            game: save.game,
-        });
+        let now = app.now.get_untracked();
+        app.ask_restore_from_sheet(app.backups.with_untracked(|backups| {
+            let backups = backups.as_deref().unwrap_or_default();
+            Request::undo_copy(&backup_id, &save, backups, now, clock::moment)
+        }));
     };
     view! {
         <button class="button title-medium pressable tonal" on:click=ask>

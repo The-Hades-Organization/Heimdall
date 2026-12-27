@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use heimdall_types::{
-    Comparison, Copied, Details, Direction, Game, GameSaves, GlanceGame, GlanceSave, GlanceSide,
-    Plan, Report, Save, Snapshot, Verdict,
+    Comparison, Copied, Details, Direction, Game, GameSaves, GlanceGame, GlanceList, GlanceSave,
+    GlanceSide, Peer, Plan, Report, Save, Snapshot, Verdict,
 };
 use serde::{Deserialize, Serialize};
 
-use crate::outlook::{Decision, Queue, any_version};
+use crate::outlook::{Decision, Queue, any_version, peer_name};
 use crate::text;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -233,9 +233,41 @@ pub fn games(
     snapshot.games.iter().map(entry).collect()
 }
 
+/// The saves of both phones, or only of this one while there is no other: without them,
+/// every widget would look the same.
+pub fn list(
+    peer: Option<&Peer>,
+    record: Option<&Record>,
+    snapshot: Option<&Snapshot>,
+    decisions: &BTreeMap<String, Decision>,
+) -> GlanceList {
+    let name = match (peer, record) {
+        (Some(peer), _) => Some(&*peer.name),
+        // Who the other phone is may not be known yet.
+        (None, Some(record)) => Some(record.peer_name()),
+        (None, None) => None,
+    };
+    GlanceList::new(
+        name.map(peer_name),
+        record.map(|record| record.compared_at),
+        snapshot.map_or_else(Vec::new, |now| games(record, now, decisions)),
+    )
+}
+
+/// What to keep of the last read: the screens never show a seed.
+pub fn snapshot_to_store(snapshot: &Snapshot) -> Snapshot {
+    let mut copy = snapshot.clone();
+    for save in copy.games.iter_mut().flat_map(|game| &mut game.saves) {
+        if let Some(Details::World { seed, .. }) = &mut save.details {
+            seed.clear();
+        }
+    }
+    copy
+}
+
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{Conflict, FolderState, GlanceList, Obstacle, Peer, SaveKind, Warning};
+    use heimdall_types::{Conflict, FolderState, Obstacle, SaveKind, Warning};
 
     use super::*;
 
