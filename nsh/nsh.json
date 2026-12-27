@@ -9,7 +9,7 @@
   "root": "App",
   "android": {
     "minSdk": 30,
-    "targetSdk": 36,
+    "targetSdk": 37,
     "allowBackup": false,
     "extractNativeLibs": true
   }
