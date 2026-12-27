@@ -6,13 +6,17 @@
 //! phone, and draws [`icons::Icon`] from its path.
 
 pub mod ahead;
+pub mod arrivals;
 pub mod backups;
+pub mod closing;
 pub mod compare;
 pub mod glance;
 pub mod icons;
 pub mod outlook;
+pub mod pairing;
 pub mod panel;
 pub mod problem;
 pub mod record;
 pub mod restore;
+pub mod setup;
 pub mod text;

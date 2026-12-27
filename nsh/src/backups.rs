@@ -15,21 +15,16 @@ use nsh_base::button;
 use nsh_core::prelude::*;
 use nsh_core::{LiveRegion, RevealOptions, ScrollAlignment};
 
-use crate::clock;
+use crate::cards::Label;
 use crate::home::section;
 use crate::keeping::index;
-use crate::pieces::{badge, icon, icon_button, spinner, state_layer};
+use crate::pieces::{badge, icon, icon_button, state_layer};
 use crate::theme::{Theme, Type, is_large_text, safe_bottom, words};
 use crate::ui::Ui;
+use crate::{cards, clock};
 
 pub fn screen(ui: Ui) -> impl IntoElement {
-    when(ui.keeping.are_backups_open, move || {
-        on_back_press(move || {
-            ui.keeping.are_backups_open.set(false);
-            true
-        });
-        content(ui)
-    })
+    when(ui.keeping.are_backups_open, move || content(ui))
 }
 
 fn content(ui: Ui) -> impl IntoElement {
@@ -325,52 +320,17 @@ fn failure_note(theme: Theme, note: String) -> impl IntoElement {
 
 /// What went wrong, with the way out.
 fn problem_card(ui: Ui, problem: Problem) -> impl IntoElement {
-    let theme = ui.theme;
-    let ink = theme.color(|p| p.on_tertiary_container);
     let Problem {
         title,
         reason,
         action,
     } = problem;
-    let is_retrying = computed(move || {
+    let is_retrying = move || {
         let is_busy = ui.reading.with(|r| r.is_busy || r.shelf.is_busy);
         action == PanelAction::Retry && is_busy
-    });
-    view()
-        .mb(px(16.0))
-        .px(px(16.0))
-        .pt(px(16.0))
-        .pb(px(8.0))
-        .rounded(px(24.0))
-        .bg(theme.color(|p| p.tertiary_container))
-        .child(words(title, Type::TitleMedium, ink))
-        .child(words(reason, Type::BodyMedium, ink).mt(px(4.0)))
-        .child(
-            button()
-                .disabled(is_retrying)
-                .on_press(move || ui.run(action))
-                .group()
-                .self_start()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .min_h(px(48.0))
-                .mt(px(4.0))
-                .ml(px(-12.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .overflow_hidden()
-                .rounded(px(24.0))
-                .child(state_layer(ink))
-                .child(dynamic(move || {
-                    if is_retrying.get() {
-                        spinner(20.0, ink)
-                    } else {
-                        icon(action.icon(), 20.0, ink)
-                    }
-                }))
-                .child(words(action.label(), Type::TitleMedium, ink).flex_shrink(1.0)),
-        )
+    };
+    let label = move || Label::new(action.icon(), action.label(), is_retrying());
+    cards::problem_card(ui.theme, title, reason, label, move || ui.run(action)).mb(px(16.0))
 }
 
 fn skeleton(theme: Theme) -> impl IntoElement {

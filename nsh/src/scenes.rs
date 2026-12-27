@@ -3,18 +3,16 @@
 
 use std::time::Duration;
 
-use heimdall_types::{Copied, Direction, Game, Report, Verdict};
+use heimdall_types::{Copied, Report, Verdict};
 use heimdall_view::icons::Icon;
 use heimdall_view::outlook::{CopyStep, Decision, Phase};
 use heimdall_view::panel::PanelAction;
-use heimdall_view::text;
 use nsh_base::button;
 use nsh_core::prelude::*;
 
 use crate::keeping_samples::KeptScene;
 use crate::pieces::{
-    Face, Look, bottom_sheet, main_button, question_dialog, state_layer, step_progress, switch_row,
-    text_button,
+    Face, Look, bottom_sheet, main_button, state_layer, step_progress, switch_row, text_button,
 };
 use crate::samples::{self, Scene};
 use crate::theme::{Type, words};
@@ -27,8 +25,6 @@ const COPY_TICK: Duration = Duration::from_millis(250);
 pub struct Scenes {
     pub is_menu_open: Signal<bool>,
     are_pieces_open: Signal<bool>,
-    open_game: Signal<Game>,
-    is_closing_asked: Signal<bool>,
     /// Ends what the state before this one was still doing.
     turn: Stored<u64>,
 }
@@ -38,8 +34,6 @@ impl Scenes {
         Self {
             is_menu_open: signal(false),
             are_pieces_open: signal(false),
-            open_game: signal(Game::Terraria),
-            is_closing_asked: signal(false),
             turn: stored(0),
         }
     }
@@ -84,15 +78,12 @@ impl Ui {
             PanelAction::Search | PanelAction::Verify | PanelAction::Retry => self.search(),
             PanelAction::Refresh => self.notify("A lista de exemplo já está atualizada", false),
             PanelAction::CompareVersions | PanelAction::Decide => self.open_question(),
-            PanelAction::CloseGame(game) => {
-                self.scenes.open_game.set(game);
-                self.scenes.is_closing_asked.set(true);
-            }
-            PanelAction::OpenDebugging
+            PanelAction::CloseGame(_)
+            | PanelAction::OpenDebugging
             | PanelAction::HowToFix
             | PanelAction::HowToConnect
             | PanelAction::PairThisPhone
-            | PanelAction::Pair => self.has_no_screen_yet(),
+            | PanelAction::Pair => self.go_to(action),
         }
     }
 
@@ -287,23 +278,5 @@ pub fn pieces(ui: Ui) -> impl IntoElement {
                 ))
         },
         || None::<View>,
-    )
-}
-
-pub fn closing(ui: Ui) -> impl IntoElement {
-    let game = ui.scenes.open_game;
-    question_dialog(
-        ui.theme,
-        ui.scenes.is_closing_asked,
-        move || closing_question(game.get()),
-        move || (Icon::Stop, text::close_label(game.get())),
-        move || ui.notify(format!("{} fechado", game.get_untracked().name()), false),
-    )
-}
-
-fn closing_question(game: Game) -> (String, &'static str) {
-    (
-        format!("Fechar o {}?", game.name()),
-        "O que não foi salvo no jogo se perde.",
     )
 }

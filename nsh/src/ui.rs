@@ -8,6 +8,7 @@ use heimdall_types::Direction;
 use nsh_core::prelude::*;
 
 use crate::clock;
+use crate::help::HelpSheet;
 use crate::keeping::Keeping;
 use crate::pieces::Notice;
 use crate::theme::{Palette, Theme};
@@ -30,8 +31,13 @@ pub struct Ui {
     pub opened: Signal<Option<String>>,
     pub is_sheet_open: Signal<bool>,
     pub picked: Signal<Option<Direction>>,
+    pub is_menu_open: Signal<bool>,
+    pub help: HelpSheet,
     #[cfg(feature = "samples")]
     pub scenes: crate::scenes::Scenes,
+    /// Whether the list of the other made-up screens shows.
+    #[cfg(feature = "samples")]
+    pub stages: Signal<bool>,
     pub notice: Signal<Option<Notice>>,
     pub keeping: Keeping,
     /// The whole app: what a button starts must outlive the button.
@@ -50,8 +56,12 @@ impl Ui {
             opened: signal(None),
             is_sheet_open: signal(false),
             picked: signal(None),
+            is_menu_open: signal(false),
+            help: HelpSheet::new(),
             #[cfg(feature = "samples")]
             scenes: crate::scenes::Scenes::new(),
+            #[cfg(feature = "samples")]
+            stages: signal(false),
             notice: signal(None),
             keeping: Keeping::new(),
             owner: Owner::current(),
@@ -113,9 +123,5 @@ impl Ui {
         if let Some(id) = question {
             self.open_save(id);
         }
-    }
-
-    pub fn has_no_screen_yet(self) {
-        self.notify("Esta parte ainda não existe na nova interface", false);
     }
 }

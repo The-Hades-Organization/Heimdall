@@ -5,17 +5,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use heimdall_types::{Backup, Backups, RestoreFailure};
+use heimdall_view::outlook::WAIT_FOR_COPY;
 use heimdall_view::restore::{Errand, Request, Stage};
 use tokio::time::timeout;
 
 use super::outside::Cover;
-use super::{ANSWER, Note, Session, State, Work, within};
+use super::{ANSWER, Note, Session, Work, within};
 
 /// Longer than the limits of the engine, whose own message says more.
 const RESTORE: Duration = Duration::from_secs(600);
 const UNKNOWN: &str = "O Heimdall ficou sem resposta e não sabe se terminou. Confira o save na \
      lista antes de abrir o jogo.";
-pub const WAIT_FOR_COPY: &str = "Espere a cópia terminar.";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shelf {
@@ -91,12 +91,6 @@ impl Shelf {
     }
 }
 
-impl State {
-    fn can_ask(&self) -> bool {
-        !self.is_copying()
-    }
-}
-
 impl<W: Work> Session<W> {
     /// Part of the read with this number, and only shown while it is the last.
     pub(super) async fn read_backups(self: Arc<Self>, request: u32, by_user: bool) {
@@ -115,35 +109,44 @@ impl<W: Work> Session<W> {
     }
 
     /// Opens the dialog, which has to be answered. A copy uses the same saves.
-    pub fn ask(&self, request: Request) {
-        let can_ask = self.change(|state| {
-            let can_ask = state.can_ask();
-            if can_ask {
-                state.shelf.ask(request);
-            }
-            can_ask
-        });
-        if !can_ask {
-            self.notify(WAIT_FOR_COPY);
+    pub fn ask_restore(&self, request: Request) {
+        if !self.is_blocked_by_copy() {
+            self.change(|state| state.shelf.ask(request));
         }
     }
 
-    pub fn dismiss(&self) {
+    pub fn dismiss_restore(&self) {
         self.change(|state| state.shelf.dismiss());
     }
 
+    /// The restore found the game open. Closing it is a question of its own, which takes
+    /// the place of this one.
+    pub fn close_game_of_restore(&self) {
+        let game = self.change(|state| {
+            let (_, stage) = state.shelf.dialog.as_ref()?;
+            let game = stage.open_game()?;
+            state.shelf.dismiss();
+            Some(game)
+        });
+        if let Some(game) = game {
+            self.ask_close_game(game);
+        }
+    }
+
     /// The tap on what offers to undo is already the answer.
-    pub fn undo(self: &Arc<Self>, request: Request) {
-        let has_opened = self.change(|state| state.can_ask() && state.shelf.ask(request));
-        if has_opened {
-            self.confirm();
+    pub fn undo_restore(self: &Arc<Self>, request: Request) {
+        if !self.is_blocked_by_copy() && self.change(|state| state.shelf.ask(request)) {
+            self.confirm_restore();
         }
     }
 
     /// The person said yes.
-    pub fn confirm(self: &Arc<Self>) {
+    pub fn confirm_restore(self: &Arc<Self>) {
         let begun = self.change(|state| {
-            if !state.can_ask() {
+            if state.shelf.is_running() {
+                return Ok(None);
+            }
+            if state.is_moving_saves() {
                 return Err(());
             }
             let Some(request) = state.shelf.confirm() else {

@@ -5,17 +5,29 @@
 //!   answers.
 //! - [`Session`] is what goes on behind the main screen: it reads, compares and copies in
 //!   the runtime of the process, so a copy does not depend on a screen being there.
+//! - [`Screens`] is what is open over it, or in its place. Each one has its own file.
 
+mod arrivals;
+mod closing;
+mod pairing;
 mod phone;
 mod reading;
+mod screens;
 mod session;
+mod setup;
 mod store;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_screens;
 
+pub use arrivals::Arrivals;
+pub use pairing::{Code, Pairing};
 pub use phone::{Kotlin, Phone, Waiting};
 pub use reading::Reading;
+pub use screens::{ScreenWork, Screens};
 pub use session::{Cover, Keeper, Note, Session, Shelf, Work};
+pub use setup::Setup;
 pub use store::Closed;
 
 /// Where the backups of this app are, inside Documents. Today's app has its own.

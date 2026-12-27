@@ -1,8 +1,9 @@
 //! Modal sheets: a save's details, with the comparison if there is one, and the help texts.
 
-use heimdall_types::{Comparison, SETUP_STEPS, Save};
+use heimdall_types::{Comparison, Save};
 use heimdall_view::backups::find_save;
 use heimdall_view::compare::file_note;
+use heimdall_view::setup::{CHECK_STEPS, HOW_TO, HOW_TO_FIX};
 use leptos::html;
 use leptos::prelude::*;
 
@@ -277,32 +278,18 @@ fn fact_sheet(save: &Save, now: u64) -> impl IntoView + use<> {
     }
 }
 
-const STEPS: [(&str, &str); SETUP_STEPS] = [
-    (
-        "Ativar as Opções do desenvolvedor",
-        "Fica em Configurações, Sobre o telefone, Informações do software. Toque 7 vezes em Número de compilação.",
-    ),
-    (
-        "Ligar a Depuração por Wi-Fi",
-        "Fica nas Opções do desenvolvedor. O Android desliga quando o celular reinicia ou sai do Wi-Fi. Depois de pareado, o Heimdall liga de novo sozinho quando precisa.",
-    ),
-    (
-        "Parear com código",
-        "Toque em Parear no Heimdall. Depois, na Depuração por Wi-Fi, toque na opção de parear com código. A janela do código fecha se você sair dela, então abra as notificações por cima e digite o código na do Heimdall.",
-    ),
-];
-
 #[component]
 fn HowTo() -> impl IntoView {
     view! {
-        <SheetFrame name="Como fazer">
+        <SheetFrame name=HOW_TO.title>
             <div class="content">
-                <h2 class="headline-small">"Como fazer"</h2>
+                <h2 class="headline-small">{HOW_TO.title}</h2>
                 <p class="body-medium">
-                    "O Android não deixa um app ver a pasta de outro. A Depuração por Wi-Fi abre essa porta, sem outro app. Faça isto uma vez em cada celular."
+                    {HOW_TO.why}
                 </p>
                 <ol class="how-to">
-                    {STEPS
+                    {HOW_TO
+                        .steps
                         .map(|(title, explanation)| {
                             view! {
                                 <li>
@@ -323,16 +310,17 @@ fn HowToFix() -> impl IntoView {
     let app = expect_context::<App>();
     let action = panel::PanelAction::OpenDebugging;
     view! {
-        <SheetFrame name="Ligar a Depuração por Wi-Fi">
+        <SheetFrame name=HOW_TO_FIX.title>
             <div class="content">
-                <h2 class="headline-small">"Ligar a Depuração por Wi-Fi"</h2>
+                <h2 class="headline-small">{HOW_TO_FIX.title}</h2>
                 <ol class="how-to">
-                    <li class="body-large">"Abra a Depuração por Wi-Fi e ligue a chave."</li>
-                    <li class="body-large">"Se o Android perguntar, permita nesta rede."</li>
-                    <li class="body-large">"Volte ao Heimdall."</li>
+                    {HOW_TO_FIX
+                        .steps
+                        .map(|step| view! { <li class="body-large">{step}</li> })
+                        .collect_view()}
                 </ol>
                 <p class="body-medium">
-                    "O pareamento continua valendo. O Android desliga esse ajuste quando o celular reinicia ou sai do Wi-Fi. O Heimdall tenta ligar sozinho, mas nem sempre o Android deixa."
+                    {HOW_TO_FIX.why}
                 </p>
             </div>
             <div class="footer">
@@ -348,7 +336,7 @@ fn HowToFix() -> impl IntoView {
                 </button>
                 <button class="text-button title-medium pressable" on:click=move |_| app.replace_top(Layer::Setup)>
                     {draw(Icon::Checklist)}
-                    <span>"Conferir as etapas"</span>
+                    <span>{CHECK_STEPS}</span>
                 </button>
             </div>
         </SheetFrame>

@@ -10,6 +10,7 @@ use nsh_core::prelude::*;
 
 use crate::clock;
 use crate::pieces::{Face, Look, main_button, text_button};
+use crate::screens::Ask;
 use crate::theme::Type;
 use crate::ui::Ui;
 
@@ -20,7 +21,6 @@ pub struct Keeping {
     pub target: Signal<Option<String>>,
     /// The groups of the backups, as those of the main screen.
     pub collapsed: [Signal<bool>; 2],
-    pub is_menu_open: Signal<bool>,
     pub is_ahead_open: Signal<bool>,
     /// `None` until Android says it, and if it never does.
     pub ahead: Signal<Option<Ahead>>,
@@ -36,7 +36,6 @@ impl Keeping {
             are_backups_open: signal(false),
             target: signal(None),
             collapsed: [signal(false), signal(false)],
-            is_menu_open: signal(false),
             is_ahead_open: signal(false),
             ahead: signal(None),
             is_ahead_changing: signal(false),
@@ -70,7 +69,6 @@ impl Ui {
     }
 
     pub fn open_ahead(self) {
-        self.keeping.is_menu_open.set(false);
         self.keeping.ahead_failure.set(None);
         self.drop_undo();
         self.keeping.is_ahead_open.set(true);
@@ -81,7 +79,7 @@ impl Ui {
     pub fn ask_restore(self, request: Request) {
         self.is_sheet_open.set(false);
         self.drop_undo();
-        self.open_dialog(request);
+        self.ask(Ask::OpenRestore(request));
     }
 
     pub fn notify_done(self, text: String, undo: Option<Request>) {
@@ -94,7 +92,7 @@ impl Ui {
     pub fn undo(self) {
         self.notice.set(None);
         if let Some(request) = self.keeping.undo.replace(None) {
-            self.undo_restore(request);
+            self.ask(Ask::UndoRestore(request));
         }
     }
 

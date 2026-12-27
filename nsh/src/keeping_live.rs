@@ -3,7 +3,6 @@
 use heimdall_host::{Closed, Cover};
 use heimdall_types::Game;
 use heimdall_view::ahead::Switch;
-use heimdall_view::restore::Request;
 use nsh_core::prelude::*;
 
 use crate::bridge::{self, Live};
@@ -20,18 +19,25 @@ impl Ui {
             self.keeping.collapsed[i].set(closed.backups.contains(&game));
         }
         effect(move || live.set_cover(self.cover()));
+        // Nothing may stay under the setup when it becomes the only screen.
+        let is_setup_root = computed(move || self.reading.with(|r| r.screens.setup.is_root));
+        effect(move || {
+            if is_setup_root.get() {
+                self.go_home();
+            }
+        });
     }
 
-    /// The session has the dialog of a restore. What else must not be interrupted by a
-    /// shortcut is an [`Cover::Errand`], to be added here.
+    /// What only the interface knows. The questions, the setup and the pairing are in the
+    /// session, which takes them for a [`Cover::Errand`] by itself.
     fn cover(self) -> Cover {
         let sheets = [
             self.is_sheet_open,
-            self.keeping.is_menu_open,
+            self.is_menu_open,
             self.keeping.is_ahead_open,
         ];
         // Each one is read, so that the effect follows them all.
-        let is_any_open = sheets.map(|sheet| sheet.get()).contains(&true);
+        let is_any_open = sheets.map(|sheet| sheet.get()).contains(&true) | self.help.is_open();
         let are_backups_open = self.keeping.are_backups_open.get();
         if is_any_open {
             Cover::Sheet
@@ -45,7 +51,8 @@ impl Ui {
     /// A shortcut brought the person back to look at the panel.
     pub fn go_home(self) {
         self.is_sheet_open.set(false);
-        self.keeping.is_menu_open.set(false);
+        self.is_menu_open.set(false);
+        self.help.close();
         self.keeping.is_ahead_open.set(false);
         self.keeping.are_backups_open.set(false);
     }
@@ -62,30 +69,6 @@ impl Ui {
                 saves: closed(self.collapsed),
                 backups: closed(self.keeping.collapsed),
             });
-        }
-    }
-
-    pub fn open_dialog(self, request: Request) {
-        if let Ok(live) = bridge::live() {
-            live.ask(request);
-        }
-    }
-
-    pub fn dismiss_dialog(self) {
-        if let Ok(live) = bridge::live() {
-            live.dismiss();
-        }
-    }
-
-    pub fn confirm_restore(self) {
-        if let Ok(live) = bridge::live() {
-            live.confirm();
-        }
-    }
-
-    pub fn undo_restore(self, request: Request) {
-        if let Ok(live) = bridge::live() {
-            live.undo(request);
         }
     }
 

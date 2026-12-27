@@ -6,7 +6,7 @@ on:
     branches: [app/native-shell]
     paths:
       - .github/workflows/nsh-screens.yml
-      - nsh/App.test.tsx
+      - nsh/*.test.tsx
       - nsh/assets/**
       - nsh/Cargo.*
       - nsh/host/**
@@ -76,12 +76,12 @@ jobs:
           debug = false
           END
 
-      # The pictures do not have the code that is on the real saves.
-      - name: Both forms of the library compile
+      # The rest of this runs on made-up saves, so nothing else here compiles `live.rs`.
+      - name: Lint with and without the made-up saves
         working-directory: nsh
         run: |
-          cargo check --lib
-          cargo check --lib --features samples
+          cargo clippy -p heimdall-nsh
+          cargo clippy -p heimdall-nsh --features samples
 
       - name: Made-up saves
         run: sed -i 's/^\[features\]$/&\ndefault = ["samples"]/' nsh/Cargo.toml
@@ -103,7 +103,13 @@ jobs:
         working-directory: nsh
         run: |
           mkdir -p screenshots
-          timeout 9m nsh test App.test.tsx --target linux --headless --junit screenshots/tests.xml
+          timeout 16m nsh test --target linux --headless --junit screenshots/tests.xml
+
+      # GTK has no such button, and the simulated phone draws nothing.
+      - name: The back button of Android
+        if: ${{ !cancelled() }}
+        working-directory: nsh
+        run: timeout 12m nsh test Back.test.tsx
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

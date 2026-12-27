@@ -13,6 +13,7 @@ use heimdall_view::restore::{Request, Stage};
 use nsh_core::prelude::*;
 
 use crate::samples::Scene;
+use crate::screens::Ask;
 use crate::ui::Ui;
 
 const MINUTE: u64 = 60_000;
@@ -22,7 +23,6 @@ const RESTORE_TIME: Duration = Duration::from_millis(1_500);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeptScene {
-    Menu,
     Loading,
     Empty,
     Extremes,
@@ -39,8 +39,7 @@ pub enum KeptScene {
 }
 
 impl KeptScene {
-    pub const ALL: [(Self, &str); 14] = [
-        (Self::Menu, "Menu"),
+    pub const ALL: [(Self, &str); 13] = [
         (Self::Loading, "Backups: lendo"),
         (Self::Empty, "Backups: nenhum"),
         (Self::Extremes, "Backups: nomes iguais"),
@@ -188,7 +187,6 @@ impl Ui {
             self.open_ahead();
         };
         match scene {
-            KeptScene::Menu => self.keeping.is_menu_open.set(true),
             KeptScene::AheadOff => ahead(false, false),
             KeptScene::AheadOn => ahead(true, false),
             KeptScene::AheadRefused => ahead(true, true),
@@ -214,16 +212,6 @@ impl Ui {
 
     pub fn keep_groups(self) {}
 
-    pub fn open_dialog(self, request: Request) {
-        self.reading.update(|reading| {
-            reading.shelf.ask(request);
-        });
-    }
-
-    pub fn dismiss_dialog(self) {
-        self.reading.update(|reading| reading.shelf.dismiss());
-    }
-
     pub fn confirm_restore(self) {
         let mut begun = None;
         self.reading
@@ -238,7 +226,7 @@ impl Ui {
     }
 
     pub fn undo_restore(self, request: Request) {
-        self.open_dialog(request);
+        self.ask(Ask::OpenRestore(request));
         self.confirm_restore();
     }
 

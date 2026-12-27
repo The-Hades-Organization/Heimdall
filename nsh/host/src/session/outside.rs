@@ -81,7 +81,8 @@ pub enum Cover {
     Backups,
     /// Something to read, which a shortcut may close.
     Sheet,
-    /// Something that a shortcut must not interrupt, such as a question or the setup.
+    /// Something that a shortcut must not interrupt, such as a question or the setup. The
+    /// session knows these by itself, whatever the interface says.
     Errand,
 }
 
@@ -137,6 +138,15 @@ impl Outside {
 }
 
 impl State {
+    /// What covers the main screen, of the interface or of the session.
+    pub(super) fn cover(&self) -> Cover {
+        if self.shelf.dialog.is_some() || self.screens.is_errand() {
+            Cover::Errand
+        } else {
+            self.outside.cover
+        }
+    }
+
     pub(super) fn is_looking(&self) -> bool {
         self.is_reading || self.phase == Phase::Searching
     }
@@ -157,15 +167,15 @@ impl State {
     fn is_busy_elsewhere(&self) -> bool {
         (self.is_copying() && !self.has_served())
             || (self.is_peer_known && self.peer.is_none())
-            || self.shelf.dialog.is_some()
-            || self.outside.cover == Cover::Errand
+            || self.cover() == Cover::Errand
     }
 
     /// Nobody may be looking, so all of it has to be beyond doubt.
     fn can_copy_unattended(&self) -> bool {
         self.is_shown
-            && self.outside.cover == Cover::Nothing
-            && self.shelf.dialog.is_none()
+            && self.cover() == Cover::Nothing
+            // It may be about the same save, and only the person answers it.
+            && self.screens.arrivals.list.is_empty()
             && self.reading().is_readable()
             && self.snapshot.as_ref().is_some_and(panel::is_sound)
             && self
@@ -265,13 +275,7 @@ impl<W: Work> Session<W> {
 
     /// The interface says it at each change.
     pub fn set_cover(&self, cover: Cover) {
-        self.change(|state| {
-            // Closing one thing may show another, which was already there.
-            if std::mem::replace(&mut state.outside.cover, cover) < cover {
-                // The person went on to something else.
-                state.outside.tap = Tap::None;
-            }
-        });
+        self.change(|state| state.outside.cover = cover);
     }
 
     pub(super) async fn follow_shortcut(self: Arc<Self>) {

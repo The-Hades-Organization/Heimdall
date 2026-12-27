@@ -179,28 +179,21 @@ fn kotlin_and_rust_agree_on_the_bridge() {
 
 /// An engine that does what the test says.
 #[derive(Default)]
-struct FakeWork {
+pub struct FakeWork {
+    pub screens: crate::tests_screens::FakeScreens,
     plans: Mutex<VecDeque<Plan>>,
     synced: Mutex<Vec<(String, Vec<Choice>)>>,
-    compared: Mutex<Vec<bool>>,
+    pub compared: Mutex<Vec<bool>>,
     /// A sync waits for it.
-    may_end: Notify,
+    pub may_end: Notify,
     breaks: Mutex<Option<&'static str>>,
     keeps: keeper::Keeps,
 }
 
 impl Work for FakeWork {
     async fn status(&self) -> Result<Status, String> {
-        Ok(Status {
-            access: Access {
-                paired: true,
-                connected: true,
-            },
-            developer_options: true,
-            wireless_debugging: Some(true),
-            on_wifi: true,
-            games: vec![],
-        })
+        let status = self.screens.status.lock().unwrap().clone();
+        Ok(status.unwrap_or_else(ready))
     }
 
     async fn read_saves(&self) -> Result<Snapshot, String> {
@@ -208,7 +201,8 @@ impl Work for FakeWork {
     }
 
     async fn peer(&self) -> Result<Option<Peer>, String> {
-        Ok(Some(other()))
+        let peer = self.screens.peer.lock().unwrap().clone();
+        Ok(peer.unwrap_or_else(|| Some(other())))
     }
 
     async fn compare(&self, may_ask: bool) -> Result<Plan, String> {
@@ -254,14 +248,27 @@ impl Work for FakeWork {
     fn set_on_screen(&self, _on_screen: bool) {}
 }
 
-fn other() -> Peer {
+pub fn ready() -> Status {
+    Status {
+        access: Access {
+            paired: true,
+            connected: true,
+        },
+        developer_options: true,
+        wireless_debugging: Some(true),
+        on_wifi: true,
+        games: vec![],
+    }
+}
+
+pub fn other() -> Peer {
     Peer {
         id: "other".into(),
         name: "Moto".into(),
     }
 }
 
-fn copied(id: &str) -> Copied {
+pub fn copied(id: &str) -> Copied {
     Copied {
         save_id: id.into(),
         direction: Direction::Send,
@@ -271,7 +278,7 @@ fn copied(id: &str) -> Copied {
 }
 
 /// One save to send and one that asks.
-fn plan(id: &str, saved_at: u64) -> Plan {
+pub fn plan(id: &str, saved_at: u64) -> Plan {
     let comparison = |id: &str, verdict| {
         let save = Save {
             id: id.into(),
@@ -301,7 +308,7 @@ fn plan(id: &str, saved_at: u64) -> Plan {
     }
 }
 
-fn session(plans: impl IntoIterator<Item = Plan>) -> Arc<Session<FakeWork>> {
+pub fn session(plans: impl IntoIterator<Item = Plan>) -> Arc<Session<FakeWork>> {
     let work = FakeWork {
         plans: Mutex::new(plans.into_iter().collect()),
         ..FakeWork::default()
@@ -313,7 +320,7 @@ fn phase(reading: &Reading) -> Option<&Phase> {
     Some(&reading.outlook.as_ref()?.phase)
 }
 
-async fn until(session: &Arc<Session<FakeWork>>, is_it: impl Fn(&Phase) -> bool) -> Reading {
+pub async fn until(session: &Arc<Session<FakeWork>>, is_it: impl Fn(&Phase) -> bool) -> Reading {
     let mut reading = session.follow();
     let reading = reading.wait_for(|reading| phase(reading).is_some_and(&is_it));
     tokio::time::timeout(Duration::from_secs(3600), reading)
@@ -323,7 +330,7 @@ async fn until(session: &Arc<Session<FakeWork>>, is_it: impl Fn(&Phase) -> bool)
         .clone()
 }
 
-fn is_planned(id: &str) -> impl Fn(&Phase) -> bool {
+pub fn is_planned(id: &str) -> impl Fn(&Phase) -> bool {
     move |phase| matches!(phase, Phase::Planned(plan) if plan.id == id)
 }
 

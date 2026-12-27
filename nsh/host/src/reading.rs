@@ -8,6 +8,8 @@ use heimdall_view::problem::Problem;
 
 use crate::Shelf;
 
+use crate::screens::Screens;
+
 /// All that is known of this phone and of the other one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reading {
@@ -23,6 +25,7 @@ pub struct Reading {
     /// The person waits for the saves to be read again.
     pub is_busy: bool,
     pub shelf: Shelf,
+    pub screens: Screens,
 }
 
 impl Reading {

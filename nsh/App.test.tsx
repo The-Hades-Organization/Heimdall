@@ -51,6 +51,7 @@ const STATES = [
 
 async function show(app: App, line: string) {
   await app.press("label:Mais opções");
+  await app.press("text:Estados");
   const at = STATES.findIndex(([name]) => name === line);
   const isFarDown = at < 0 || at > 7;
   if (isFarDown) await app.scroll("text:Estados de exemplo", 2_000);
@@ -116,7 +117,6 @@ for (const theme of THEMES) {
 
 /** The line of the list, its file name and a text that the screen must have. */
 const KEPT = [
-  ["Menu", "menu", "Com o app fechado"],
   ["Backups: lendo", "backups-loading", "Deste celular"],
   ["Backups: nenhum", "backups-empty", "Nenhum backup ainda"],
   ["Backups: nomes iguais", "backups-same-names", "Ravena, personagem (Ravena2)"],
@@ -158,15 +158,14 @@ for (const theme of THEMES) {
     await app.waitFor("text:Restaurar Fazenda Cambucá?");
     await picture(app, `restore-${theme}.png`);
     await app.press("text:Cancelar");
-    await app.waitFor("id:restore-title", { state: "gone" });
+    await app.waitFor("id:dialog-title", { state: "gone" });
     await app.press("text:Fazenda Cambucá >> nth=0");
-    await app.press("id:restore-go-on");
+    await app.press("id:dialog-answer");
     await app.waitFor("text:Backup de Fazenda Cambucá restaurado", { timeout: 10_000 });
     await picture(app, `restored-${theme}.png`);
     await app.press("text:Desfazer");
     await app.waitFor("text:Restauração de Fazenda Cambucá desfeita", { timeout: 10_000 });
-    // Not `app.back()`: the pictures draw the app in a window of its own, where Native Shell
-    // asks only dialogs and stacks. On the phone the app is the root, which is asked.
+    // The button of Android is in `Back.test.tsx`.
     await app.press("label:Voltar");
     await app.waitFor("id:backups-title", { state: "gone" });
   }, LONG);

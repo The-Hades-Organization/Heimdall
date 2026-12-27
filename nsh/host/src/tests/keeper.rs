@@ -138,11 +138,11 @@ async fn a_restore_needs_a_yes_happens_once_and_can_be_undone() {
     let restored = || session.work().keeps.restored.lock().unwrap().clone();
 
     // Nothing to say yes to.
-    session.confirm();
-    session.ask(request());
-    session.dismiss();
-    session.confirm();
-    session.ask(request());
+    session.confirm_restore();
+    session.ask_restore(request());
+    session.dismiss_restore();
+    session.confirm_restore();
+    session.ask_restore(request());
     sleep(Duration::from_secs(1)).await;
     assert!(restored().is_empty());
 
@@ -150,10 +150,10 @@ async fn a_restore_needs_a_yes_happens_once_and_can_be_undone() {
         replaced: Some("replaced".into()),
     };
     *session.work().keeps.answers.lock().unwrap() = vec![Ok(Restored::default()), Ok(done)];
-    session.confirm();
-    session.confirm();
+    session.confirm_restore();
+    session.confirm_restore();
     // Closing it now would look like giving up.
-    session.dismiss();
+    session.dismiss_restore();
     shelf(&session, Shelf::is_running).await;
     // Neither a copy nor another return competes with it.
     session.sync();
@@ -171,7 +171,7 @@ async fn a_restore_needs_a_yes_happens_once_and_can_be_undone() {
             break undo.unwrap();
         }
     };
-    session.undo(undo);
+    session.undo_restore(undo);
     session.work().keeps.may_restore.notify_one();
     let undone = loop {
         if let Note::Done { text, undo } = notes.recv().await.unwrap() {
@@ -196,13 +196,13 @@ async fn a_restore_without_a_clear_answer_is_never_repeated() {
     ] {
         let session = session([]);
         *session.work().keeps.answers.lock().unwrap() = answer.map(Err).into_iter().collect();
-        session.ask(request());
-        session.confirm();
+        session.ask_restore(request());
+        session.confirm_restore();
         if answers {
             session.work().keeps.may_restore.notify_one();
         }
         shelf(&session, has_failed).await;
-        session.confirm();
+        session.confirm_restore();
         sleep(Duration::from_secs(1)).await;
         let count = session.work().keeps.restored.lock().unwrap().len();
         assert_eq!(count, if may_repeat { 2 } else { 1 });
@@ -216,11 +216,11 @@ async fn nothing_is_restored_during_a_copy() {
     until(&session, is_planned("one")).await;
     let mut notes = session.notes();
     // Asked before the copy, answered in the middle of it.
-    session.ask(request());
+    session.ask_restore(request());
     session.sync();
     until(&session, |phase| matches!(phase, Phase::Syncing { .. })).await;
-    session.confirm();
-    session.undo(request());
+    session.confirm_restore();
+    session.undo_restore(request());
     sleep(Duration::from_secs(1)).await;
     assert!(session.work().keeps.restored.lock().unwrap().is_empty());
     let note = notes.recv().await.unwrap();
@@ -232,8 +232,8 @@ async fn accepting_a_save_in_pieces_offers_no_undo() {
     let session = session([]);
     let mut notes = session.notes();
     let save = backup().save;
-    session.ask(Request::accept(&save));
-    session.confirm();
+    session.ask_restore(Request::accept(&save));
+    session.confirm_restore();
     let note = notes.recv().await.unwrap();
     let text = "Aviso de farm resolvido".into();
     assert_eq!(note, Note::Done { text, undo: None });
@@ -260,8 +260,8 @@ async fn the_widgets_hear_of_each_comparison_and_doubt_what_a_restore_touches() 
     assert!(glance.compared_at.is_some());
 
     *session.work().keeps.answers.lock().unwrap() = vec![];
-    session.ask(request());
-    session.confirm();
+    session.ask_restore(request());
+    session.confirm_restore();
     // Before the restore ends, and even if the app dies in it.
     let list = session.work().keeps.lists.lock().unwrap().pop().unwrap();
     let farm = list.games[0].saves.iter().find(|save| save.id == "farm");
@@ -354,7 +354,7 @@ async fn a_shortcut_waits_for_no_dialog_and_no_one_else() {
     session.set_shown(true);
     until(&session, is_planned("one")).await;
     sleep(Duration::from_secs(10)).await;
-    session.ask(request());
+    session.ask_restore(request());
     press(&session).await;
     assert!(synced(&session).is_empty());
     assert_eq!(session.work().compared.lock().unwrap().len(), 1);

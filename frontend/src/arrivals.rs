@@ -1,19 +1,13 @@
 //! Versions that the other phone left here, for the person to decide.
 
-use heimdall_types::{Arrival, Conflict, Obstacle, Verdict};
+use heimdall_types::{Arrival, Verdict};
+use heimdall_view::arrivals::{DROP, Failure, USE, can_use, explain, title, used};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::app::App;
 use crate::bridge::arrivals as bridge;
 use crate::icons::{Icon, draw};
-
-#[derive(Clone)]
-struct Failure {
-    save_id: String,
-    fingerprint: String,
-    reason: String,
-}
 
 #[derive(Clone, Copy)]
 pub struct Arrivals {
@@ -32,13 +26,13 @@ impl Arrivals {
             #[cfg(not(feature = "samples"))]
             failure: RwSignal::new(None),
             #[cfg(feature = "samples")]
-            failure: RwSignal::new(crate::samples::arrival_failure().map(|(save_id, reason)| {
-                Failure {
-                    save_id,
-                    fingerprint: "new".into(),
-                    reason,
-                }
-            })),
+            failure: RwSignal::new(crate::samples::arrival_failure().and_then(
+                |(save_id, reason)| {
+                    let mut arrivals = crate::samples::arrivals().into_iter();
+                    let arrival = arrivals.find(|a| a.comparison.save_id == save_id)?;
+                    Some(Failure::new(&arrival, reason))
+                },
+            )),
         }
     }
 
@@ -79,14 +73,10 @@ impl App {
             busy.set(None);
             match answered {
                 Ok(()) if is_wanted => {
-                    self.notify(format!("{} atualizado", name(&arrival)));
+                    self.notify(used(&arrival));
                 }
                 Ok(()) => {}
-                Err(reason) => failure.set(Some(Failure {
-                    save_id: arrival.comparison.save_id.clone(),
-                    fingerprint: arrival.fingerprint.clone(),
-                    reason,
-                })),
+                Err(reason) => failure.set(Some(Failure::new(&arrival, reason))),
             }
             if is_wanted {
                 // Even a failed attempt may have created a backup.
@@ -95,40 +85,6 @@ impl App {
                 self.arrivals.load();
             }
         });
-    }
-}
-
-fn name(arrival: &Arrival) -> String {
-    let there = arrival.comparison.there.as_ref();
-    there.map_or_else(String::new, |save| save.name.clone())
-}
-
-/// What using it would do, in the words of the case.
-fn explain(arrival: &Arrival) -> &'static str {
-    match arrival.comparison.verdict {
-        Verdict::Blocked(Obstacle::NoFolderHere) => {
-            "Falta o jogo neste celular. Abra o jogo aqui uma vez para usar esta versão."
-        }
-        Verdict::Blocked(_) => {
-            "O Heimdall não conseguiu ler os saves deste jogo aqui. Por enquanto, ela fica guardada."
-        }
-        Verdict::Ask(Conflict::DeletedHere) => {
-            "Este save foi apagado neste celular. Se usar, ele volta."
-        }
-        _ if arrival.comparison.here.is_none() => "Este save ainda não está neste celular.",
-        Verdict::Ask(Conflict::WentBack) => {
-            "Ela tem menos progresso que a deste celular. Se usar, a daqui vira backup."
-        }
-        Verdict::Ask(Conflict::Unrecognized) => {
-            "O Heimdall não conseguiu ler os detalhes dela. Se usar, a daqui vira backup."
-        }
-        Verdict::Ask(Conflict::NeverSynced) => {
-            "Este celular tem outra versão. Se usar, a daqui vira backup."
-        }
-        Verdict::Ask(_) => {
-            "Este save também mudou neste celular. Se usar, a versão daqui vira backup."
-        }
-        _ => "É mais nova que a deste celular. Se usar, a daqui vira backup.",
     }
 }
 
@@ -150,34 +106,22 @@ pub fn ArrivalNotes() -> impl IntoView {
         busy,
         failure,
     } = app.arrivals;
-    let from = move || {
-        let peer = app.link.peer.with(|peer| Some(peer.as_ref()?.name.clone()));
-        peer.unwrap_or_else(|| "outro celular".into())
-    };
+    let from = move || app.link.peer.with(|peer| Some(peer.as_ref()?.name.clone()));
     let note = move |arrival: Arrival| {
-        let can_use = !matches!(arrival.comparison.verdict, Verdict::Blocked(_));
+        let can_use = can_use(&arrival);
         let arrival = StoredValue::new(arrival);
         let is_busy = move || busy.with(Option::is_some);
         // Next to what the question is now, which may have changed with the failure.
         let failed = move || {
             let failure = failure.get()?;
-            let is_this = arrival.with_value(|arrival| {
-                failure.save_id == arrival.comparison.save_id
-                    && failure.fingerprint == arrival.fingerprint
-            });
+            let is_this = arrival.with_value(|arrival| failure.is_about(arrival));
             is_this.then(|| view! { <Caution tone="failed" text=failure.reason /> })
         };
         let answer = move |is_wanted| app.answer_arrival(arrival.get_value(), is_wanted);
         view! {
             <div class="item note">
                 <p class="body-large">
-                    {move || {
-                        format!(
-                            "{}: chegou uma versão do {}",
-                            arrival.with_value(name),
-                            from(),
-                        )
-                    }}
+                    {move || arrival.with_value(|arrival| title(arrival, from().as_deref()))}
                 </p>
                 <div role="status">{failed}</div>
                 <p class="body-medium">{arrival.with_value(explain)}</p>
@@ -189,7 +133,7 @@ pub fn ArrivalNotes() -> impl IntoView {
                             on:click=move |_| answer(true)
                         >
                             {draw(Icon::Check)}
-                            <span>"Usar esta versão"</span>
+                            <span>{USE}</span>
                         </button>
                     </Show>
                     <button
@@ -197,7 +141,7 @@ pub fn ArrivalNotes() -> impl IntoView {
                         aria-disabled=move || is_busy().then_some("true")
                         on:click=move |_| answer(false)
                     >
-                        <span>"Descartar"</span>
+                        <span>{DROP}</span>
                     </button>
                 </div>
             </div>
