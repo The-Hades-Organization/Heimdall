@@ -20,7 +20,7 @@ use crate::connection::{LINK_FOLDER, READY_FOLDER};
 const MEGABYTE: u64 = 1024 * 1024;
 /// A larger save is copied when the person asks. The program lets nobody else work while
 /// it copies one, and whoever waits for it gives up after a few seconds.
-const MAX_SAVE: u64 = 32 * MEGABYTE;
+pub const MAX_SAVE: u64 = 32 * MEGABYTE;
 /// With less than this free on the phone, nothing is kept. What is kept counts as free:
 /// deleting it makes room, and it would all be copied again in the next run.
 const MIN_FREE: u64 = 1024 * MEGABYTE;
@@ -36,12 +36,12 @@ type Result<T> = std::result::Result<T, String>;
 #[derive(Debug, Deserialize)]
 pub struct Errand {
     /// Private folder of the app.
-    folder: PathBuf,
+    pub folder: PathBuf,
     /// Path of the program with the shell uid.
     program: String,
     port: u16,
     /// How this phone introduces itself.
-    name: String,
+    pub name: String,
     /// The person lets it leave new versions on the other phone.
     sends: bool,
 }
@@ -89,10 +89,9 @@ pub struct Done {
 
 /// Runs on its own connection, so that nobody in the app waits for it.
 pub async fn run(errand: &Errand) -> Result<Done> {
-    let key = key(&errand.folder).map_err(|error| error.to_string())?;
     let saves = ThisPhone {
         errand,
-        key: key.ok_or("not paired with this phone")?,
+        program: Program::new(errand)?,
         ready: ready(&errand.folder),
         courier: Courier::open(&errand.folder.join(LINK_FOLDER), &errand.name)?
             .ok_or("not paired with another phone")?,
@@ -258,13 +257,27 @@ fn choose(survey: &Survey) -> Vec<(&str, &Version)> {
 
 struct ThisPhone<'a> {
     errand: &'a Errand,
-    key: Key,
+    program: Program<'a>,
     ready: Ready,
     courier: Courier,
 }
 
-impl ThisPhone<'_> {
-    async fn ask<T: DeserializeOwned>(&self, request: &Request) -> Result<T> {
+/// The program with the shell uid, on a connection of its own.
+pub struct Program<'a> {
+    errand: &'a Errand,
+    key: Key,
+}
+
+impl<'a> Program<'a> {
+    pub fn new(errand: &'a Errand) -> Result<Self> {
+        let key = key(&errand.folder).map_err(|error| error.to_string())?;
+        Ok(Self {
+            errand,
+            key: key.ok_or("not paired with this phone")?,
+        })
+    }
+
+    pub async fn ask<T: DeserializeOwned>(&self, request: &Request) -> Result<T> {
         let Errand { program, port, .. } = self.errand;
         let command = Command::program(program, &wire::encode(request))
             .map_err(|error| format!("{program}: {error}"))?;
@@ -286,14 +299,14 @@ impl ThisPhone<'_> {
 
 impl Saves for ThisPhone<'_> {
     async fn survey(&self) -> Result<Survey> {
-        self.ask(&Request::Survey).await
+        self.program.ask(&Request::Survey).await
     }
 
     async fn copy(&self, save_id: &str) -> Result<Parcel> {
         let request = Request::Prepare {
             save_id: save_id.into(),
         };
-        self.ask(&request).await
+        self.program.ask(&request).await
     }
 
     async fn keep(&self, save_id: &str, parcel: &Parcel) -> Result<()> {
@@ -310,8 +323,7 @@ impl Saves for ThisPhone<'_> {
     }
 
     fn now(&self) -> u64 {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        now.map_or(0, |now| now.as_millis() as u64)
+        now()
     }
 
     fn queue(&self) -> Result<Queue> {
@@ -340,6 +352,12 @@ impl Saves for ThisPhone<'_> {
     }
 }
 
+/// Milliseconds since 1970.
+pub fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_millis() as u64)
+}
+
 /// By the same check that a received save goes through.
 fn take(ready: &Ready, ahead: &Path, save_id: &str, parcel: &Parcel) -> Result<()> {
     let folder = heimdall_sync::parcel_folder(ahead, &parcel.id).ok_or("not a parcel")?;
@@ -357,7 +375,7 @@ fn take(ready: &Ready, ahead: &Path, save_id: &str, parcel: &Parcel) -> Result<(
 /// What `Background.kt` calls. It may be the only thing of this library that runs.
 #[cfg(target_os = "android")]
 #[allow(non_snake_case)] // Android looks for these names.
-mod kotlin {
+pub mod kotlin {
     use std::panic::catch_unwind;
     use std::path::Path;
     use std::sync::LazyLock;
@@ -418,11 +436,17 @@ mod kotlin {
     }
 
     fn start(run: i64, errand: &str) -> String {
+        match serde_json::from_str(errand) {
+            Ok(errand) => until_stopped(run, RUN_LIMIT, async move {
+                format!("{:?}", super::run(&errand).await)
+            }),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    /// Blocks until `work` ends or Kotlin stops this run. Returns what to write in the log.
+    pub fn until_stopped(run: i64, limit: Duration, work: impl Future<Output = String>) -> String {
         let mut stopped = STOPPED.subscribe();
-        let errand = match serde_json::from_str(errand) {
-            Ok(errand) => errand,
-            Err(error) => return error.to_string(),
-        };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build();
@@ -434,7 +458,9 @@ mod kotlin {
             tokio::select! {
                 biased;
                 _ = stopped.wait_for(|stopped| *stopped >= run) => "stopped".into(),
-                done = timeout(RUN_LIMIT, super::run(&errand)) => format!("{done:?}"),
+                done = timeout(limit, work) => {
+                    done.unwrap_or_else(|_| "took too long".into())
+                }
             }
         })
     }

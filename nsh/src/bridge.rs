@@ -46,13 +46,18 @@ mod platform {
 
 #[cfg(target_os = "android")]
 mod platform {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::path::PathBuf;
     use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
+    use std::time::Duration;
 
-    use heimdall_engine::Engine;
-    use heimdall_host::{GoogleAccount, GoogleDrive, Kotlin, Phone, Session, Waiting, WithDrive};
+    use heimdall_engine::{Engine, until_stopped};
+    use heimdall_host::{
+        GoogleAccount, GoogleDrive, Kotlin, Phone, Session, Waiting, WithDrive,
+        send_with_app_closed,
+    };
     use jni::objects::{JClass, JObject, JString, JValue};
-    use jni::sys::{jint, jlong};
+    use jni::sys::{jint, jlong, jstring};
     use jni::{JNIEnv, JavaVM};
     use serde::Deserialize;
     use tokio::runtime::Runtime;
@@ -60,6 +65,8 @@ mod platform {
 
     use super::Live;
 
+    /// Android gives the whole job ten minutes, and part of them is already gone.
+    const SENDING_LIMIT: Duration = Duration::from_secs(8 * 60);
     const CLASS: &str = "dev.hades.heimdall.bridge.NshBridge";
 
     // The same numbers are in `NshBridge.kt`.
@@ -257,6 +264,25 @@ mod platform {
             None => Ok(read(&value).unwrap_or_default()),
         };
         WAITING.answer(id, answer);
+    }
+
+    /// `DriveSender.send`: blocks until the work ends or `Native.stop` is called.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_dev_hades_heimdall_bridge_DriveSender_send(
+        mut env: JNIEnv<'_>,
+        _this: JObject<'_>,
+        run: jlong,
+        errand: JString<'_>,
+        answer: JString<'_>,
+    ) -> jstring {
+        let mut read = |text: &JString<'_>| env.get_string(text).map(String::from);
+        let (Ok(errand), Ok(answer)) = (read(&errand), read(&answer)) else {
+            return std::ptr::null_mut();
+        };
+        let work = || until_stopped(run, SENDING_LIMIT, send_with_app_closed(errand, answer));
+        let told = catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| "panicked".into());
+        env.new_string(told)
+            .map_or(std::ptr::null_mut(), JString::into_raw)
     }
 
     /// `NshBridge.screen`, in the main thread.

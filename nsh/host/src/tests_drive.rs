@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use heimdall_types::{
-    Arrival, CloudFailure, CloudList, CloudSent, CloudState, DriveTrouble, FolderState, Game,
-    GameSaves, Snapshot,
+    Arrival, CloudAuto, CloudFailure, CloudList, CloudSent, CloudState, DriveTrouble, FolderState,
+    Game, GameSaves, Snapshot,
 };
 
 use crate::drive::{Drive, DriveWork, Task};
@@ -29,6 +29,15 @@ impl DriveWork for FakeWork {
 
     async fn drive_sign_out(&self) -> Result<(), DriveTrouble> {
         *self.drive.state.lock().unwrap() = Some(CloudState::SignedOut);
+        Ok(())
+    }
+
+    async fn drive_auto(&self) -> Result<CloudAuto, String> {
+        Ok(self.drive.auto.lock().unwrap().clone())
+    }
+
+    async fn drive_set_auto(&self, on: bool) -> Result<(), String> {
+        self.drive.auto.lock().unwrap().on = on;
         Ok(())
     }
 
@@ -294,4 +303,17 @@ async fn a_send_that_was_cut_is_told_the_next_time() {
     last.open_drive();
     assert_eq!(rest(&last).await.trouble, None);
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn sending_by_itself_is_off_until_the_person_turns_it_on() {
+    let session = session([]);
+    *session.work.drive.state.lock().unwrap() = Some(CloudState::SignedIn);
+    session.open_drive();
+    let is_on = |drive: Drive| drive.auto.map(|auto| auto.on);
+    assert_eq!(is_on(rest(&session).await), Some(false));
+    session.run_drive(Task::Auto(true));
+    assert_eq!(is_on(rest(&session).await), Some(true));
+    session.run_drive(Task::Auto(false));
+    assert_eq!(is_on(rest(&session).await), Some(false));
 }

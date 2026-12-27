@@ -45,6 +45,14 @@ const STAGES = [
   ["Jogo que não fechou", "close-failed", "O Terraria não fechou"],
   ["Versões que chegaram", "arrivals", "Fazenda Cambucá: chegou uma versão"],
   ["Versão com problema", "arrival-failed", "O jogo está aberto. Feche o jogo"],
+  ["Drive sem conta", "drive-new", "Entrar com o Google"],
+  ["Drive com saves", "drive", "Enviar agora"],
+  ["Drive vazio", "drive-empty", "Nenhum save no Drive ainda."],
+  ["Drive enviando", "drive-sending", "Enviando"],
+  ["Drive com envio automático", "drive-auto", "Enviar depois de jogar"],
+  ["Drive automático com problema", "drive-auto-failed", "O último envio automático não deu certo."],
+  ["Drive com envio que parou", "drive-cut", "O último envio parou antes do fim"],
+  ["Drive sem permissão", "drive-sign-in", "Entre de novo no Google"],
 ] as const;
 
 async function show(app: App, line: string) {
@@ -85,7 +93,7 @@ for (const theme of ["light", "dark"] as const) {
 }
 
 test("the screens around the main one, text at 200%", async () => {
-  const files = ["setup-new", "setup-code", "setup-done", "pair", "pair-scan", "close-failed", "arrival-failed"];
+  const files = ["setup-new", "setup-code", "setup-done", "pair", "pair-scan", "close-failed", "arrival-failed", "drive-new", "drive-auto-failed"];
   await everyStage({ fontScale: 2 }, "font-2", files);
 }, LONG);
 
@@ -151,6 +159,36 @@ test("a version that arrived is used or thrown away", async () => {
   await app.press("text:Usar esta versão");
   await app.waitFor("text:Ravena atualizado");
   expect(app.count("id:arrivals")).toBe(0);
+}, LONG);
+
+test("Drive is optional, and sends by itself only when asked", async () => {
+  const app = await start();
+  await app.press("label:Mais opções");
+  await app.press("text:Google Drive");
+  await app.waitFor("id:drive-title");
+  expect(says(app, "É opcional.")).toBe(true);
+  expect(app.count("id:drive-auto")).toBe(0);
+  await app.press("text:Entrar com o Google");
+  await app.waitFor("id:drive-auto");
+  expect(app.count("id:drive-sent")).toBe(0);
+  await app.press("text:Enviar agora");
+  await app.waitFor("id:drive-sent");
+  // Off until the person turns it on.
+  await picture(app, "drive-sent.png");
+  expect(app.count("role:switch")).toBe(1);
+  await app.press("role:switch");
+  await picture(app, "drive-auto-on.png");
+  await app.press("label:Voltar");
+  await app.waitFor("id:drive-title", { state: "gone" });
+}, LONG);
+
+test("a send that stopped starts again from its card", async () => {
+  const app = await start();
+  await show(app, "Drive com envio que parou");
+  expect(app.count("id:drive-sent")).toBe(0);
+  await app.press("text:Tentar de novo");
+  await app.waitFor("id:drive-sent");
+  expect(says(app, "O último envio parou")).toBe(false);
 }, LONG);
 
 test("a wide window", async () => {

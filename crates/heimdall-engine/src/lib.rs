@@ -28,7 +28,8 @@
 //!   `awaitPairingCode`, `endPairing`, `phone`, `announce`, `find`, `stopNetwork`,
 //!   `allowLocalNetwork`, `scan`, `keepScreenOn`, `showCopy`, `endCopy`,
 //!   `allowNotifications`, `showGlance`, `shortcuts`, `addTile`, `addWidget`,
-//!   `takeShortcut`, `worksAhead` and `setWorksAhead`.
+//!   `takeShortcut`, `worksAhead` and `setWorksAhead`; and, with an account, `driveAuto`
+//!   and `setDriveAuto`.
 //!   Each runs on the main thread, whatever thread the engine calls from: the Kotlin side
 //!   has no locks and counts on it.
 //! - **What Tauri did for `BridgePlugin.kt`**, all on the main thread. One object, made
@@ -65,8 +66,11 @@
 
 mod access;
 mod android;
+pub mod auto;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))] // Called from Kotlin.
 mod background;
+#[cfg(target_os = "android")]
+pub use background::kotlin::until_stopped;
 mod cloud;
 mod commands;
 mod connection;

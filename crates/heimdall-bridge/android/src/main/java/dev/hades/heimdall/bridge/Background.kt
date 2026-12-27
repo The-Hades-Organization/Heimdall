@@ -45,7 +45,7 @@ class AheadJob : JobService() {
     /** Not while the person uses the app, nor during a copy, which the program does too. */
     override fun onStartJob(params: JobParameters): Boolean {
         // The person comes first, and the next run is not far.
-        if (!Memory(this).worksAhead || isInUse()) return false
+        if (!isWanted(this) || isInUse()) return false
         val started = runs.incrementAndGet()
         run = started
         isStopped = false
@@ -77,7 +77,10 @@ class AheadJob : JobService() {
     private fun work(run: Long) {
         val folder = dataDir.path
         // First of all, so that Wireless debugging is not turned on for nothing.
-        if (!Native.isWorthwhile(folder, dataDir.usableSpace) || !localNetworkAllowed(this)) return
+        val prepares = Memory(this).worksAhead &&
+            Native.isWorthwhile(folder, dataDir.usableSpace)
+        val sendsAway = Away.isReady(this)
+        if (!(prepares || sendsAway) || !localNetworkAllowed(this)) return
         val program = PrivilegedSide.program(this)
         PrivilegedSide.createBoxes(this)
         val port = findPort() ?: return
@@ -87,7 +90,10 @@ class AheadJob : JobService() {
             .put("port", port)
             .put("name", phoneName(this))
             .put("sends", Memory(this).sendsAhead)
-        Log.i(LOG_TAG, "Work ahead: ${Native.prepare(run, errand.toString())}")
+            .toString()
+        if (prepares) Log.i(LOG_TAG, "Work ahead: ${Native.prepare(run, errand)}")
+        // Stopped before, it ends at once.
+        if (sendsAway) Away.send(this, run, errand)
     }
 
     /** The person allowed this to turn on Wireless debugging, on the same switch. */
@@ -127,6 +133,9 @@ class AheadJob : JobService() {
         @Volatile
         private var running: AheadJob? = null
 
+        private fun isWanted(context: Context) =
+            Memory(context).worksAhead || Away.isOn(context)
+
         private fun isInUse() = Surfaces.isAppVisible || Surfaces.copy != null
 
         /**
@@ -140,7 +149,7 @@ class AheadJob : JobService() {
         /** Android keeps the job across restarts; asking again would start its hour over. */
         fun keepScheduled(context: Context) {
             val jobs = context.getSystemService(JobScheduler::class.java) ?: return
-            if (!Memory(context).worksAhead) return jobs.cancel(JOB)
+            if (!isWanted(context)) return jobs.cancel(JOB)
             // Asking for Wi-Fi here would leave out one without internet: Android only
             // looks at the default network, which then is the mobile data. The run itself
             // looks for Wi-Fi, and ends at once without it.

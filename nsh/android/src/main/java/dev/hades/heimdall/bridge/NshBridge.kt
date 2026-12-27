@@ -75,7 +75,8 @@ internal object NshBridge {
         .filter { it.isAnnotationPresent(Command::class.java) }
         .associateBy { it.name }
 
-    private fun driveOf(context: Context) =
+    /** Only for the main thread. */
+    fun driveOf(context: Context) =
         drive ?: DriveCommands(context.applicationContext).also { drive = it }
 
     private fun onMain(context: Context, run: () -> Unit) =

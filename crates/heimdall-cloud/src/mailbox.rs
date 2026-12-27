@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, PoisonError, Weak};
 
 use heimdall_types::{Peer, Save};
 use serde::{Deserialize, Serialize};
@@ -106,7 +106,22 @@ pub struct Mailbox {
     /// Private to the app, and of this alone.
     folder: PathBuf,
     /// Only one thing is sent at a time.
-    sending: Mutex<()>,
+    sending: Arc<Mutex<()>>,
+}
+
+/// The same one for all in this process that use the folder: the work with the app closed
+/// has a mailbox of its own.
+fn turn_of(folder: &Path) -> Arc<Mutex<()>> {
+    type Turns = BTreeMap<PathBuf, Weak<Mutex<()>>>;
+    static TURNS: std::sync::Mutex<Turns> = std::sync::Mutex::new(BTreeMap::new());
+    let mut turns = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
+    turns.retain(|_, turn| turn.strong_count() > 0);
+    if let Some(turn) = turns.get(folder).and_then(Weak::upgrade) {
+        return turn;
+    }
+    let turn = Arc::default();
+    turns.insert(folder.to_owned(), Arc::downgrade(&turn));
+    turn
 }
 
 impl Mailbox {
@@ -114,8 +129,8 @@ impl Mailbox {
     pub fn new(phone: Peer, folder: PathBuf) -> Self {
         Self {
             phone,
+            sending: turn_of(&folder),
             folder,
-            sending: Mutex::new(()),
         }
     }
 

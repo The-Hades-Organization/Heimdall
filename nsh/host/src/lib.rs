@@ -29,7 +29,7 @@ mod tests_together;
 
 pub use arrivals::Arrivals;
 pub use drive::{Drive, DriveWork, Task, WithDrive};
-pub use google::{GoogleAccount, GoogleDrive};
+pub use google::{GoogleAccount, GoogleDrive, send_with_app_closed};
 pub use pairing::{Code, Pairing};
 pub use phone::{Kotlin, Phone, Waiting};
 pub use reading::Reading;

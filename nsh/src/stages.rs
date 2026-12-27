@@ -2,11 +2,12 @@
 
 use heimdall_host::{Arrivals, Code, Drive, Pairing, Reading, Setup, Task};
 use heimdall_types::{
-    Access, Arrival, CloudList, CloudState, CloudVersion, Conflict, Direction, Game, Peer,
-    Standing, Status, Verdict,
+    Access, Arrival, CloudAuto, CloudList, CloudState, CloudVersion, Conflict, Direction,
+    DriveTrouble, Game, Peer, Standing, Status, Verdict,
 };
 use heimdall_view::arrivals::{Failure as ArrivalFailure, used};
 use heimdall_view::closing::{Closing, closed};
+use heimdall_view::drive::SEND_CUT;
 use heimdall_view::outlook::{COPY_CONTINUES, Phase, peer_name};
 use heimdall_view::pairing::{QrPicture, Scan, Tab, Unpairing, unpaired};
 use heimdall_view::panel::Failure;
@@ -39,9 +40,17 @@ pub enum Stage {
     CloseFailed,
     Arrivals,
     ArrivalFailed,
+    DriveNew,
+    Drive,
+    DriveEmpty,
+    DriveSending,
+    DriveAuto,
+    DriveAutoFailed,
+    DriveCut,
+    DriveSignIn,
 }
 
-const ALL: [(Stage, &str); 18] = [
+const ALL: [(Stage, &str); 26] = [
     (Stage::SetupNew, "Preparo do zero"),
     (Stage::SetupWifi, "Preparo na Depuração"),
     (Stage::SetupPair, "Preparo no pareamento"),
@@ -60,6 +69,14 @@ const ALL: [(Stage, &str); 18] = [
     (Stage::CloseFailed, "Jogo que não fechou"),
     (Stage::Arrivals, "Versões que chegaram"),
     (Stage::ArrivalFailed, "Versão com problema"),
+    (Stage::DriveNew, "Drive sem conta"),
+    (Stage::Drive, "Drive com saves"),
+    (Stage::DriveEmpty, "Drive vazio"),
+    (Stage::DriveSending, "Drive enviando"),
+    (Stage::DriveAuto, "Drive com envio automático"),
+    (Stage::DriveAutoFailed, "Drive automático com problema"),
+    (Stage::DriveCut, "Drive com envio que parou"),
+    (Stage::DriveSignIn, "Drive sem permissão"),
 ];
 
 fn picture() -> Code {
@@ -91,6 +108,52 @@ fn drive_list(reading: &Reading) -> CloudList {
     CloudList {
         versions: saves.map(version).collect(),
         unread: 0,
+    }
+}
+
+fn is_of_drive(stage: Stage) -> bool {
+    matches!(
+        stage,
+        Stage::DriveNew
+            | Stage::Drive
+            | Stage::DriveEmpty
+            | Stage::DriveSending
+            | Stage::DriveAuto
+            | Stage::DriveAutoFailed
+            | Stage::DriveCut
+            | Stage::DriveSignIn
+    )
+}
+
+fn drive(stage: Stage, reading: &Reading) -> Drive {
+    let mut list = match stage {
+        Stage::DriveEmpty => CloudList::default(),
+        _ => drive_list(reading),
+    };
+    list.unread = u32::from(stage == Stage::DriveAutoFailed);
+    let is_failing = stage == Stage::DriveAutoFailed;
+    let failure = "Sem internet. Conecte o celular e tente de novo.";
+    let is_new = stage == Stage::DriveNew;
+    let auto = CloudAuto {
+        on: is_failing || stage == Stage::DriveAuto,
+        refused: false,
+        failure: is_failing.then(|| failure.into()),
+    };
+    Drive {
+        state: Some(match stage {
+            Stage::DriveNew => CloudState::SignedOut,
+            Stage::DriveSignIn => CloudState::NeedsPerson,
+            _ => CloudState::SignedIn,
+        }),
+        task: (stage == Stage::DriveSending).then_some(Task::Send),
+        auto: (!is_new).then_some(auto),
+        list: (!is_new).then_some(list),
+        trouble: match stage {
+            Stage::DriveCut => Some((Task::Send, DriveTrouble::Told(SEND_CUT.into()))),
+            Stage::DriveSignIn => Some((Task::Load, DriveTrouble::NeedsPerson)),
+            _ => None,
+        },
+        ..Drive::default()
     }
 }
 
@@ -126,6 +189,7 @@ fn reading(stage: Stage, now: u64) -> Reading {
                 Scene::Ready
             }
             Stage::CloseFailed => Scene::GameOpen,
+            stage if is_of_drive(stage) => Scene::Ready,
             _ => Scene::Alone,
         },
         now,
@@ -236,6 +300,7 @@ fn reading(stage: Stage, now: u64) -> Reading {
                 failure,
             };
         }
+        stage => reading.screens.drive = drive(stage, &reading),
     }
     reading
 }
@@ -263,6 +328,7 @@ pub fn stages(ui: Ui) -> impl IntoElement {
                             ui.stages.set(false);
                             ui.notice.set(None);
                             ui.reading.set(reading(stage, ui.now.get_untracked()));
+                            ui.keeping.is_drive_open.set(is_of_drive(stage));
                         },
                     ))
                 }))
@@ -374,6 +440,8 @@ impl Ui {
                     Task::SignIn => {
                         screens.drive.state = Some(CloudState::SignedIn);
                         screens.drive.list = Some(in_drive);
+                        screens.drive.auto = Some(CloudAuto::default());
+                        screens.drive.trouble = None;
                     }
                     Task::SignOut => {
                         screens.drive = Drive {
@@ -381,7 +449,16 @@ impl Ui {
                             ..Drive::default()
                         };
                     }
-                    Task::Send => screens.drive.is_sent = true,
+                    Task::Auto(on) => {
+                        screens.drive.auto = Some(CloudAuto {
+                            on,
+                            ..CloudAuto::default()
+                        });
+                    }
+                    Task::Send => {
+                        screens.drive.is_sent = true;
+                        screens.drive.trouble = None;
+                    }
                     Task::Bring(_) => {
                         told = Some("O exemplo não traz saves".into());
                     }

@@ -193,6 +193,7 @@ pub struct FakeDrive {
     pub failing: Mutex<Vec<String>>,
     pub unread: Mutex<Vec<Game>>,
     pub lists: AtomicU32,
+    pub auto: Mutex<heimdall_types::CloudAuto>,
     /// A send waits for the test.
     pub is_slow: AtomicBool,
 }

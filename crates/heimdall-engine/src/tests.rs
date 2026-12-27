@@ -186,6 +186,20 @@ async fn the_account_is_optional_and_its_troubles_are_told() {
     }
 }
 
+/// Whatever comes back would pass for what came after the version it replaces.
+#[tokio::test]
+async fn nothing_is_restored_without_a_note_of_it() {
+    let engine = engine("no-note");
+    fs::write(engine.host.folder.join("link"), "not a folder").unwrap();
+    let restored = engine.restore("7".into()).await;
+    assert!(matches!(
+        restored,
+        Err(heimdall_types::RestoreFailure::Unchanged(_))
+    ));
+    assert!(!engine.host.has_heard("privilegedProgram"));
+    fs::remove_dir_all(&engine.host.folder).unwrap();
+}
+
 /// As if it had been paired with another phone in an earlier run.
 fn pair_with_another(engine: &Engine<FakeHost>) {
     let link = engine.host.folder.join("link");

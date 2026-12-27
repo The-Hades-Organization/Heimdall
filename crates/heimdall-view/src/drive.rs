@@ -1,6 +1,6 @@
 //! What the screen of Google Drive says.
 
-use heimdall_types::{CloudVersion, DriveTrouble, Game, Standing};
+use heimdall_types::{CloudAuto, CloudVersion, DriveTrouble, Game, Standing};
 
 use crate::text::Moment;
 
@@ -25,6 +25,14 @@ pub const SEND_CUT: &str = "O último envio parou antes do fim, porque o Heimdal
      O que já foi enviado continua no Drive. Envie de novo.";
 /// After [`not_all_sent`].
 pub const NOT_READ: &str = "Atualize a lista de saves e envie de novo.";
+pub const AUTO: &str = "Enviar depois de jogar";
+pub const AUTO_SUPPORT: &str = "Com o app fechado, no Wi-Fi e com o jogo fechado. Para isso, o \
+     Heimdall liga a Depuração por Wi-Fi e a deixa ligada. Trazer continua sendo só com um toque.";
+pub const AUTO_REFUSED: &str = "Nada está sendo enviado: o Android não deixou ligar a Depuração \
+     por Wi-Fi nesta rede. Ligue-a nas Opções do desenvolvedor e permita sempre nesta rede.";
+/// What leaves Drive by itself.
+pub const KEPT: &str = "De cada save, o Drive guarda as 3 últimas versões de cada celular. As mais \
+     antigas saem depois de um envio, e ficam se houver dúvida.";
 pub const BRING: &str = "Trazer";
 pub const LIST: &str = "No Drive";
 pub const EMPTY: &str = "Nenhum save no Drive ainda.";
@@ -32,6 +40,18 @@ pub const RETRY: &str = "Tentar de novo";
 /// The question itself is on the main screen, as with any version that arrives.
 pub const BROUGHT: &str = "Versão recebida. Escolha se quer usar.";
 pub const SAME: &str = "Este celular já tem essa versão.";
+
+/// Why nothing goes by itself, although the person wants it.
+pub fn auto_problem(auto: &CloudAuto) -> Option<String> {
+    if !auto.on {
+        return None;
+    }
+    if auto.refused {
+        return Some(AUTO_REFUSED.into());
+    }
+    let reason = auto.failure.as_ref()?;
+    Some(format!("O último envio automático não deu certo. {reason}"))
+}
 
 /// Which phone sent it, and when.
 pub fn support(version: &CloudVersion, sent: Moment, now: Moment) -> String {

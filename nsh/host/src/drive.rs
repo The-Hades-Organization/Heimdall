@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use heimdall_cloud::AccountState;
 use heimdall_engine::{Engine, Host};
-use heimdall_types::{Arrival, CloudList, CloudSent, CloudState, DriveTrouble};
+use heimdall_types::{Arrival, CloudAuto, CloudList, CloudSent, CloudState, DriveTrouble};
 use heimdall_view::drive::{
     BROUGHT, NOT_READ, NOTHING_TO_SEND, SEND_CUT, folder_not_sent, not_all_sent,
 };
@@ -24,6 +24,8 @@ pub trait DriveWork: Send + Sync + 'static {
     /// Waits for the person on the screen of Google.
     fn drive_sign_in(&self) -> impl Future<Output = Answer<()>> + Send;
     fn drive_sign_out(&self) -> impl Future<Output = Answer<()>> + Send;
+    fn drive_auto(&self) -> impl Future<Output = Result<CloudAuto, String>> + Send;
+    fn drive_set_auto(&self, on: bool) -> impl Future<Output = Result<(), String>> + Send;
     fn drive_list(&self) -> impl Future<Output = Result<CloudList, String>> + Send;
     /// Every save. One that fails does not stop the others.
     fn drive_send(&self) -> impl Future<Output = Result<CloudSent, String>> + Send;
@@ -70,6 +72,14 @@ impl<H: Host> DriveWork for WithDrive<H> {
         self.account.leave().await
     }
 
+    async fn drive_auto(&self) -> Result<CloudAuto, String> {
+        self.engine.cloud_auto().await
+    }
+
+    async fn drive_set_auto(&self, on: bool) -> Result<(), String> {
+        self.engine.set_cloud_auto(on).await
+    }
+
     async fn drive_list(&self) -> Result<CloudList, String> {
         self.engine.cloud_list().await
     }
@@ -90,6 +100,8 @@ pub enum Task {
     Load,
     SignIn,
     SignOut,
+    /// Turns sending by itself on or off.
+    Auto(bool),
     Send,
     /// The version with this id.
     Bring(String),
@@ -100,12 +112,14 @@ pub struct Drive {
     /// `None` until Android says it.
     pub state: Option<CloudState>,
     pub task: Option<Task>,
+    /// `None` until Android says it.
+    pub auto: Option<CloudAuto>,
     /// `None` until the first list.
     pub list: Option<CloudList>,
     /// Its screen shows, or did when the app was left.
     pub is_open: bool,
     /// The app was closed in the middle of the last send.
-    was_cut: bool,
+    pub was_cut: bool,
     /// Everything was sent since the screen opened.
     pub is_sent: bool,
     /// The saves may have changed since the list was asked for.
@@ -231,7 +245,10 @@ impl<W: Work> Session<W> {
                 let state = self.work.drive_state().await?;
                 self.know_drive(state);
                 match state {
-                    CloudState::SignedIn => self.list_drive().await?,
+                    CloudState::SignedIn => {
+                        self.know_auto().await?;
+                        self.list_drive().await?;
+                    }
                     CloudState::NeedsPerson => return Err(DriveTrouble::NeedsPerson),
                     CloudState::Unavailable => return Err(DriveTrouble::NoServices),
                     CloudState::SignedOut => {}
@@ -242,11 +259,17 @@ impl<W: Work> Session<W> {
                 // It may be another account.
                 self.know_drive(CloudState::SignedOut);
                 self.know_drive(CloudState::SignedIn);
+                self.know_auto().await?;
                 self.list_drive().await?;
             }
             Task::SignOut => {
                 self.work.drive_sign_out().await?;
                 self.know_drive(CloudState::SignedOut);
+            }
+            Task::Auto(on) => {
+                let changed = self.work.drive_set_auto(*on).await;
+                self.know_auto().await?;
+                changed.map_err(DriveTrouble::Told)?;
             }
             Task::Send => {
                 self.change(|state| state.screens.drive.is_sent = false);
@@ -271,6 +294,12 @@ impl<W: Work> Session<W> {
                 self.notify(BROUGHT);
             }
         }
+        Ok(())
+    }
+
+    async fn know_auto(&self) -> Answer<()> {
+        let auto = self.work.drive_auto().await.map_err(DriveTrouble::Told)?;
+        self.change(|state| state.screens.drive.auto = Some(auto));
         Ok(())
     }
 
@@ -321,6 +350,7 @@ impl<W: Work> Session<W> {
             let drive = &mut state.screens.drive;
             if drive.state != Some(now) {
                 drive.list = None;
+                drive.auto = None;
                 drive.is_sent = false;
             }
             drive.state = Some(now);
