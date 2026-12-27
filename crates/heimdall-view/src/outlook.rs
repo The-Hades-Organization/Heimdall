@@ -223,6 +223,24 @@ fn copying_label(direction: Direction) -> &'static str {
     }
 }
 
+/// The version marked in an open question, before the person confirms it. It says nothing
+/// about other versions of the same save.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pick {
+    about: Comparison,
+    direction: Direction,
+}
+
+impl Pick {
+    pub fn new(about: Comparison, direction: Direction) -> Self {
+        Self { about, direction }
+    }
+
+    pub fn of(&self, comparison: &Comparison) -> Option<Direction> {
+        (self.about == *comparison).then_some(self.direction)
+    }
+}
+
 /// The version that is on some phone, preferring this one.
 pub fn any_version(comparison: &Comparison) -> Option<&Save> {
     comparison.here.as_ref().or(comparison.there.as_ref())
@@ -317,6 +335,11 @@ impl Outlook {
             | Phase::Serving
             | Phase::Served => None,
         }
+    }
+
+    /// Of the comparison on the screen, for the tap that accepts it.
+    pub fn plan_id(&self) -> Option<&str> {
+        self.plan().map(|plan| plan.id.as_str())
     }
 
     pub fn comparison(&self, id: &str) -> Option<&Comparison> {

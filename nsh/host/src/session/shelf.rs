@@ -14,7 +14,7 @@ use super::{ANSWER, Note, Session, Work, within};
 
 /// Longer than the limits of the engine, whose own message says more.
 const RESTORE: Duration = Duration::from_secs(600);
-const UNKNOWN: &str = "O Heimdall ficou sem resposta e não sabe se terminou. Confira o save na \
+pub(crate) const UNKNOWN: &str = "O Heimdall ficou sem resposta e não sabe se terminou. Confira o save na \
      lista antes de abrir o jogo.";
 
 #[derive(Clone, Debug, Default, PartialEq)]

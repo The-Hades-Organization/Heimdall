@@ -2,6 +2,7 @@
 //! which outlives the screen: here is only the way there and back.
 
 use heimdall_host::Note;
+use heimdall_types::Comparison;
 use heimdall_view::outlook::Decision;
 use heimdall_view::panel::PanelAction;
 use nsh_core::platform::Lifecycle;
@@ -59,10 +60,9 @@ impl Ui {
         });
     }
 
-    pub fn keep_answer(self, save_id: String, decision: Decision) {
-        if let Ok(live) = bridge::live() {
-            live.decide(save_id, decision);
-        }
+    /// False when the versions are not those any more.
+    pub fn keep_answer(self, about: &Comparison, decision: Decision) -> bool {
+        bridge::live().is_ok_and(|live| live.decide(about, decision))
     }
 
     pub fn ask(self, ask: Ask) {
@@ -107,7 +107,15 @@ impl Ui {
             Err(reason) => return self.notify(reason, false),
         };
         match action {
-            PanelAction::Sync | PanelAction::SyncOthers(_) => live.sync(),
+            PanelAction::Sync | PanelAction::SyncOthers(_) => {
+                let seen = self.reading.with_untracked(|reading| {
+                    let plan_id = reading.outlook.as_ref()?.plan_id()?;
+                    Some(plan_id.to_owned())
+                });
+                if let Some(plan_id) = seen {
+                    live.sync_seen(&plan_id);
+                }
+            }
             PanelAction::Search
             | PanelAction::Verify
             | PanelAction::Retry

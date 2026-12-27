@@ -9,12 +9,17 @@ mod outside;
 mod shelf;
 
 use std::collections::BTreeMap;
-use std::future::Future;
+use std::future::{Future, poll_fn};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::task::Poll;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use heimdall_engine::{Engine, Event, Host};
-use heimdall_types::{Choice, Colors, LinkState, Peer, Plan, Report, Snapshot, Status, Verdict};
+use heimdall_types::{
+    Choice, Colors, Comparison, LinkState, Peer, Plan, Report, Snapshot, Status, Verdict,
+};
 use heimdall_view::outlook::{
     COPY_CONTINUES, CopyStep, Copying, Decision, Outlook, Phase, Queue, WAIT_FOR_COPY, peer_name,
 };
@@ -32,6 +37,7 @@ use crate::store::Store;
 pub use outside::{Cover, Keeper};
 use outside::{Outside, Outward, Tap};
 pub use shelf::Shelf;
+pub(crate) use shelf::UNKNOWN;
 
 /// Longer than the limits of the engine (120 s for the program, plus connecting), so its own
 /// message arrives first.
@@ -39,6 +45,7 @@ pub(crate) const ANSWER: Duration = Duration::from_secs(150);
 /// A comparison reads the saves of both phones.
 const COMPARISON: Duration = Duration::from_secs(300);
 const TOOK_TOO_LONG: &str = "A resposta demorou demais.";
+pub(crate) const BROKE: &str = "O Heimdall encontrou um erro inesperado. Tente de novo.";
 /// Before this, an automatic reload changes nothing on screen.
 const SLOW_READ: Duration = Duration::from_millis(400);
 /// Longer than any single step of a copy, on either phone, so silence means nobody will
@@ -311,12 +318,26 @@ fn is_recent(ended: u64, now: u64) -> bool {
         .is_some_and(|age| age < UNSEEN_RESULT_MS)
 }
 
+/// A panic is a failure like any other: whoever waits must hear of it, or the turn of the work
+/// would never end.
+pub(crate) async fn caught<T>(
+    failure: &str,
+    work: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let mut work = pin!(work);
+    poll_fn(|context| {
+        let polled = catch_unwind(AssertUnwindSafe(|| work.as_mut().poll(context)));
+        polled.unwrap_or_else(|_| Poll::Ready(Err(failure.into())))
+    })
+    .await
+}
+
 /// Never for a sync: it may still be copying.
 pub(crate) async fn within<T>(
     limit: Duration,
     answer: impl Future<Output = Result<T, String>>,
 ) -> Result<T, String> {
-    let answer = timeout(limit, answer).await;
+    let answer = timeout(limit, caught(BROKE, answer)).await;
     answer.unwrap_or_else(|_| Err(TOOK_TOO_LONG.into()))
 }
 
@@ -566,13 +587,28 @@ impl<W: Work> Session<W> {
 
     // Copying.
 
-    pub fn decide(&self, save_id: String, decision: Decision) {
+    /// `about` is what the person was looking at. False when it is not the last comparison
+    /// any more: an answer about other versions says nothing about these.
+    pub fn decide(&self, about: &Comparison, decision: Decision) -> bool {
         self.change(|state| {
-            // An answer to a plan that is gone would be taken for one to the next.
-            if matches!(state.phase, Phase::Planned(_)) {
-                state.decisions.insert(save_id, decision);
+            let Phase::Planned(plan) = &state.phase else {
+                return false;
+            };
+            let is_current = plan.comparisons.contains(about);
+            if is_current {
+                state.decisions.insert(about.save_id.clone(), decision);
             }
-        });
+            is_current
+        })
+    }
+
+    /// The tap on the button, which accepts the plan on the screen and no other.
+    pub fn sync_seen(self: &Arc<Self>, plan_id: &str) {
+        let is_last =
+            self.change(|state| matches!(&state.phase, Phase::Planned(plan) if plan.id == plan_id));
+        if is_last {
+            self.sync();
+        }
     }
 
     /// Only with a plan on the screen, and once for each.
@@ -853,8 +889,11 @@ impl<W: Work> Session<W> {
             if state.is_copying() || state.shelf.is_running() {
                 return Look::Nothing;
             }
-            if state.outside.tap == Tap::Waiting {
-                return Look::CompareForTap;
+            if let Tap::Waiting(tapped) = state.outside.tap {
+                if tapped.is_fresh() {
+                    return Look::CompareForTap;
+                }
+                state.outside.tap = Tap::None;
             }
             if !(had_left || is_first) {
                 return Look::Nothing;

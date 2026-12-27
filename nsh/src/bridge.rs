@@ -11,7 +11,7 @@ pub type Live = Session<Arc<Engine<Phone<platform::Java>>>>;
 pub fn live() -> Result<&'static Arc<Live>, &'static str> {
     platform::live().map_err(|error| {
         heimdall_core::log(&format!("bridge: {error}"));
-        "O Heimdall não conseguiu começar. Feche o app e abra de novo."
+        "O Heimdall não conseguiu começar. Tire o app da lista de recentes e abra de novo."
     })
 }
 
@@ -124,10 +124,19 @@ mod platform {
         live: Arc<Live>,
     }
 
-    pub fn live() -> Result<&'static Arc<Live>, &'static str> {
-        static PROCESS: OnceLock<Result<Process, String>> = OnceLock::new();
-        let process = PROCESS.get_or_init(begin);
-        process.as_ref().map(|p| &p.live).map_err(String::as_str)
+    pub fn live() -> Result<&'static Arc<Live>, String> {
+        static PROCESS: OnceLock<Process> = OnceLock::new();
+        static BEGINNING: Mutex<()> = Mutex::new(());
+        if let Some(process) = PROCESS.get() {
+            return Ok(&process.live);
+        }
+        let _turn = BEGINNING.lock().unwrap_or_else(PoisonError::into_inner);
+        if PROCESS.get().is_none() {
+            // One that fails has left nothing behind, and opening the app again tries again.
+            let process = begin()?;
+            return Ok(&PROCESS.get_or_init(|| process).live);
+        }
+        Ok(&PROCESS.get().ok_or("the process is gone")?.live)
     }
 
     fn begin() -> Result<Process, String> {

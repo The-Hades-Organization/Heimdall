@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use heimdall_types::{Action, Game};
 use heimdall_view::closing::{Closing, closed};
+use heimdall_view::outlook::WAIT_FOR_COPY;
 
 use crate::session::{ANSWER, Session, Work, within};
 
@@ -24,10 +25,14 @@ impl<W: Work> Session<W> {
     pub fn go_on_closing(self: &Arc<Self>) {
         enum Next {
             Nothing,
+            Wait,
             Close(Game),
             Open(Game),
         }
+        let is_moving = self.change(|state| state.is_moving_saves());
         let next = self.change(|state| match &mut state.screens.closing {
+            // It began after the question.
+            Some((_, Closing::Asking)) if is_moving => Next::Wait,
             Some((game, stage @ Closing::Asking)) => {
                 *stage = Closing::Running;
                 Next::Close(*game)
@@ -41,6 +46,7 @@ impl<W: Work> Session<W> {
         });
         match next {
             Next::Nothing => {}
+            Next::Wait => self.notify(WAIT_FOR_COPY),
             Next::Close(game) => self.close_game(game),
             Next::Open(game) => self.perform(Action::OpenGameInfo(game)),
         }

@@ -27,10 +27,10 @@ pub struct FakeScreens {
     pub peer: Mutex<Option<Option<Peer>>>,
     invitations: Answers<Invitation>,
     guests: Answers<Peer>,
-    scans: Answers<Option<Peer>>,
-    codes: Answers<bool>,
+    pub scans: Answers<Option<Peer>>,
+    pub codes: Answers<bool>,
     pub closings: Answers<()>,
-    forgets: Answers<()>,
+    pub forgets: Answers<()>,
     pub uses: Answers<Copied>,
     pub arrivals: Mutex<Vec<Arrival>>,
     calls: Mutex<Vec<String>>,
@@ -47,12 +47,16 @@ impl FakeScreens {
     }
 }
 
+/// The answer that makes the work panic.
+pub const BREAK: &str = "break";
+
 /// Waits until the test gives the answer.
 async fn next<T>(answers: &Answers<T>) -> Result<T, String> {
     loop {
         sleep(Duration::from_millis(10)).await;
         let answer = answers.lock().unwrap().pop_front();
         if let Some(answer) = answer {
+            assert_ne!(answer.as_ref().err().map(String::as_str), Some(BREAK));
             return answer;
         }
     }

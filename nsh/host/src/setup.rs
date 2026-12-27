@@ -8,7 +8,7 @@ use heimdall_view::panel::{self, AccessGap, Step};
 use heimdall_view::setup::{self as view, CodePairing};
 
 use crate::screens::Screens;
-use crate::session::{Session, Work};
+use crate::session::{BROKE, Session, Work, caught};
 
 /// If the request only opened a dialog, the app never hides and no event signals the
 /// return.
@@ -110,7 +110,7 @@ impl<W: Work> Session<W> {
         self.change(|state| state.screens.setup.is_away = true);
         let session = self.clone();
         self.runtime.spawn(async move {
-            if let Err(reason) = session.work.perform(action).await {
+            if let Err(reason) = caught(BROKE, session.work.perform(action)).await {
                 session.change(|state| state.screens.setup.is_away = false);
                 session.notify(reason);
                 return;
@@ -149,12 +149,12 @@ impl<W: Work> Session<W> {
         let set = |session: &Self, now| session.change(|state| state.screens.setup.code = now);
         let session = self.clone();
         self.runtime.spawn(async move {
-            if let Err(reason) = session.work.prepare_pairing().await {
+            if let Err(reason) = caught(BROKE, session.work.prepare_pairing()).await {
                 return set(&session, CodePairing::Failed(reason));
             }
             set(&session, CodePairing::Waiting);
             // No limit here: the code comes from the person, and the engine has one.
-            let next = match session.work.pair().await {
+            let next = match caught(BROKE, session.work.pair()).await {
                 Ok(true) => CodePairing::Checking,
                 Ok(false) => return set(&session, CodePairing::Idle),
                 Err(reason) => CodePairing::Failed(reason),

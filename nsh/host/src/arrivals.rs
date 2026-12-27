@@ -5,7 +5,7 @@ use std::sync::Arc;
 use heimdall_types::Arrival;
 use heimdall_view::arrivals::{Failure, used};
 
-use crate::session::{ANSWER, Session, Work, within};
+use crate::session::{ANSWER, Session, UNKNOWN, Work, caught, within};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Arrivals {
@@ -49,7 +49,8 @@ impl<W: Work> Session<W> {
         self.runtime.spawn(async move {
             let answered = if is_wanted {
                 // No limit: giving up would not stop it.
-                let copied = session.work.use_arrival(arrival.clone()).await;
+                let using = session.work.use_arrival(arrival.clone());
+                let copied = caught(UNKNOWN, using).await;
                 copied.and_then(|copied| copied.failure.map_or(Ok(()), Err))
             } else {
                 let save_id = arrival.comparison.save_id.clone();
