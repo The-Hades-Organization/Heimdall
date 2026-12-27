@@ -1913,6 +1913,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "heimdall-cloud"
+version = "1.5.0"
+dependencies = [
+ "heimdall-types",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tokio",
+]
+
+[[package]]
 name = "heimdall-core"
 version = "1.5.0"
 dependencies = [
