@@ -165,7 +165,9 @@ for (const theme of THEMES) {
     await picture(app, `restored-${theme}.png`);
     await app.press("text:Desfazer");
     await app.waitFor("text:Restauração de Fazenda Cambucá desfeita", { timeout: 10_000 });
-    await app.back();
+    // Not `app.back()`: the pictures draw the app in a window of its own, where Native Shell
+    // asks only dialogs and stacks. On the phone the app is the root, which is asked.
+    await app.press("label:Voltar");
     await app.waitFor("id:backups-title", { state: "gone" });
   }, LONG);
 
