@@ -9,12 +9,15 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use super::disk::{Digest, Disk, Look};
+use super::spot::folders_of;
 use crate::saves::folder::{EntryKind, Folder};
 use crate::saves::location::{Location, Part};
 
 const VERSION: u32 = 1;
 const MANIFEST: &str = "manifest.json";
-const MAX_RECORD: u64 = 1024 * 1024;
+/// The journal of a restore names the files of both versions, and the folders that they
+/// need. See [`fits`].
+const MAX_RECORD: u64 = 32 * 1024 * 1024;
 /// Far more than the texts read from a save can take, even escaped.
 const MAX_SUMMARY: usize = 64 * 1024;
 /// Far beyond any real save. Checking a forged one could take hours.
@@ -308,6 +311,33 @@ fn is_readable(details: &Details) -> bool {
     }
 }
 
+/// Whether a restore between a save with these files, by their sizes, and any other that
+/// fits too would have room for its journal. A backup that nothing could bring back would
+/// be worse than none.
+pub fn fits<'a>(
+    location: &Location,
+    files: impl Iterator<Item = (&'a Part, u64)>,
+) -> io::Result<bool> {
+    let mut folders = BTreeSet::new();
+    let changes = files.map(|(part, size)| {
+        folders.extend(folders_of(part).map(str::to_owned));
+        let digest = Digest {
+            size,
+            sha256: "0".repeat(64),
+        };
+        Change {
+            part: part.clone(),
+            old: Some(digest.clone()),
+            new: Some(digest),
+        }
+    });
+    let changes = changes.collect();
+    let journal = Journal::new(location, true, folders.into_iter().collect(), changes, true);
+    let room = serde_json::to_vec(&journal)?.len() as u64;
+    // The rest is for what the game keeps next to the files.
+    Ok(room <= MAX_RECORD / 3)
+}
+
 fn invalid(what: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, format!("invalid {what}"))
 }
@@ -337,4 +367,56 @@ fn read<T: DeserializeOwned>(folder: &Folder, name: &str) -> io::Result<T> {
         return Err(invalid("record size"));
     }
     Ok(serde_json::from_slice(&data)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use heimdall_types::games::Limits;
+
+    use super::*;
+
+    fn journal(count: usize, length: usize) -> (Location, Journal) {
+        let location = Location::parse("invented/profile/save").unwrap();
+        let digest = Digest {
+            size: Limits::MOST.bytes,
+            sha256: "f".repeat(64),
+        };
+        let mut folders = Vec::new();
+        // The two versions have nothing in common.
+        let changes = (0..2 * count).map(|number| {
+            let folder = format!("slots/{number:0>width$}", width = length / 2);
+            let part = Part::Inside(format!(
+                "{folder}/{number:0>width$}.sav",
+                width = length / 2
+            ));
+            folders.push(folder);
+            let is_new = number % 2 == 0;
+            Change {
+                part,
+                old: (!is_new).then(|| digest.clone()),
+                new: is_new.then(|| digest.clone()),
+            }
+        });
+        let changes = changes.collect();
+        let journal = Journal::new(&location, true, folders, changes, true);
+        (location, journal)
+    }
+
+    fn half_fits((location, journal): &(Location, Journal)) -> bool {
+        let coming = journal.changes.iter().filter(|change| change.new.is_some());
+        let files = coming.map(|change| (&change.part, Limits::MOST.bytes));
+        fits(location, files).unwrap()
+    }
+
+    #[test]
+    fn whatever_fits_can_be_written_down_with_another_as_large() {
+        // Every save inside the limits, with the longest names that a disk takes.
+        for length in [400, 500] {
+            let largest = journal(Limits::MOST.files, length);
+            assert!(half_fits(&largest), "{length}");
+            let room = serde_json::to_vec(&largest.1).unwrap().len() as u64;
+            assert!(room > 1024 * 1024 && room <= MAX_RECORD, "{length}: {room}");
+        }
+        assert!(!half_fits(&journal(3 * Limits::MOST.files, 500)));
+    }
 }

@@ -13,11 +13,10 @@ use super::records::Journal;
 use super::replace::is_damage;
 use crate::log;
 use crate::saves::folder::{EntryKind, Folder, Metadata};
-use crate::saves::location::{Location, Part};
+use crate::saves::location::{Location, Part, TEMPORARY};
 use crate::saves::{discovery, inside};
 
 /// Hidden, so neither the listing nor the games take these files for saves.
-const TEMPORARY: &str = ".heimdall-";
 /// The journal under way, once more. Only a restore can leave it in the game's folder,
 /// while anyone can write in the store, or delete it.
 const SEAL: &str = ".heimdall-seal";
@@ -466,7 +465,7 @@ fn split_folder<'a>(own: &'a Folder, path: &'a str) -> io::Result<(Place<'a>, &'
 }
 
 /// Every folder on the way to the part, the outer ones first.
-fn folders_of(part: &Part) -> impl Iterator<Item = &str> {
+pub fn folders_of(part: &Part) -> impl Iterator<Item = &str> {
     let path = match part {
         Part::Inside(path) => path.as_str(),
         Part::Map(_) | Part::Summary | Part::Main => "",

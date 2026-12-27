@@ -16,7 +16,7 @@ use super::failure::{Failure, Result};
 use super::fingerprint::{self, Expected};
 use super::pending::{has_pieces, is_in_pieces};
 use super::processes::Processes;
-use super::records::{BackupId, Journal, Manifest, StoredFile};
+use super::records::{BackupId, Journal, Manifest, StoredFile, fits};
 use super::replace::{Hopeless, Unsettled};
 use super::spot::Spot;
 use crate::log;
@@ -443,6 +443,12 @@ impl Vault<'_> {
         let save = spot.read().ok_or(Failure::SaveNotFound)?;
         if !spot.location.exists_with(before.keys()) {
             return Err(Failure::SaveNotFound);
+        }
+        if !fits(
+            &spot.location,
+            before.iter().map(|(part, m)| (part, m.size)),
+        )? {
+            return Err(Failure::TooManyNames);
         }
         let folder = disk.make_folder(store, INCOMING, look.shared)?;
         let mut files = Vec::new();

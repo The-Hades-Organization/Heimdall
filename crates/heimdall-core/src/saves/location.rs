@@ -9,6 +9,9 @@ use heimdall_types::{Game, SaveKind};
 use serde::{Deserialize, Serialize};
 
 /// Longest name the file system takes, in bytes.
+/// Starts the names of what Heimdall leaves next to a save during a replacement.
+pub const TEMPORARY: &str = ".heimdall-";
+
 const MAX_NAME: usize = 255;
 /// Folders inside the one of a save, down to a file.
 pub const MAX_DEPTH: usize = 8;

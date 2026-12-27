@@ -9,7 +9,7 @@ use heimdall_types::games::{Names, Saves, Unit};
 use heimdall_types::{FolderState, Game, GameSaves, Save, SaveKind, Warning};
 
 use super::folder::{EntryKind, Folder, Metadata};
-use super::location::{self, Location, Part};
+use super::location::{self, Location, Part, TEMPORARY};
 use super::{MAX_TEXT, Summary, character, inside, io_warning, region, stardew, world};
 
 const FARM_SUMMARY: &[u8] = b"SaveGameInfo";
@@ -66,28 +66,54 @@ pub fn open_saves(root: &Path, game: Game, saves: &'static Saves) -> io::Result<
 }
 
 /// The one place where the game keeps these saves. An empty folder in another place is
-/// nothing, but with saves in two there is no telling which ones the game reads.
+/// nothing, but with saves in two there is no telling which ones the game reads. With
+/// nothing in either it is `NotFound`, until the game shows which one it uses.
 fn open_root(package: &Folder, game: Game, saves: &'static Saves) -> io::Result<Folder> {
-    let mut first = None;
-    let mut with_saves = None;
+    let mut found = Vec::new();
     for root in saves.roots {
-        let folder = match open_path(package, root) {
-            Ok(folder) => folder,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+        match open_path(package, root) {
+            Ok(folder) => found.push(folder),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
-        };
-        if saves.roots.len() == 1 {
-            return Ok(folder);
-        }
-        if list(&folder, game, saves)?.is_empty() {
-            first.get_or_insert(folder);
-        } else if with_saves.replace(folder).is_some() {
-            return Err(io::Error::other("saves in more than one place"));
         }
     }
-    with_saves
-        .or(first)
-        .ok_or_else(|| io::ErrorKind::NotFound.into())
+    if found.len() > 1 {
+        let mut used = Vec::new();
+        for folder in found {
+            // A replacement cut short may have left nothing else that shows.
+            if !list(&folder, game, saves)?.is_empty() || has_traces(&folder)? {
+                used.push(folder);
+            }
+        }
+        found = used;
+    }
+    let folder = found.pop().ok_or(io::ErrorKind::NotFound)?;
+    if found.is_empty() {
+        Ok(folder)
+    } else {
+        Err(io::Error::other("saves in more than one place"))
+    }
+}
+
+/// Whether Heimdall was in the middle of something here, or in the folder of a save.
+fn has_traces(folder: &Folder) -> io::Result<bool> {
+    let is_trace = |name: &[u8]| name.starts_with(TEMPORARY.as_bytes());
+    for name in folder.all_names()? {
+        let name = name?;
+        if is_trace(&name) {
+            return Ok(true);
+        }
+        let metadata = folder.metadata(&name)?;
+        if metadata.is_none_or(|metadata| metadata.kind != EntryKind::Folder) {
+            continue;
+        }
+        for name in folder.subfolder(&name)?.all_names()? {
+            if is_trace(&name?) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// `None` when `folder` does not have this save.

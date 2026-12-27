@@ -11,6 +11,8 @@ use crate::transfer;
 
 const TINY: &str = "data/com.example.tinytown";
 const CITY: &str = "invented/cities/elm.city";
+/// Enough for the journal to be over the 1 MiB that it once had.
+const MANY: usize = 1000;
 const PROFILE: &str = "invented/profile/save";
 
 impl Phone {
@@ -203,6 +205,91 @@ fn saves_in_two_places_are_not_touched() {
     phone.restore(&id).unwrap_err();
     phone.vault(&never_fails).create(TOWN).unwrap_err();
     assert_eq!(phone.files("data"), before);
+
+    // Empty both, nothing says which of them the game reads.
+    for folder in [&other[..], TOWNS] {
+        fs::remove_dir_all(phone.root.join(folder)).unwrap();
+        fs::create_dir_all(phone.root.join(folder)).unwrap();
+    }
+    assert_eq!(phone.plain().1, []);
+    let refusal = phone.restore(&id).unwrap_err();
+    assert!(
+        matches!(refusal, Failure::SavesFolderMissing(_)),
+        "{refusal:?}"
+    );
+    assert_eq!(phone.files("data"), files(&[]));
+}
+
+/// The other place is empty, and so may this one look in the middle of a swap.
+#[test]
+fn a_restore_killed_at_any_step_is_settled_where_it_was() {
+    for (name, old) in [("none", &[][..]), ("over", &[("oak/level.dat", "old")])] {
+        let mut ended = [0, 0];
+        for at in 0.. {
+            let phone = Phone::new(&format!("plain-roots-{name}"));
+            phone.write_all(TOWNS, &[("oak/level.dat", "new"), ("oak/a", "new a")]);
+            let new = phone.files(TOWNS);
+            let id = phone.create(TOWN);
+            fs::remove_dir_all(phone.root.join(TOWNS).join("oak")).unwrap();
+            // Another save shows where, until it is gone too.
+            phone
+                .write_all(TOWNS, old)
+                .write_all(TOWNS, &[("elm/level.dat", "elm")]);
+            fs::create_dir_all(phone.root.join(format!("{TINY}/files/games/worlds"))).unwrap();
+            let step = Cell::new(0);
+            let stopped = Cell::new(false);
+            let hook = |_| {
+                if step.replace(step.get() + 1) == at {
+                    stopped.set(true);
+                    resume_unwind(Box::new("killed"));
+                }
+                Ok(())
+            };
+            let vault = phone.vault(&hook);
+            catch_unwind(AssertUnwindSafe(|| vault.restore(&id).ok())).ok();
+            fs::remove_dir_all(phone.root.join(TOWNS).join("elm")).unwrap();
+            phone.vault(&never_fails).recover().unwrap();
+            let now = phone.files(TOWNS);
+            assert!(
+                now == files(old) || now == new,
+                "{name} at step {at}: {now:?}"
+            );
+            ended[usize::from(now == new)] += 1;
+            assert_eq!(phone.pending(), 0, "{name} at step {at}");
+            assert_eq!(
+                phone.files(&format!("{TINY}/files/games/worlds")),
+                files(&[])
+            );
+            if !stopped.get() {
+                break;
+            }
+        }
+        assert!(ended.iter().all(|count| *count > 0), "{name}: {ended:?}");
+    }
+}
+
+#[test]
+fn a_save_at_the_limit_of_files_comes_back_over_a_completely_different_one() {
+    let phone = Phone::new("plain-many");
+    let write = |version: &str, count: usize| {
+        let save = phone.root.join(TINY).join("files/save");
+        fs::remove_dir_all(&save).ok();
+        // With the name of the version in the paths, no file is in both.
+        for number in 0..count {
+            let folder = save.join("slots").join(format!("{version}{number:0>200}"));
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join(format!("{number:0>190}.sav")), version).unwrap();
+        }
+        fs::write(save.join("profile.dat"), version).unwrap();
+    };
+    write("a", MANY - 1);
+    let id = phone.create(PROFILE);
+    let first = phone.print(PROFILE).unwrap();
+    write("b", MANY - 1);
+    let replaced = phone.restore(&id).unwrap().replaced.unwrap();
+    assert_eq!(phone.print(PROFILE), Some(first));
+    phone.restore(&replaced).unwrap();
+    assert_eq!(phone.files(TINY)["files/save/profile.dat"], "b");
 }
 
 #[test]

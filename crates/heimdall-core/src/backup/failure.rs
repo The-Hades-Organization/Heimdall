@@ -21,6 +21,8 @@ pub enum Failure {
     /// Without its main file, the save cannot be declared good.
     IncompleteSave,
     SaveChanged,
+    /// Its files have more names than a restore could write down.
+    TooManyNames,
     SavesFolderMissing(Game),
     GameOpen(Game),
     GameUnknown(Game),
@@ -74,6 +76,7 @@ impl Failure {
             | Self::SaveNotFound
             | Self::IncompleteSave
             | Self::SaveChanged
+            | Self::TooManyNames
             | Self::SavesFolderMissing(_)
             | Self::GameOpen(_)
             | Self::GameUnknown(_)
@@ -109,6 +112,7 @@ impl Failure {
             | Self::SaveNotFound
             | Self::IncompleteSave
             | Self::SaveChanged
+            | Self::TooManyNames
             | Self::SavesFolderMissing(_)
             | Self::Disk(_)
             | Self::Settled(_)
@@ -171,6 +175,11 @@ impl Failure {
             Self::SaveChanged => "O save mudou durante a cópia. Nada foi alterado. Feche o jogo e \
                                   tente de novo."
                 .into(),
+            Self::TooManyNames => {
+                "Este save tem arquivos demais para o Heimdall copiar e depois trazer de volta. \
+                 Nada foi alterado."
+                    .into()
+            }
             Self::SavesFolderMissing(game) => format!(
                 "Falta a pasta de saves do {}. Nada foi alterado. Instale o \
                  jogo, abra-o uma vez e tente de novo.",
