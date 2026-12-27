@@ -8,10 +8,11 @@ use std::time::Duration;
 
 use heimdall_engine::{Engine, Host};
 use heimdall_types::{
-    Ahead, Backups, Glance, GlanceList, Peer, RestoreFailure, Restored, Snapshot,
+    Ahead, Backups, Glance, GlanceList, Peer, RestoreFailure, Restored, Shortcuts, Snapshot,
 };
 use heimdall_view::outlook::{Outlook, Phase};
 use heimdall_view::record::{self, Record};
+use heimdall_view::shortcuts::Shortcut;
 use heimdall_view::{glance, panel};
 use tokio::time::Instant;
 
@@ -36,6 +37,9 @@ pub trait Keeper: Send + Sync + 'static {
         on: bool,
         sends: bool,
     ) -> impl Future<Output = Result<(), String>> + Send;
+    fn shortcuts(&self) -> impl Future<Output = Result<Shortcuts, String>> + Send;
+    fn add_shortcut(&self, shortcut: Shortcut)
+    -> impl Future<Output = Result<bool, String>> + Send;
 }
 
 /// Each one is the method of the engine with the same name.
@@ -70,6 +74,17 @@ impl<H: Host> Keeper for Arc<Engine<H>> {
 
     async fn set_works_ahead(&self, on: bool, sends: bool) -> Result<(), String> {
         Engine::set_works_ahead(self, on, sends).await
+    }
+
+    async fn shortcuts(&self) -> Result<Shortcuts, String> {
+        Engine::shortcuts(self).await
+    }
+
+    async fn add_shortcut(&self, shortcut: Shortcut) -> Result<bool, String> {
+        match shortcut {
+            Shortcut::Tile => Engine::add_tile(self).await,
+            Shortcut::Widget(kind) => Engine::add_widget(self, kind).await,
+        }
     }
 }
 
@@ -343,13 +358,31 @@ impl<W: Work> Session<W> {
     /// Whether the person lets Heimdall work with the app closed.
     pub async fn works_ahead(self: &Arc<Self>) -> Result<Ahead, String> {
         let session = self.clone();
-        self.answer(async move { session.work.works_ahead().await })
+        self.answer(async move { within(ANSWER, session.work.works_ahead()).await })
             .await
     }
 
     pub async fn set_works_ahead(self: &Arc<Self>, ahead: Ahead) -> Result<(), String> {
         let session = self.clone();
-        self.answer(async move { session.work.set_works_ahead(ahead.on, ahead.sends).await })
+        self.answer(async move {
+            within(ANSWER, session.work.set_works_ahead(ahead.on, ahead.sends)).await
+        })
+        .await
+    }
+
+    /// Where Heimdall already is, outside the app. `None` when nobody could say.
+    pub async fn shortcuts(self: &Arc<Self>) -> Option<Shortcuts> {
+        let session = self.clone();
+        self.answer(async move { within(ANSWER, session.work.shortcuts()).await })
+            .await
+            .ok()
+    }
+
+    /// `false` when it was not added, or Android did not even ask. No limit: the person
+    /// answers it.
+    pub async fn add_shortcut(self: &Arc<Self>, shortcut: Shortcut) -> Result<bool, String> {
+        let session = self.clone();
+        self.answer(async move { session.work.add_shortcut(shortcut).await })
             .await
     }
 
@@ -358,7 +391,7 @@ impl<W: Work> Session<W> {
         &self,
         work: impl Future<Output = Result<T, String>> + Send + 'static,
     ) -> Result<T, String> {
-        let answer = self.runtime.spawn(within(ANSWER, work)).await;
+        let answer = self.runtime.spawn(work).await;
         answer.unwrap_or_else(|_| Err(TOOK_TOO_LONG.into()))
     }
 }

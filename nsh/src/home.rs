@@ -17,7 +17,7 @@ use crate::theme::{
     EASE_OUT, Theme, Type, is_large_text, is_wide, panel_motion, safe_bottom, words,
 };
 use crate::ui::Ui;
-use crate::{ahead, backups, clock, dialogs, help, menu, pairing, setup, sheets};
+use crate::{ahead, backups, clock, dialogs, help, menu, pairing, setup, sheets, shortcuts};
 use heimdall_view::icons::Icon;
 use heimdall_view::outlook::{BadgeTone, Mark};
 use heimdall_view::panel::{self, Group, Panel, PanelAction, Tone};
@@ -59,6 +59,7 @@ pub fn home() -> impl IntoElement {
         .child(sheets::details(ui))
         .child(help::help(ui))
         .child(ahead::ahead_sheet(ui))
+        .child(shortcuts::shortcuts_sheet(ui))
         .child(menu::menu(ui))
         .child(dialogs::closing(ui))
         .child(dialogs::unpairing(ui))

@@ -11,6 +11,7 @@ use heimdall_view::ahead::TITLE as AHEAD;
 use heimdall_view::icons::Icon;
 use heimdall_view::outlook::peer_name;
 use heimdall_view::pairing;
+use heimdall_view::shortcuts::TITLE as SHORTCUTS;
 
 /// One line of the menu, which closes with it.
 fn line(ui: Ui, shown: Icon, label: String, run: impl Fn() + 'static) -> AnyElement {
@@ -42,6 +43,9 @@ fn lines(ui: Ui) -> Vec<AnyElement> {
         Some(peer_name(&outlook.peer))
     });
     let mut lines = vec![
+        line(ui, Icon::Widget, SHORTCUTS.into(), move || {
+            ui.open_shortcuts();
+        }),
         line(ui, Icon::Clock, AHEAD.into(), move || ui.open_ahead()),
         line(
             ui,

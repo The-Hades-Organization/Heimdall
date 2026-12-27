@@ -1,8 +1,10 @@
 //! The buttons of `keeping.rs` on the saves of this phone.
 
 use heimdall_host::{Closed, Cover};
-use heimdall_types::Game;
+use heimdall_types::{Game, Shortcuts};
 use heimdall_view::ahead::Switch;
+use heimdall_view::shortcuts::Shortcut;
+use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 
 use crate::bridge::{self, Live};
@@ -19,6 +21,12 @@ impl Ui {
             self.keeping.collapsed[i].set(closed.backups.contains(&game));
         }
         effect(move || live.set_cover(self.cover()));
+        // Android answers about a widget only by having it, or not, when the app is back.
+        effect(move || {
+            if lifecycle() == Lifecycle::Active && self.keeping.are_shortcuts_open.get_untracked() {
+                self.start(async move { self.look_at_shortcuts().await });
+            }
+        });
         // Nothing may stay under the setup when it becomes the only screen.
         let is_setup_root = computed(move || self.reading.with(|r| r.screens.setup.is_root));
         effect(move || {
@@ -35,6 +43,7 @@ impl Ui {
             self.is_sheet_open,
             self.is_menu_open,
             self.keeping.is_ahead_open,
+            self.keeping.are_shortcuts_open,
         ];
         // Each one is read, so that the effect follows them all.
         let is_any_open = sheets.map(|sheet| sheet.get()).contains(&true) | self.help.is_open();
@@ -54,6 +63,7 @@ impl Ui {
         self.is_menu_open.set(false);
         self.help.close();
         self.keeping.is_ahead_open.set(false);
+        self.keeping.are_shortcuts_open.set(false);
         self.keeping.are_backups_open.set(false);
     }
 
@@ -70,6 +80,14 @@ impl Ui {
                 backups: closed(self.keeping.collapsed),
             });
         }
+    }
+
+    pub async fn find_shortcuts(self) -> Option<Shortcuts> {
+        bridge::live().ok()?.shortcuts().await
+    }
+
+    pub async fn ask_for_shortcut(self, shortcut: Shortcut) -> Result<bool, String> {
+        bridge::live()?.add_shortcut(shortcut).await
     }
 
     pub fn load_ahead(self) {

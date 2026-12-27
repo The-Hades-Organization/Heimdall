@@ -28,10 +28,12 @@ mod scenes;
 mod screens;
 mod setup;
 mod sheets;
+mod shortcuts;
 #[cfg(feature = "samples")]
 mod stages;
 mod theme;
 mod ui;
+mod widgets;
 
 use nsh_core::prelude::*;
 

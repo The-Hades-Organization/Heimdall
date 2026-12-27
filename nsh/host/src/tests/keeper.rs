@@ -9,10 +9,11 @@ use std::time::Duration;
 use heimdall_engine::Event;
 use heimdall_types::{
     Ahead, Backup, Backups, FolderState, Game, GameSaves, Glance, GlanceList, GlanceSide,
-    RestoreFailure, Restored, Snapshot, Verdict,
+    RestoreFailure, Restored, Shortcuts, Snapshot, Verdict, WidgetKind,
 };
 use heimdall_view::outlook::Phase;
 use heimdall_view::restore::{Errand, Request, Stage};
+use heimdall_view::shortcuts::Shortcut;
 use tokio::runtime::Handle;
 use tokio::sync::Notify;
 use tokio::time::sleep;
@@ -34,6 +35,7 @@ pub struct Keeps {
     glances: Mutex<Vec<Glance>>,
     lists: Mutex<Vec<GlanceList>>,
     ahead: Mutex<Ahead>,
+    shortcuts: Mutex<Shortcuts>,
 }
 
 impl Keeper for FakeWork {
@@ -81,6 +83,21 @@ impl Keeper for FakeWork {
             refused: false,
         };
         Ok(())
+    }
+
+    async fn shortcuts(&self) -> Result<Shortcuts, String> {
+        Ok(self.keeps.shortcuts.lock().unwrap().clone())
+    }
+
+    async fn add_shortcut(&self, shortcut: Shortcut) -> Result<bool, String> {
+        // Longer than any limit: the person is reading.
+        sleep(Duration::from_secs(3_000)).await;
+        let mut there = self.keeps.shortcuts.lock().unwrap();
+        match shortcut {
+            Shortcut::Tile => there.tile = Some(true),
+            Shortcut::Widget(kind) => there.added.push(kind),
+        }
+        Ok(true)
     }
 }
 
@@ -429,6 +446,16 @@ async fn working_ahead_is_as_the_person_left_it() {
 }
 
 /// From the session to what Kotlin gets, with the real engine in between.
+#[tokio::test(start_paused = true)]
+async fn android_may_take_its_time_to_add_a_shortcut() {
+    let session = session([]);
+    assert_eq!(session.shortcuts().await, Some(Shortcuts::default()));
+    for shortcut in [Shortcut::Tile, Shortcut::Widget(WidgetKind::Save)] {
+        assert_eq!(session.add_shortcut(shortcut).await, Ok(true));
+        assert!(shortcut.is_there(session.shortcuts().await.as_ref()));
+    }
+}
+
 #[tokio::test]
 async fn the_widgets_and_the_switches_reach_kotlin() {
     let (phone, _, _events) = super::phone("keeper");

@@ -6,10 +6,12 @@ use std::time::Duration;
 
 use heimdall_host::Shelf;
 use heimdall_types::{
-    Ahead, Backup, Details, Game, RestoreFailure, Save, SaveKind, Season, Snapshot, Warning,
+    Ahead, Backup, Details, Game, RestoreFailure, Save, SaveKind, Season, Shortcuts, Snapshot,
+    Warning, WidgetKind,
 };
 use heimdall_view::ahead::Switch;
 use heimdall_view::restore::{Request, Stage};
+use heimdall_view::shortcuts::Shortcut;
 use nsh_core::prelude::*;
 
 use crate::samples::Scene;
@@ -36,10 +38,13 @@ pub enum KeptScene {
     AheadOff,
     AheadOn,
     AheadRefused,
+    Shortcuts,
+    ShortcutsAdded,
+    ShortcutsByHand,
 }
 
 impl KeptScene {
-    pub const ALL: [(Self, &str); 13] = [
+    pub const ALL: [(Self, &str); 16] = [
         (Self::Loading, "Backups: lendo"),
         (Self::Empty, "Backups: nenhum"),
         (Self::Extremes, "Backups: nomes iguais"),
@@ -53,6 +58,9 @@ impl KeptScene {
         (Self::AheadOff, "App fechado: desligado"),
         (Self::AheadOn, "App fechado: ligado"),
         (Self::AheadRefused, "App fechado: recusado"),
+        (Self::Shortcuts, "Atalhos: nenhum"),
+        (Self::ShortcutsAdded, "Atalhos: na tela"),
+        (Self::ShortcutsByHand, "Atalhos: na mão"),
     ];
 }
 
@@ -186,7 +194,32 @@ impl Ui {
             }));
             self.open_ahead();
         };
+        let widgets = |found: Shortcuts, told: Option<(Shortcut, String)>| {
+            self.keeping.found.set(Some(Some(found)));
+            self.open_shortcuts();
+            self.keeping.told.set(told);
+        };
+        let none = Shortcuts {
+            tile: Some(false),
+            ..Shortcuts::default()
+        };
         match scene {
+            KeptScene::Shortcuts => widgets(none, None),
+            KeptScene::ShortcutsAdded => {
+                let added = vec![WidgetKind::Adaptive, WidgetKind::Save];
+                let found = Shortcuts {
+                    tile: Some(true),
+                    widget: Some(true),
+                    added,
+                };
+                widgets(found, None);
+            }
+            KeptScene::ShortcutsByHand => {
+                let reason = "A tela inicial não aceitou o pedido. Toque e segure nela, abra a \
+                              lista de widgets e escolha o Heimdall.";
+                let adaptive = Shortcut::Widget(WidgetKind::Adaptive);
+                widgets(none, Some((adaptive, reason.into())));
+            }
             KeptScene::AheadOff => ahead(false, false),
             KeptScene::AheadOn => ahead(true, false),
             KeptScene::AheadRefused => ahead(true, true),
@@ -228,6 +261,28 @@ impl Ui {
     pub fn undo_restore(self, request: Request) {
         self.ask(Ask::OpenRestore(request));
         self.confirm_restore();
+    }
+
+    pub async fn find_shortcuts(self) -> Option<Shortcuts> {
+        let found = self.keeping.found.get_untracked().flatten();
+        found.or_else(|| {
+            Some(Shortcuts {
+                tile: Some(false),
+                ..Shortcuts::default()
+            })
+        })
+    }
+
+    pub async fn ask_for_shortcut(self, shortcut: Shortcut) -> Result<bool, String> {
+        timer(RESTORE_TIME).await;
+        self.keeping.found.update(|found| {
+            let found = found.get_or_insert_default().get_or_insert_default();
+            match shortcut {
+                Shortcut::Tile => found.tile = Some(true),
+                Shortcut::Widget(kind) => found.added.push(kind),
+            }
+        });
+        Ok(true)
     }
 
     pub fn load_ahead(self) {

@@ -1,10 +1,11 @@
 //! What the screens of the backups and of the work with the app closed keep. What their
 //! buttons do is in `keeping_live.rs`, or in `keeping_samples.rs` with made-up saves.
 
-use heimdall_types::{Ahead, Game, Save};
+use heimdall_types::{Ahead, Game, Save, Shortcuts};
 use heimdall_view::backups::newest_of;
 use heimdall_view::icons::Icon;
 use heimdall_view::restore::Request;
+use heimdall_view::shortcuts::{SETS, Shortcut};
 use heimdall_view::text;
 use nsh_core::prelude::*;
 
@@ -26,6 +27,13 @@ pub struct Keeping {
     pub ahead: Signal<Option<Ahead>>,
     pub is_ahead_changing: Signal<bool>,
     pub ahead_failure: Signal<Option<String>>,
+    pub are_shortcuts_open: Signal<bool>,
+    /// `None` until the first answer; inside, `None` when nobody could say.
+    pub found: Signal<Option<Option<Shortcuts>>>,
+    /// Those that Android has not answered about yet.
+    pub adding: Signal<Vec<Shortcut>>,
+    /// The last answer that needs words, beside the row it is about.
+    pub told: Signal<Option<(Shortcut, String)>>,
     /// What the button of the notice does.
     pub undo: Stored<Option<Request>>,
 }
@@ -40,6 +48,10 @@ impl Keeping {
             ahead: signal(None),
             is_ahead_changing: signal(false),
             ahead_failure: signal(None),
+            are_shortcuts_open: signal(false),
+            found: signal(None),
+            adding: signal(Vec::new()),
+            told: signal(None),
             undo: stored(None),
         }
     }
@@ -73,6 +85,48 @@ impl Ui {
         self.drop_undo();
         self.keeping.is_ahead_open.set(true);
         self.load_ahead();
+    }
+
+    pub fn open_shortcuts(self) {
+        self.keeping.told.set(None);
+        self.drop_undo();
+        self.keeping.are_shortcuts_open.set(true);
+        self.start(async move { self.look_at_shortcuts().await });
+    }
+
+    /// What Android says now, telling a screen reader what has just come.
+    pub async fn look_at_shortcuts(self) {
+        let now = self.find_shortcuts().await;
+        let before = self.keeping.found.get_untracked();
+        self.keeping.found.set(Some(now.clone()));
+        let Some(before) = before else { return };
+        let of_widgets = SETS.iter().flat_map(|set| set.kinds);
+        let every = of_widgets.map(|kind| Shortcut::Widget(*kind));
+        for shortcut in every.chain([Shortcut::Tile]) {
+            if shortcut.is_there(now.as_ref()) && !shortcut.is_there(before.as_ref()) {
+                announce_for_accessibility(shortcut.arrival());
+            }
+        }
+    }
+
+    pub fn add_shortcut(self, shortcut: Shortcut) {
+        let keeping = self.keeping;
+        if keeping
+            .adding
+            .with_untracked(|adding| adding.contains(&shortcut))
+        {
+            return;
+        }
+        keeping.adding.update(|adding| adding.push(shortcut));
+        keeping.told.set(None);
+        self.start(async move {
+            let answer = shortcut.answer(self.ask_for_shortcut(shortcut).await);
+            self.look_at_shortcuts().await;
+            keeping
+                .adding
+                .update(|adding| adding.retain(|other| *other != shortcut));
+            keeping.told.set(answer.map(|text| (shortcut, text)));
+        });
     }
 
     /// Asks before anything happens, over what is open.
