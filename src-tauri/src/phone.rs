@@ -89,6 +89,14 @@ impl Phone for AndroidPhone {
         parse_or(&json, UNREADABLE_PARCEL)
     }
 
+    /// Without noting an open game: if it still is open later, the install says so.
+    async fn stage_base(&self, save_id: &str) -> Result<Parcel> {
+        let request = Request::Stage {
+            save_id: save_id.into(),
+        };
+        parse_or(&ask(&self.app, &request).await?, UNREADABLE_PARCEL)
+    }
+
     /// In the app itself, which owns the inbox: another trip to the privileged process
     /// would only read the same files.
     async fn check(&self, save_id: &str, parcel_id: &str) -> Result<()> {

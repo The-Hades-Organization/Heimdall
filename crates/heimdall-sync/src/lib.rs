@@ -52,6 +52,11 @@ pub trait Phone: Send + Sync + 'static {
     fn name(&self) -> String;
     fn catalog(&self) -> impl Future<Output = Result<Catalog>> + Send;
     fn stage(&self, save_id: &str) -> impl Future<Output = Result<Parcel>> + Send;
+    /// The same, of a save about to be replaced. Failing only makes the copy slower, so
+    /// the person does not hear of it.
+    fn stage_base(&self, save_id: &str) -> impl Future<Output = Result<Parcel>> + Send {
+        self.stage(save_id)
+    }
     /// Whether a received parcel is a whole `save_id`, before it gets anywhere near the
     /// games. A format that Heimdall does not know is no reason to refuse it.
     fn check(&self, save_id: &str, parcel_id: &str) -> impl Future<Output = Result<()>> + Send;
