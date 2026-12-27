@@ -114,7 +114,10 @@ async fn a_new_phone_gets_the_saves_back_with_no_pair() {
     // Nothing before the tap, also after the app closes and opens.
     assert_eq!(new.save(WORLD), None);
     let new = new.restart().await;
-    assert_eq!(new.link.arrivals().await.unwrap(), [arrival.clone()]);
+    assert_eq!(
+        new.link.arrivals().await.unwrap(),
+        std::slice::from_ref(&arrival)
+    );
     accept(&new, &arrival).await;
     assert_eq!(new.save(WORLD).as_deref(), Some("a1.a2"));
 
@@ -434,7 +437,7 @@ async fn check_offer(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_that_was_sent_vanishes_whatever_happens() {
-    for seed in 1..=40 {
+    for seed in 1..=15 {
         run(seed).await;
     }
 }

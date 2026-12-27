@@ -47,6 +47,9 @@
 //!   app, and coming back is when the engine looks for a press. The other phone can only
 //!   reach this one, and leave a save in place here, while the app is on the screen or a
 //!   copy goes on.
+//! - **The Google account**, if it has one: [`Engine::with_account`] in place of
+//!   [`Engine::new`]. Without it everything else works the same. The commands are those of
+//!   `cloud.rs`; [`Engine::cloud_send`] also goes on to its end if dropped.
 //! - **A log.** Failures that the person does not see go to the standard error, which
 //!   Android throws away: the host sends it to logcat. The lines never have the name of a
 //!   save, a code or a key.

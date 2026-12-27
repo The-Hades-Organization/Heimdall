@@ -132,20 +132,20 @@ impl<P: Phone> Inner<P> {
         })
     }
 
-    fn change_all(&self, change: impl Fn(&mut History)) -> Result<()> {
+    pub fn doubt(&self) -> Result<()> {
         let mut past = lock(&self.past);
         let save_ids: Vec<_> = past.histories.keys().cloned().collect();
-        past.change(&self.store, &save_ids, |_, history| change(history))
-    }
-
-    pub fn doubt(&self) -> Result<()> {
-        self.change_all(History::doubt)
+        past.change(&self.store, &save_ids, |_, history| history.doubt())
     }
 
     pub async fn trust(&self) -> Result<()> {
         // What is in place now, first.
-        self.catalog().await?;
-        self.change_all(History::trust)
+        let view = View::new(self.catalog().await?);
+        let mut past = lock(&self.past);
+        let mut save_ids: Vec<_> = past.histories.keys().cloned().collect();
+        // What could not be read may be the one that was replaced.
+        save_ids.retain(|save_id| view.look_up(save_id) != Found::Unknown);
+        past.change(&self.store, &save_ids, |_, history| history.trust())
     }
 
     pub fn learn_past(&self, save_id: &str, fingerprint: &str, ancestors: &[String]) -> Result<()> {

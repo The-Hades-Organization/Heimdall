@@ -212,7 +212,8 @@ async fn a_full_shelf_and_a_lost_permission_are_said_as_they_are() {
 #[tokio::test]
 async fn damaged_files_are_no_version() {
     for hides_digests in [false, true] {
-        let changes: [(&str, fn(&mut Vec<u8>)); 4] = [
+        type Change = fn(&mut Vec<u8>);
+        let changes: [(&str, Change); 4] = [
             ("content", |data| data[3] ^= 1),
             ("content", |data| data.truncate(10)),
             ("version", |data| data.truncate(10)),
