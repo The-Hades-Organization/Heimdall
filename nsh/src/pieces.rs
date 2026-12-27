@@ -8,12 +8,12 @@ use nsh_core::canvas::{FillRule, svg_path};
 use nsh_core::prelude::*;
 use nsh_core::{AccessibilityValue, LiveRegion};
 
-use crate::icons::Icon;
-use crate::outlook::{BadgeTone, Mark};
-use crate::panel::{Progress, Shape, Tone};
 use crate::theme::{
     EASE_OUT, EASE_OUT_LONG, Theme, Type, is_large_text, is_wide, safe_bottom, words,
 };
+use heimdall_view::icons::Icon;
+use heimdall_view::outlook::{BadgeTone, Mark};
+use heimdall_view::panel::{Progress, Shape, Tone};
 
 fn paint(color: AdaptiveColor) -> Hsla {
     if dark() { color.dark } else { color.light }

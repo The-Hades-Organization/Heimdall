@@ -5,12 +5,12 @@ use std::time::Duration;
 use heimdall_types::{Copied, Direction, Game, Report, Save, Snapshot, Status, Verdict};
 use nsh_core::prelude::*;
 
-use crate::outlook::{CopyStep, Decision, Outlook, Phase, any_version};
-use crate::panel::{self, Failure, Panel, PanelAction};
 use crate::pieces::Notice;
 use crate::samples::{self, Scene};
 use crate::theme::{Palette, Theme};
 use crate::{bridge, clock};
+use heimdall_view::outlook::{CopyStep, Decision, Outlook, Phase, any_version};
+use heimdall_view::panel::{self, Failure, Panel, PanelAction};
 
 const NOTICE_TIME: Duration = Duration::from_secs(6);
 /// Long enough to find the button with a screen reader.

@@ -798,7 +798,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "heimdall-adb"
-version = "1.2.1"
+version = "1.5.0"
 dependencies = [
  "libadb",
  "tokio",
@@ -806,7 +806,7 @@ dependencies = [
 
 [[package]]
 name = "heimdall-core"
-version = "1.2.1"
+version = "1.5.0"
 dependencies = [
  "aes 0.9.4",
  "cbc",
@@ -825,6 +825,7 @@ dependencies = [
  "heimdall-adb",
  "heimdall-core",
  "heimdall-types",
+ "heimdall-view",
  "jni",
  "libc",
  "ndk-context",
@@ -837,8 +838,16 @@ dependencies = [
 
 [[package]]
 name = "heimdall-types"
-version = "1.2.1"
+version = "1.5.0"
 dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "heimdall-view"
+version = "1.5.0"
+dependencies = [
+ "heimdall-types",
  "serde",
 ]
 

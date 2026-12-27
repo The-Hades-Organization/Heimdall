@@ -10,10 +10,10 @@ use heimdall_types::{
 };
 use nsh_core::prelude::{ImageAsset, asset};
 
-use crate::outlook::{CopyStep, Copying, Outlook, Phase};
-use crate::panel::Failure;
-use crate::text;
 use crate::ui::Reading;
+use heimdall_view::outlook::{CopyStep, Copying, Outlook, Phase};
+use heimdall_view::panel::Failure;
+use heimdall_view::text;
 
 const MINUTE: u64 = 60_000;
 const HOUR: u64 = 60 * MINUTE;

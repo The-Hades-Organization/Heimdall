@@ -2,7 +2,7 @@
 
 use nsh_core::time::unix_ms;
 
-use crate::text::Moment;
+use heimdall_view::text::Moment;
 
 pub fn now() -> u64 {
     unix_ms() as u64

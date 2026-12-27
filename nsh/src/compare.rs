@@ -6,75 +6,14 @@ use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
 use crate::clock;
-use crate::icons::Icon;
-use crate::outlook::{Body, Outlook, newest};
 use crate::pieces::{icon, state_layer};
-use crate::text;
 use crate::theme::{Theme, Type, is_large_text, words};
+use heimdall_view::compare::{Facts, compare_facts, equal_line};
+use heimdall_view::icons::Icon;
+use heimdall_view::outlook::{Body, newest};
+use heimdall_view::text;
 
 const HERE: &str = "Neste celular";
-
-// The next four are copied from `frontend/src/compare.rs`, where they live beside the view.
-
-type Fact = (&'static str, String);
-
-/// The facts that differ, side by side, and the ones that do not.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Facts {
-    different: Vec<(&'static str, String, String)>,
-    equal: Vec<Fact>,
-}
-
-fn compare_facts(here: &[Fact], there: &[Fact]) -> Facts {
-    const UNKNOWN: &str = "Desconhecido";
-    let find = |facts: &[Fact], name| {
-        facts
-            .iter()
-            .find(|(n, _)| *n == name)
-            .map_or_else(|| UNKNOWN.to_owned(), |(_, value)| value.clone())
-    };
-    let mut names: Vec<&'static str> = here.iter().map(|(name, _)| *name).collect();
-    for (name, _) in there {
-        if !names.contains(name) {
-            names.push(name);
-        }
-    }
-    let mut facts = Facts::default();
-    for name in names {
-        let (here, there) = (find(here, name), find(there, name));
-        if here == there {
-            facts.equal.push((name, here));
-        } else {
-            facts.different.push((name, here, there));
-        }
-    }
-    facts
-}
-
-fn equal_line(equal: &[Fact]) -> Option<String> {
-    let facts: Vec<String> = equal
-        .iter()
-        .map(|(name, value)| format!("{} {}", name.to_lowercase(), value.to_lowercase()))
-        .collect();
-    (!facts.is_empty()).then(|| format!("Igual nos dois: {}", facts.join(", ")))
-}
-
-/// A repeated name and kind only differ by the file.
-pub fn file_note(outlook: Option<&Outlook>, save: &Save, others: &[Save]) -> Option<String> {
-    let repeated = |other: &Save| {
-        other.id != save.id
-            && other.game == save.game
-            && other.name == save.name
-            && other.kind == save.kind
-    };
-    let there = outlook.map_or_else(Vec::new, |o| o.only_there(save.game));
-    let file = save.id.rsplit('/').next()?;
-    others
-        .iter()
-        .chain(&there)
-        .any(repeated)
-        .then(|| format!("Arquivo {file}"))
-}
 
 const SIDES: [Direction; 2] = [Direction::Send, Direction::Receive];
 

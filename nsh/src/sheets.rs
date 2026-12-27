@@ -1,13 +1,13 @@
 //! The sheet of a save and, in place of the menu of the app, the list of made-up states.
 
 use heimdall_types::{Comparison, Direction, Save, Warning};
+use heimdall_view::compare::file_note;
+use heimdall_view::text;
 use nsh_base::button;
 use nsh_core::prelude::*;
 
-use crate::compare::{Versions, file_note};
-use crate::icons::Icon;
-use crate::outlook::{Body, Decision, Story, direction_label};
-use crate::panel::Tone;
+use crate::clock;
+use crate::compare::Versions;
 use crate::pieces::{
     Face, Look, bottom_sheet, icon, main_button, state_layer, step_progress, switch_row,
     text_button,
@@ -15,7 +15,9 @@ use crate::pieces::{
 use crate::samples::Scene;
 use crate::theme::{Theme, Type, words};
 use crate::ui::Ui;
-use crate::{clock, text};
+use heimdall_view::icons::Icon;
+use heimdall_view::outlook::{Body, Decision, Story, direction_label};
+use heimdall_view::panel::Tone;
 
 /// What the sheet shows, so that a copy under way does not make it again at each step.
 #[derive(Clone, PartialEq)]

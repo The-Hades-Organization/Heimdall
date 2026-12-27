@@ -1,14 +1,12 @@
 //! Main screen: the games, their saves and the status panel at the bottom.
 
 use heimdall_types::{Colors, Game, Save, SaveKind};
+use heimdall_view::text;
 use nsh_base::{button, collapsible};
 use nsh_core::LiveRegion;
 use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 
-use crate::icons::Icon;
-use crate::outlook::{BadgeTone, Mark};
-use crate::panel::{self, Group, Panel, PanelAction, Tone};
 use crate::pieces::{
     Face, Look, badge, cookie, icon, icon_button, main_button, panel_colors, progress_bar,
     question_dialog, snackbar, state_layer, text_button,
@@ -17,7 +15,10 @@ use crate::theme::{
     EASE_OUT, Palette, Theme, Type, is_large_text, is_wide, panel_motion, safe_bottom, words,
 };
 use crate::ui::Ui;
-use crate::{bridge, clock, closing, sheets, text};
+use crate::{bridge, clock, sheets};
+use heimdall_view::icons::Icon;
+use heimdall_view::outlook::{BadgeTone, Mark};
+use heimdall_view::panel::{self, Group, Panel, PanelAction, Tone};
 
 pub fn home() -> impl IntoElement {
     let ui = Ui::new();
@@ -69,10 +70,17 @@ pub fn home() -> impl IntoElement {
         .child(question_dialog(
             theme,
             ui.is_closing_asked,
-            move || closing::question(ui.open_game.get()),
-            move || (Icon::Stop, closing::close_label(ui.open_game.get())),
+            move || closing_question(ui.open_game.get()),
+            move || (Icon::Stop, text::close_label(ui.open_game.get())),
             move || ui.close_game(),
         ))
+}
+
+fn closing_question(game: Game) -> (String, &'static str) {
+    (
+        format!("Fechar o {}?", game.name()),
+        "O que não foi salvo no jogo se perde.",
+    )
 }
 
 /// The color of the wallpaper may have changed while the app was away.

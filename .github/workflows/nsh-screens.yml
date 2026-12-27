@@ -1,35 +1,88 @@
+# Draws every state of the screen of `nsh/` with GTK, on made-up saves. No phone needed.
 name: nsh-screens
 
 on:
   push:
     branches: [app/native-shell]
-    paths: [.github/workflows/nsh-screens.yml]
+    paths:
+      - .github/workflows/nsh-screens.yml
+      - nsh/App.test.tsx
+      - nsh/assets/**
+      - nsh/Cargo.*
+      - nsh/src/**
 
 permissions:
   contents: read
 
+concurrency:
+  group: nsh-screens
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
-  look:
+  screens:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
       - uses: native-shell/setup-nsh@1c198b17b9d7af36855917cf8c1934652c70e54c # v1.0.0
         with:
           version: v0.11.1
-      - name: Look
+
+      # A branch only sees its own caches and those of `main`.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            nsh/target
+          key: nsh-host-${{ github.run_id }}
+          restore-keys: nsh-host-
+
+      # Roboto is the font of Android.
+      - name: GTK
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends \
+            clang libgtk-4-dev xvfb fonts-roboto-unhinted
+
+      # `nsh` asks for level 3, which takes over 25 minutes here.
+      - name: Fast build
+        run: |
+          cat >> ~/.cargo/config.toml <<'END'
+          [profile.dev.package."*"]
+          opt-level = 0
+          debug = false
+          END
+
+      - name: Development host
+        working-directory: nsh
+        run: timeout 24m nsh test App.test.tsx --target linux --headless --filter "only builds"
+
+      # Its own step, so that a failed test does not cost another build.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: always()
+        with:
+          path: |
+            ~/.cargo/registry
+            nsh/target
+          key: nsh-host-${{ github.run_id }}
+
+      - name: Every state, in light and dark
         working-directory: nsh
         run: |
-          nproc; free -m; which clang mold ld.lld || true
-          timeout 100 nsh test App.test.tsx --target linux --headless &
-          sleep 70
-          ps -eo args | grep -E '[c]argo|[r]ustc --crate-name nsh' | cut -c1-1500 | head -20
-          for d in linux-host test rust-linux; do
-            echo "=== $d"; ls -Ra .nsh/rust/$d | head -30
-            cat .nsh/rust/$d/Cargo.toml || true; head -60 .nsh/rust/$d/src/*.rs || true
-          done
-          find / -name CACHEDIR.TAG -not -path '/proc/*' 2>/dev/null
-          nsh test --help | tail -40
-# Looks once at how Native Shell builds.
+          mkdir -p screenshots
+          timeout 6m nsh test App.test.tsx --target linux --headless --junit screenshots/tests.xml
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: heimdall-nsh-screens
+          path: nsh/screenshots/
+          retention-days: 14
+          if-no-files-found: ignore

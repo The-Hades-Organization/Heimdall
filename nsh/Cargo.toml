@@ -8,15 +8,16 @@ publish = false
 # Apart from the workspace of the app: the spike must not change its lock file.
 [workspace]
 
-# The shared files of `frontend/` bring their own tests, which run there.
-[lib]
-test = false
-doctest = false
+[features]
+default = ["samples"]
+# Made-up saves in every state of the screen, in place of those of the phone.
+samples = []
 
 [dependencies]
 heimdall-adb = { path = "../crates/heimdall-adb" }
 heimdall-core = { path = "../crates/heimdall-core" }
 heimdall-types = { path = "../crates/heimdall-types" }
+heimdall-view = { path = "../crates/heimdall-view" }
 libc = "0.2"
 nsh-base = { version = "=0.11.1", default-features = false }
 nsh-core = "=0.11.1"
