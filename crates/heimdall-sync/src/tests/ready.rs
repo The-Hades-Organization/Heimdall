@@ -12,7 +12,7 @@ use super::{noise, pair, synced_pair};
 use crate::{Phone, Ready, parcel_folder};
 
 /// What the background job does, on this phone.
-async fn prepare(phone: &Handset) {
+pub async fn prepare(phone: &Handset) {
     let inner = &phone.link.inner;
     let parcel = inner.phone.stage(WORLD, None).await.unwrap().unwrap();
     let folder = parcel_folder(&inner.folders.outbox, &parcel.id).unwrap();

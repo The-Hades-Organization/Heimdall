@@ -15,6 +15,8 @@ pub use sync::*;
 #[serde(rename_all = "camelCase")]
 pub struct Ahead {
     pub on: bool,
+    /// Also leaves new versions on the other phone. Only counts with `on`.
+    pub sends: bool,
     /// Android did not let it turn on Wireless debugging, so nothing is being done.
     pub refused: bool,
 }

@@ -193,6 +193,11 @@ internal class Memory(context: Context) {
         get() = preferences.getBoolean(AHEAD, false)
         set(value) = preferences.edit().putBoolean(AHEAD, value).apply()
 
+    /** It also leaves new versions on the other phone. */
+    var sendsAhead: Boolean
+        get() = preferences.getBoolean(SENDS_AHEAD, false)
+        set(value) = preferences.edit().putBoolean(SENDS_AHEAD, value).apply()
+
     /** Android did not let that work turn on Wireless debugging. */
     var refusedAhead: Boolean
         get() = preferences.getBoolean(REFUSED_AHEAD, false)
@@ -221,6 +226,7 @@ internal class Memory(context: Context) {
         const val GLANCE = "glance"
         const val TILE = "tile"
         const val AHEAD = "works-ahead"
+        const val SENDS_AHEAD = "sends-ahead"
         const val REFUSED_AHEAD = "refused-ahead"
         const val ASKED = "asked-notifications"
     }

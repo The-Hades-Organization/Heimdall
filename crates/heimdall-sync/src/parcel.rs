@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fs;
-use std::io;
+use std::io::{self, Seek};
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -544,6 +544,24 @@ impl Incoming {
             folder: Folder(path),
             files,
         })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.folder.0
+    }
+
+    /// Of files already checked, for the privileged process to read.
+    pub fn copy_of(inbox: &Path, files: &[Stored]) -> io::Result<Self> {
+        let incoming = Self::create(inbox, Vec::new()).map_err(io::Error::other)?;
+        for stored in files {
+            let path = incoming.path().join(&stored.name);
+            let mut from: &fs::File = &stored.file;
+            from.seek(io::SeekFrom::Start(0))?;
+            let mut copy = fs::File::create_new(&path)?;
+            io::copy(&mut from, &mut copy)?;
+            copy.set_permissions(fs::Permissions::from_mode(FILE_MODE))?;
+        }
+        Ok(incoming)
     }
 
     pub fn total(&self) -> u64 {

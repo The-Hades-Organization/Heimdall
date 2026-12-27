@@ -11,7 +11,7 @@ use crate::inner::Limits;
 use crate::ledger::{Record, Records};
 use crate::messages;
 use crate::secure::{self, Connection, Fault, MAX_CHUNK, Purpose};
-use crate::wire::{Answer, Ask, FileInfo, Hello, Part, Push, VERSION, Way};
+use crate::wire::{Answer, Ask, Delivery, FileInfo, Hello, Part, Push, VERSION, Way};
 
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -37,8 +37,8 @@ fn push(files: Vec<FileInfo>) -> Ask {
     })
 }
 
-/// Speaks for Ana, up to where Bia waits for asks.
-pub async fn impersonate(ana: &Handset, bia: &Handset) -> Connection {
+/// Speaks for Ana, up to the first ask.
+async fn arrive(ana: &Handset, bia: &Handset) -> Connection {
     let inner = &ana.link.inner;
     let peer = inner.paired().unwrap();
     let stream = TcpStream::connect(bia.address()).await.unwrap();
@@ -46,6 +46,12 @@ pub async fn impersonate(ana: &Handset, bia: &Handset) -> Connection {
         .await
         .unwrap();
     inner.introduce(&mut connection).await.unwrap().unwrap();
+    connection
+}
+
+/// Speaks for Ana, up to where Bia waits for asks.
+pub async fn impersonate(ana: &Handset, bia: &Handset) -> Connection {
+    let mut connection = arrive(ana, bia).await;
     connection.send(&Ask::Begin).await.unwrap();
     let granted = connection.receive::<Answer>().await.unwrap();
     assert!(matches!(granted, Answer::Granted));
@@ -155,6 +161,48 @@ async fn false_agreements_and_misplaced_asks_end_the_session() {
         connection.send(&ask).await.unwrap();
         assert_hung_up(connection).await;
     }
+    assert_unharmed(&ana, &bia).await;
+}
+
+#[tokio::test]
+async fn a_delivery_that_makes_no_sense_or_has_no_end_is_not_kept() {
+    let (ana, bia) = synced_pair().await;
+    let versions = ana.link.inner.catalog().await.unwrap().versions;
+    let delivery = |change: &dyn Fn(&mut Delivery)| {
+        let mut delivery = Delivery {
+            version: versions[0].clone(),
+            record: None,
+            files: vec![file("0", 1)],
+        };
+        delivery.version.fingerprint = Some(fingerprint("two"));
+        change(&mut delivery);
+        Ask::Deliver(delivery)
+    };
+    for bad in [
+        delivery(&|it| it.version.save.id = "../../etc".into()),
+        delivery(&|it| it.version.fingerprint = None),
+        delivery(&|it| it.files = vec![file("../0", 1)]),
+        delivery(&|it| it.files.clear()),
+    ] {
+        let mut connection = arrive(&ana, &bia).await;
+        connection.send(&bad).await.unwrap();
+        assert_hung_up(connection).await;
+    }
+
+    // Refused before a byte of it comes.
+    let mut connection = arrive(&ana, &bia).await;
+    let huge = delivery(&|it| it.files = vec![file("0", crate::MAX_KEPT)]);
+    connection.send(&huge).await.unwrap();
+    let answer = connection.receive::<Answer>().await.unwrap();
+    assert!(matches!(answer, Answer::Refused(_)), "{answer:?}");
+
+    // Falls halfway.
+    connection.send(&delivery(&|_| ())).await.unwrap();
+    let answer = connection.receive::<Answer>().await.unwrap();
+    assert!(matches!(answer, Answer::Ready { .. }), "{answer:?}");
+    drop(connection);
+    bia.settle().await;
+    assert!(bia.link.arrivals().await.unwrap().is_empty());
     assert_unharmed(&ana, &bia).await;
 }
 

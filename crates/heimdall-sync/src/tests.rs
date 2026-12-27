@@ -1,6 +1,7 @@
 //! Whole phones talking over the loopback, with only Android and the saves
 //! replaced.
 
+mod arrivals;
 mod cuts;
 mod hostile;
 mod packing;

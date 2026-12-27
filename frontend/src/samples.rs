@@ -8,9 +8,9 @@ use std::cell::Cell;
 use std::time::Duration;
 
 use heimdall_types::{
-    Access, Action, Ahead, Backup, Details, Difficulty, FolderState, Game, GameSaves,
-    InstalledGame, RestoreFailure, Restored, SETUP_STEPS, Save, SaveKind, Season, Snapshot, Status,
-    Warning, WorldMode,
+    Access, Action, Ahead, Arrival, Backup, Comparison, Conflict, Details, Difficulty, Direction,
+    FolderState, Game, GameSaves, InstalledGame, RestoreFailure, Restored, SETUP_STEPS, Save,
+    SaveKind, Season, Snapshot, Status, Verdict, Warning, WorldMode,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -102,10 +102,39 @@ pub fn prepare() {
     }
 }
 
+pub fn arrivals() -> Vec<Arrival> {
+    let arrival = |id: &str, verdict| {
+        let mut saves = snapshot().games.into_iter().flat_map(|game| game.saves);
+        let save = saves.find(|save| save.id == id)?;
+        Some(Arrival {
+            comparison: Comparison {
+                save_id: id.into(),
+                here: Some(save.clone()),
+                there: Some(save),
+                verdict,
+            },
+            fingerprint: "new".into(),
+            expected: Some("old".into()),
+        })
+    };
+    if scene() != "arrivals" {
+        return Vec::new();
+    }
+    let both = Verdict::Ask(Conflict::BothChanged);
+    [
+        arrival("cambuca", Verdict::Go(Direction::Receive)),
+        arrival("ana", both),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 pub fn works_ahead() -> Ahead {
     let refused = scene() == "ahead-refused";
     Ahead {
         on: refused || scene() == "ahead-on",
+        sends: false,
         refused,
     }
 }

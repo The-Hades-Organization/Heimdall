@@ -10,6 +10,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::prelude::*;
 
+use crate::arrivals::Arrivals;
 use crate::backups::BackupsScreen;
 use crate::closing::{CloseGameDialog, Closing};
 use crate::home::Home;
@@ -86,6 +87,7 @@ pub struct Notice {
 #[derive(Clone, Copy)]
 pub struct App {
     pub link: Link,
+    pub arrivals: Arrivals,
     pub outlook: Memo<Option<Outlook>>,
     pub panel: Memo<Panel>,
     /// The last sentence sent to the tile, the widget and the notifications.
@@ -144,6 +146,7 @@ impl App {
         let failure = RwSignal::new(None);
         Self {
             link,
+            arrivals: Arrivals::new(),
             outlook,
             panel: Memo::new(move |_| current_panel(link, outlook, (status, snapshot, failure))),
             shown: StoredValue::new(None),
@@ -1026,6 +1029,7 @@ pub fn Root() -> impl IntoView {
         spawn_local(bridge::apply_colors());
         app.on_return();
         app.watch_link();
+        app.watch_arrivals();
         app.watch_shortcuts();
         #[cfg(feature = "samples")]
         crate::samples::stage(app);

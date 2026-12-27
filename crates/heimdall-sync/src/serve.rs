@@ -18,7 +18,7 @@ use crate::parcel::{Incoming, Unreceived};
 use crate::secure::{self, Connection, Fault, Purpose, Wire};
 use crate::turns::RemoteTurn;
 use crate::view::{Found, View};
-use crate::wire::{Answer, Ask, Push, check_push, check_records, is_record};
+use crate::wire::{Answer, Ask, Delivery, Push, check_push, check_records, is_record};
 use crate::{Phone, Result, messages};
 
 /// Connections at once, most of which must be strangers.
@@ -190,9 +190,14 @@ impl<P: Phone> Inner<P> {
             .ok_or(Fault::Garbled("introduction"))?;
         let peer = now.peer();
         self.learn(&peer, address);
-        let Ask::Begin = connection.receive().await? else {
-            return Err(Fault::Garbled("ask out of place"));
-        };
+        match connection.receive().await? {
+            Ask::Begin => {}
+            Ask::Deliver(delivery) => {
+                self.receive_deliveries(connection, &peer, delivery).await?;
+                return Ok(None);
+            }
+            _ => return Err(Fault::Garbled("ask out of place")),
+        }
 
         let number = self.turns.arrive();
         let is_senior = paired.key > self.identity.public;
@@ -212,6 +217,26 @@ impl<P: Phone> Inner<P> {
             _showing: Showing(self.clone()),
             turn: Arc::new(turn),
         }))
+    }
+
+    /// Without a turn, as they touch no save: a person syncing meanwhile does not wait.
+    async fn receive_deliveries(
+        self: &Arc<Self>,
+        mut connection: Connection,
+        peer: &Peer,
+        mut delivery: Delivery,
+    ) -> Wire<()> {
+        loop {
+            let taken = self.take_delivery(&mut connection, &peer.id, delivery);
+            let answer = taken.await?.map_or_else(Answer::Refused, |()| Answer::Done);
+            connection.send(&answer).await?;
+            delivery = match connection.receive().await {
+                Ok(Ask::Deliver(next)) => next,
+                Ok(_) => return Err(Fault::Garbled("ask out of place")),
+                Err(Fault::Lost) => return Ok(()),
+                Err(fault) => return Err(fault),
+            };
+        }
     }
 }
 
@@ -257,7 +282,13 @@ impl<P: Phone> Session<P> {
                     }
                     self.give(inner, &view, &save_id, &record).await?
                 }
-                Ok(Ask::Begin | Ask::Ready { .. } | Ask::Again | Ask::Received { .. }) => {
+                Ok(
+                    Ask::Begin
+                    | Ask::Ready { .. }
+                    | Ask::Again
+                    | Ask::Received { .. }
+                    | Ask::Deliver(_),
+                ) => {
                     return Err(Fault::Garbled("ask out of place"));
                 }
                 Err(Fault::Lost) => return Ok(()),

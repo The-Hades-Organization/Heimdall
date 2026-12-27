@@ -3,15 +3,16 @@
 
 use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use heimdall_adb::{Command, Key, KeyStore, Limits};
 use heimdall_core::transfer::{self, AHEAD};
 use heimdall_privileged::wire::{self, MAX_REPLY_BYTES};
-use heimdall_sync::Ready;
+use heimdall_sync::{Courier, Delivered, MAX_KEPT, Queue, Ready, SETTLE};
 use heimdall_types::{Parcel, Reply, Request, Survey, Version};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use tokio::time::{Instant, sleep};
 
 use crate::android::KEY_FOLDER;
 use crate::connection::{LINK_FOLDER, READY_FOLDER};
@@ -20,13 +21,14 @@ const MEGABYTE: u64 = 1024 * 1024;
 /// A larger save is copied when the person asks. The program lets nobody else work while
 /// it copies one, and whoever waits for it gives up after a few seconds.
 const MAX_SAVE: u64 = 32 * MEGABYTE;
-/// Of what is kept, counting each save twice: as it is and compressed.
-const MAX_KEPT: u64 = 128 * MEGABYTE;
 /// With less than this free on the phone, nothing is kept. What is kept counts as free:
 /// deleting it makes room, and it would all be copied again in the next run.
 const MIN_FREE: u64 = 1024 * MEGABYTE;
 /// For each request to the program.
 const REQUEST_LIMIT: Duration = Duration::from_secs(60);
+
+/// For a save that may still be changing to settle. Then it waits for the next run.
+const MAX_WAIT: Duration = Duration::from_secs(4 * 60);
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -38,6 +40,10 @@ pub struct Errand {
     /// Path of the program with the shell uid.
     program: String,
     port: u16,
+    /// How this phone introduces itself.
+    name: String,
+    /// The person lets it leave new versions on the other phone.
+    sends: bool,
 }
 
 /// Whether there is a phone to send to, a way to the saves of this one, and room for
@@ -76,6 +82,8 @@ pub struct Done {
     prepared: usize,
     /// Prepared in an earlier run and still good.
     kept: usize,
+    /// Left on the other phone.
+    sent: usize,
     failures: Vec<String>,
 }
 
@@ -86,8 +94,10 @@ pub async fn run(errand: &Errand) -> Result<Done> {
         errand,
         key: key.ok_or("not paired with this phone")?,
         ready: ready(&errand.folder),
+        courier: Courier::open(&errand.folder.join(LINK_FOLDER), &errand.name)?
+            .ok_or("not paired with another phone")?,
     };
-    prepare(&saves).await
+    work(&saves, errand.sends).await
 }
 
 /// This phone, as seen from outside the app. The errors are for the log.
@@ -99,32 +109,115 @@ trait Saves {
     async fn keep(&self, save_id: &str, parcel: &Parcel) -> Result<()>;
     fn holds(&self, save_id: &str, fingerprint: &str) -> bool;
     fn retain(&self, wanted: &[&str]) -> Result<()>;
+    /// Milliseconds since 1970.
+    fn now(&self) -> u64;
+    fn queue(&self) -> Result<Queue>;
+    fn save_queue(&self, queue: &Queue) -> Result<()>;
+    /// Whether the other phone may not have this version yet.
+    fn is_news(&self, save_id: &str, fingerprint: &str) -> bool;
+    /// Leaves the prepared copies on the other phone, saying what became of each. An error
+    /// is of the connection.
+    async fn deliver(
+        &self,
+        versions: &[&Version],
+        on_end: impl FnMut(&str, Delivered) -> Result<()>,
+    ) -> Result<()>;
 }
 
-async fn prepare(saves: &impl Saves) -> Result<Done> {
-    let survey = saves.survey().await?;
-    let wanted = choose(&survey);
+/// Prepares what settled, waiting a little for what has not, and then sends it.
+async fn work(saves: &impl Saves, sends: bool) -> Result<Done> {
+    let mut queue = saves.queue()?;
+    if !sends {
+        queue.stop_sending();
+    }
+    let started = Instant::now();
+    let mut done = Done::default();
+    let survey = loop {
+        let survey = saves.survey().await?;
+        let is_news = |id: &str, print: &str| sends && saves.is_news(id, print);
+        let may_settle = queue.look(saves.now(), &survey, is_news);
+        saves.save_queue(&queue)?;
+        prepare(saves, &survey, &queue, &mut done).await?;
+        if !may_settle || started.elapsed() + SETTLE > MAX_WAIT {
+            break survey;
+        }
+        sleep(SETTLE).await;
+    };
+    if queue.is_due(saves.now()) {
+        send(saves, &survey, &mut queue, &mut done).await?;
+    }
+    Ok(done)
+}
+
+async fn send(
+    saves: &impl Saves,
+    survey: &Survey,
+    queue: &mut Queue,
+    done: &mut Done,
+) -> Result<()> {
+    let is_ready = |version: &&Version| {
+        let print = version.fingerprint.as_deref();
+        print.is_some_and(|print| saves.holds(&version.save.id, print))
+    };
+    let versions: Vec<_> = queue
+        .ready_to_go(survey)
+        .into_iter()
+        .filter(is_ready)
+        .collect();
+    if versions.is_empty() {
+        return Ok(());
+    }
+    let delivered = saves.deliver(&versions, |id, delivered| {
+        match delivered {
+            Delivered::Done => done.sent += 1,
+            Delivered::Refused(reason) => done.failures.push(format!("{id}: {reason}")),
+            // It is made again in the next run.
+            Delivered::NotReady => return Ok(()),
+        }
+        // One by one, or a run cut short would send it again after the person refused it.
+        queue.done(id);
+        saves.save_queue(queue)
+    });
+    match delivered.await {
+        Ok(()) => queue.met(),
+        Err(error) => {
+            done.failures.push(error);
+            queue.missed(saves.now());
+        }
+    }
+    saves.save_queue(queue)
+}
+
+async fn prepare(
+    saves: &impl Saves,
+    survey: &Survey,
+    queue: &Queue,
+    done: &mut Done,
+) -> Result<()> {
+    let wanted = choose(survey);
+    done.kept = 0;
     // Without the folder of a game, nobody knows which of its saves are gone. They stay
     // until it can be read, as their fingerprints say whether they are still good.
     if survey.catalog.unread.is_empty() {
         let ids: Vec<_> = wanted.iter().map(|(id, _)| *id).collect();
         saves.retain(&ids)?;
     }
-    let mut done = Done::default();
     for (save_id, version) in wanted {
         let Some(fingerprint) = &version.fingerprint else {
             continue;
         };
         if saves.holds(save_id, fingerprint) {
             done.kept += 1;
-        } else if !survey.busy.contains(&version.save.game) {
+        } else if queue.is_settled(save_id, fingerprint)
+            && !survey.busy.contains(&version.save.game)
+        {
             match prepare_one(saves, save_id, fingerprint).await {
                 Ok(()) => done.prepared += 1,
                 Err(error) => done.failures.push(format!("{save_id}: {error}")),
             }
         }
     }
-    Ok(done)
+    Ok(())
 }
 
 async fn prepare_one(saves: &impl Saves, save_id: &str, fingerprint: &str) -> Result<()> {
@@ -160,6 +253,7 @@ struct ThisPhone<'a> {
     errand: &'a Errand,
     key: Key,
     ready: Ready,
+    courier: Courier,
 }
 
 impl ThisPhone<'_> {
@@ -207,6 +301,36 @@ impl Saves for ThisPhone<'_> {
         let retained = self.ready.retain(|id| wanted.contains(&id));
         retained.map_err(|error| error.to_string())
     }
+
+    fn now(&self) -> u64 {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        now.map_or(0, |now| now.as_millis() as u64)
+    }
+
+    fn queue(&self) -> Result<Queue> {
+        Queue::open(&self.errand.folder.join(LINK_FOLDER), &self.courier.peer())
+    }
+
+    fn save_queue(&self, queue: &Queue) -> Result<()> {
+        queue.save(&self.errand.folder.join(LINK_FOLDER))
+    }
+
+    fn is_news(&self, save_id: &str, fingerprint: &str) -> bool {
+        !self.courier.is_synced(save_id, fingerprint)
+    }
+
+    async fn deliver(
+        &self,
+        versions: &[&Version],
+        mut on_end: impl FnMut(&str, Delivered) -> Result<()>,
+    ) -> Result<()> {
+        let mut visit = self.courier.visit().await?;
+        for version in versions {
+            let delivered = visit.leave(&self.ready, version).await?;
+            on_end(&version.save.id, delivered)?;
+        }
+        Ok(())
+    }
 }
 
 /// By the same check that a received save goes through.
@@ -240,7 +364,7 @@ mod kotlin {
     use tokio::time::timeout;
 
     /// Android gives a job ten minutes.
-    const RUN_LIMIT: Duration = Duration::from_secs(5 * 60);
+    const RUN_LIMIT: Duration = Duration::from_secs(9 * 60);
 
     /// The last run that Kotlin asked to stop, which may not have started yet.
     static STOPPED: LazyLock<watch::Sender<i64>> = LazyLock::new(watch::Sender::default);
@@ -342,6 +466,16 @@ mod tests {
         /// The game writes between the look and the copy.
         is_writing: Cell<bool>,
         is_damaged: Cell<bool>,
+        queue: RefCell<Queue>,
+        /// What both phones had the last time.
+        synced: RefCell<Vec<String>>,
+        is_away: Cell<bool>,
+        /// The connection falls after this many.
+        falls_after: Cell<Option<usize>>,
+        delivered: RefCell<Vec<String>>,
+        clock: Cell<Option<Instant>>,
+        /// Between runs, in milliseconds.
+        later: Cell<u64>,
     }
 
     impl Fake {
@@ -394,13 +528,137 @@ mod tests {
             kept.retain(|id, _| wanted.contains(&id.as_str()));
             Ok(())
         }
+
+        fn now(&self) -> u64 {
+            let start = self.clock.get().unwrap_or_else(Instant::now);
+            self.clock.set(Some(start));
+            self.later.get() + start.elapsed().as_millis() as u64
+        }
+
+        fn queue(&self) -> Result<Queue> {
+            Ok(self.queue.borrow().clone())
+        }
+
+        fn save_queue(&self, queue: &Queue) -> Result<()> {
+            *self.queue.borrow_mut() = queue.clone();
+            Ok(())
+        }
+
+        fn is_news(&self, _: &str, fingerprint: &str) -> bool {
+            !self
+                .synced
+                .borrow()
+                .iter()
+                .any(|print| print == fingerprint)
+        }
+
+        async fn deliver(
+            &self,
+            versions: &[&Version],
+            mut on_end: impl FnMut(&str, Delivered) -> Result<()>,
+        ) -> Result<()> {
+            if self.is_away.get() {
+                return Err("away".into());
+            }
+            for (count, version) in versions.iter().enumerate() {
+                if self.falls_after.get() == Some(count) {
+                    return Err("fell".into());
+                }
+                let print = version.fingerprint.clone().unwrap();
+                assert!(self.holds(&version.save.id, &print));
+                self.delivered.borrow_mut().push(print);
+                on_end(&version.save.id, Delivered::Done)?;
+            }
+            Ok(())
+        }
     }
 
     async fn run(fake: &Fake) -> Done {
-        prepare(fake).await.unwrap()
+        work(fake, false).await.unwrap()
     }
 
-    #[tokio::test]
+    /// Tells the phone apart from the one of the run before, by an hour.
+    async fn run_and_send(fake: &Fake) -> Done {
+        fake.later.set(fake.later.get() + 3_600_000);
+        work(fake, true).await.unwrap()
+    }
+
+    fn change(fake: &Fake, at: usize, version: Version) {
+        fake.survey.borrow_mut().catalog.versions[at] = version;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_new_versions_are_sent_and_once() {
+        let fake = Fake::with(vec![version("a", 1, 5), version("b", 1, 5)]);
+        // What was already there is for a sync.
+        assert_eq!(run_and_send(&fake).await.sent, 0);
+        change(&fake, 0, version("a", 2, 5));
+        assert_eq!(run_and_send(&fake).await.sent, 1);
+        assert_eq!(run_and_send(&fake).await.sent, 0);
+        // One that came from the other phone does not go back.
+        fake.synced.borrow_mut().push("b-2".into());
+        change(&fake, 1, version("b", 2, 5));
+        assert_eq!(run_and_send(&fake).await.sent, 0);
+        assert_eq!(*fake.delivered.borrow(), ["a-2"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn without_the_permission_nothing_is_sent_not_even_what_was_waiting() {
+        let fake = Fake::with(vec![version("a", 1, 5)]);
+        run_and_send(&fake).await;
+        fake.is_away.set(true);
+        change(&fake, 0, version("a", 2, 5));
+        assert_eq!(run_and_send(&fake).await.failures, ["away"]);
+        fake.is_away.set(false);
+        assert_eq!(run(&fake).await.kept, 1);
+        assert_eq!(run_and_send(&fake).await.sent, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_was_not_sent_goes_in_a_later_run_in_its_newest_version() {
+        let fake = Fake::with(vec![version("a", 1, 5), version("b", 1, 5)]);
+        run_and_send(&fake).await;
+        fake.is_away.set(true);
+        change(&fake, 0, version("a", 2, 5));
+        change(&fake, 1, version("b", 2, 5));
+        run_and_send(&fake).await;
+        change(&fake, 0, version("a", 3, 5));
+        run_and_send(&fake).await;
+        fake.is_away.set(false);
+        fake.falls_after.set(Some(1));
+        assert_eq!(run_and_send(&fake).await.failures, ["fell"]);
+        fake.falls_after.set(None);
+        // After two failures, an hour is too soon.
+        assert_eq!(run_and_send(&fake).await.sent, 0);
+        assert_eq!(run_and_send(&fake).await.sent, 1);
+        let mut delivered = fake.delivered.borrow().clone();
+        delivered.sort_unstable();
+        assert_eq!(delivered, ["a-3", "b-2"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_save_that_keeps_changing_waits_for_the_next_run() {
+        let fake = Fake::with(vec![version("a", 1, 5)]);
+        run_and_send(&fake).await;
+        let copies = fake.copies.get();
+        change(&fake, 0, version("a", 2, 5));
+        let writing = async {
+            for at in 3..1000 {
+                sleep(SETTLE / 2).await;
+                change(&fake, 0, version("a", at, 5));
+            }
+        };
+        let started = Instant::now();
+        tokio::select! {
+            done = run_and_send(&fake) => assert_eq!((done.prepared, done.sent), (0, 0)),
+            () = writing => panic!("still waiting"),
+        }
+        assert!(started.elapsed() <= MAX_WAIT);
+        assert_eq!(fake.copies.get(), copies);
+        assert_eq!(run_and_send(&fake).await.sent, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn only_what_changed_is_copied_again() {
         let fake = Fake::with(vec![version("a", 1, 5), version("b", 1, 5)]);
         assert_eq!(run(&fake).await.prepared, 2);
@@ -413,7 +671,7 @@ mod tests {
         assert_eq!(fake.kept(), ["a-2", "b-1"]);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn an_open_game_or_a_save_being_written_is_left_for_later() {
         let fake = Fake::with(vec![version("a", 1, 5)]);
         fake.survey.borrow_mut().busy = vec![Game::Terraria];
@@ -429,7 +687,7 @@ mod tests {
         assert!(fake.kept().is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_save_that_is_gone_is_forgotten_unless_its_folder_could_not_be_read() {
         let fake = Fake::with(vec![version("a", 1, 5)]);
         run(&fake).await;
@@ -447,7 +705,7 @@ mod tests {
         assert!(fake.kept().is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn the_newest_saves_take_the_room_there_is() {
         let quarter = MAX_KEPT / 8;
         let mut versions: Vec<_> = (0..6)
@@ -540,8 +798,8 @@ mod tests {
 
     #[test]
     fn kotlin_says_where_everything_is() {
-        let json = r#"{"folder":"/data/app","program":"/lib/p.so","port":40001}"#;
+        let json = r#"{"folder":"/data/app","program":"/lib/p.so","port":40001,"name":"Ana","sends":true}"#;
         let errand: Errand = serde_json::from_str(json).unwrap();
-        assert_eq!(errand.port, 40_001);
+        assert_eq!((errand.port, errand.sends), (40_001, true));
     }
 }

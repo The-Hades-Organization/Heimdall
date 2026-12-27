@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use heimdall_types::{Catalog, Game, Save};
+use heimdall_types::{Catalog, Game, Save, Version};
 use serde::{Deserialize, Serialize};
 
 use crate::ledger::{Record, Records};
@@ -14,7 +14,7 @@ use crate::secure::{Fault, Wire};
 use crate::view::game_of;
 
 /// Of the messages below. Phones with different ones do not sync.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 const MAX_SAVES: usize = 5000;
 const MAX_RECORDS: usize = 20_000;
@@ -67,6 +67,18 @@ pub enum Ask {
     Received {
         installed: bool,
     },
+    /// Comes instead of `Begin`, as many times as needed. Answered as a push without
+    /// bases, and nothing is installed.
+    Deliver(Delivery),
+}
+
+/// A version to wait on the other phone for the person to look.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Delivery {
+    pub version: Version,
+    /// What both had in common, as far as the sender knows.
+    pub record: Option<Record>,
+    pub files: Vec<FileInfo>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -193,6 +205,22 @@ pub fn check_push(push: &Push) -> Wire<()> {
         && push.expected.as_deref().is_none_or(is_fingerprint);
     require(is_valid, "push")?;
     check_files(&push.files)
+}
+
+/// Returns the fingerprint, which has to be there.
+pub fn check_delivery(delivery: &Delivery) -> Wire<&str> {
+    let Delivery {
+        version,
+        record,
+        files,
+    } = delivery;
+    let fingerprint = version.fingerprint.as_deref().unwrap_or_default();
+    let is_valid = is_valid_save(&version.save)
+        && is_fingerprint(fingerprint)
+        && record.as_ref().is_none_or(is_record);
+    require(is_valid, "delivery")?;
+    check_files(files)?;
+    Ok(fingerprint)
 }
 
 /// Before anything is created: the names become files in the inbox.

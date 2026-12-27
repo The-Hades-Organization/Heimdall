@@ -3,6 +3,8 @@
 //! Runs in the app's own process, without Tauri or Android: the phone comes in
 //! through [`Phone`], so two of them can talk to each other in a test.
 
+mod arrivals;
+mod courier;
 mod hex;
 mod inner;
 mod invitation;
@@ -14,6 +16,7 @@ mod pair;
 mod parcel;
 mod plan;
 mod qr;
+mod queue;
 mod reach;
 mod ready;
 mod secure;
@@ -32,12 +35,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use heimdall_types::{
-    Catalog, Choice, Invitation, LinkState, Parcel, Peer, Plan, Report, Restored,
+    Arrival, Catalog, Choice, Copied, Invitation, LinkState, Parcel, Peer, Plan, Report, Restored,
 };
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
+pub use courier::{Courier, Delivered, Visit};
 pub use parcel::clear;
+pub use queue::{Queue, SETTLE};
 pub use ready::Ready;
 
 use inner::{Inner, Limits};
@@ -49,6 +54,10 @@ pub type Result<T> = std::result::Result<T, String>;
 /// For each call to [`Phone`] that reads or replaces saves. Whoever implements it should
 /// give up earlier, because it knows better what went wrong.
 pub const CALL_LIMIT: Duration = Duration::from_secs(4 * 60);
+
+/// Of what is kept in each folder of [`Ready`], counting each save twice: as it is and
+/// compressed.
+pub const MAX_KEPT: u64 = 128 * 1024 * 1024;
 
 /// What the connection needs from the phone it runs on.
 pub trait Phone: Send + Sync + 'static {
@@ -88,6 +97,8 @@ pub trait Phone: Send + Sync + 'static {
     /// Addresses of this phone that the other one may reach.
     fn addresses(&self) -> impl Future<Output = Result<Vec<std::net::IpAddr>>> + Send;
     fn show(&self, state: LinkState);
+    /// The other phone left a version here: see [`Link::arrivals`].
+    fn arrived(&self) {}
 }
 
 /// Folders of the app. The parcels are shared with the privileged process.
@@ -98,6 +109,8 @@ pub struct Folders {
     pub inbox: PathBuf,
     /// Private too: see [`Ready`].
     pub ready: PathBuf,
+    /// Private: versions left by the other phone.
+    pub arrived: PathBuf,
 }
 
 /// Everything but [`Link::open`] must be called inside a Tokio runtime.
@@ -194,6 +207,20 @@ impl<P: Phone> Link<P> {
     /// A save that fails does not stop the others.
     pub async fn sync(&self, plan_id: &str, choices: &[Choice]) -> Result<Report> {
         self.inner.sync(plan_id, choices).await
+    }
+
+    /// Versions that the other phone left here, for the person to decide.
+    pub async fn arrivals(&self) -> Result<Vec<Arrival>> {
+        self.inner.arrivals().await
+    }
+
+    /// Puts one in place. Only for when the person asks.
+    pub async fn use_arrival(&self, arrival: &Arrival) -> Result<Copied> {
+        self.inner.use_arrival(arrival).await
+    }
+
+    pub async fn drop_arrival(&self, save_id: &str, fingerprint: &str) -> Result<()> {
+        self.inner.drop_arrival(save_id, fingerprint).await
     }
 
     async fn listen(&self) -> Result<u16> {

@@ -137,6 +137,21 @@ pub struct Plan {
     pub unread_there: Vec<Game>,
 }
 
+/// A version that the other phone left on this one, for the person to decide.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Arrival {
+    /// What arrived is `there`. The verdict is to receive it or a question.
+    pub comparison: Comparison,
+    /// Of what arrived.
+    pub fingerprint: String,
+    /// Of what this phone had when compared.
+    pub expected: Option<String>,
+}
+
+/// Name of the Tauri event that says that there is a new [`Arrival`].
+pub const ARRIVAL_EVENT: &str = "arrival";
+
 /// The answer to one `Verdict::Ask`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

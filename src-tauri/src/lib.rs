@@ -108,8 +108,9 @@ async fn set_works_ahead(
     app: AppHandle,
     bridge: State<'_, Bridge<Wry>>,
     on: bool,
+    sends: bool,
 ) -> Result<(), String> {
-    let payload = serde_json::json!({ "on": on });
+    let payload = serde_json::json!({ "on": on, "sends": on && sends });
     bridge.call::<()>("setWorksAhead", payload).await?;
     if !on {
         background::forget(&connection::private_folder(&app)?, Path::new(AHEAD));
@@ -217,6 +218,9 @@ pub fn run() {
             connection::forget_peer,
             connection::compare,
             connection::sync,
+            connection::arrivals,
+            connection::use_arrival,
+            connection::drop_arrival,
             shortcuts::show_glance,
             shortcuts::keep_list,
             shortcuts::shortcuts,

@@ -328,7 +328,7 @@ fn the_job_finds_the_library_and_its_functions() {
         let native = format!("fn Java_dev_hades_heimdall_bridge_Native_{function}(");
         assert!(WORK_AHEAD.contains(&native), "missing {native}");
     }
-    for field in ["folder", "program", "port"] {
+    for field in ["folder", "program", "port", "name", "sends"] {
         assert!(JOB.contains(&format!(".put(\"{field}\", ")), "{field}");
         assert!(WORK_AHEAD.contains(&format!("    {field}: ")), "{field}");
     }

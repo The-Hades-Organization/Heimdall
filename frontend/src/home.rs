@@ -8,6 +8,7 @@ use leptos::prelude::*;
 use wasm_bindgen::prelude::*;
 
 use crate::app::{App, Layer, Sheet, reduced_motion};
+use crate::arrivals::ArrivalNotes;
 use crate::icons::{Icon, draw};
 use crate::outlook::{BadgeTone, Mark};
 use crate::panel::{self, Group, Panel, PanelAction, Progress, Shape, Tone};
@@ -68,6 +69,7 @@ pub fn Home() -> impl IntoView {
                 </button>
             </header>
             <div class="scroll">
+                <ArrivalNotes />
                 {Game::ALL.map(|game| view! { <GameGroup game /> }).collect_view()}
             </div>
             <StatusPanel />

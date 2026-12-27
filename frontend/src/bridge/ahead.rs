@@ -17,14 +17,15 @@ pub async fn works_ahead() -> Result<Ahead, String> {
     Ok(call("works_ahead", NoArgs {}, Some(QUICK_MS)).await?)
 }
 
-pub async fn set_works_ahead(on: bool) -> Result<(), String> {
+pub async fn set_works_ahead(on: bool, sends: bool) -> Result<(), String> {
     #[derive(Serialize)]
     struct Args {
         on: bool,
+        sends: bool,
     }
     #[cfg(feature = "samples")]
     if !in_app() {
         return Ok(());
     }
-    Ok(call("set_works_ahead", Args { on }, Some(QUICK_MS)).await?)
+    Ok(call("set_works_ahead", Args { on, sends }, Some(QUICK_MS)).await?)
 }

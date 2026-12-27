@@ -7,7 +7,9 @@ use std::sync::{Mutex, PoisonError};
 use heimdall_bridge::Bridge;
 use heimdall_core::transfer::{self, INBOX};
 use heimdall_sync::{Phone, Result};
-use heimdall_types::{Catalog, Game, LINK_EVENT, LinkState, Parcel, Reply, Request, Restored};
+use heimdall_types::{
+    ARRIVAL_EVENT, Catalog, Game, LINK_EVENT, LinkState, Parcel, Reply, Request, Restored,
+};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::json;
@@ -134,6 +136,13 @@ impl Phone for AndroidPhone {
     async fn addresses(&self) -> Result<Vec<IpAddr>> {
         let about: About = self.bridge().call("phone", ()).await?;
         Ok(about.addresses)
+    }
+
+    fn arrived(&self) {
+        // Without it, the next reading of the saves shows what came.
+        if let Err(error) = self.app.emit(ARRIVAL_EVENT, ()) {
+            eprintln!("link: the interface missed an arrival: {error}");
+        }
     }
 
     fn show(&self, state: LinkState) {

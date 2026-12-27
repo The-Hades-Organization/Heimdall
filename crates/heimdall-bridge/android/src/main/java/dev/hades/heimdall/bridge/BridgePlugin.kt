@@ -373,7 +373,10 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
             memory.refusedAhead = false
         }
         invoke.resolve(
-            JSObject().put("on", memory.worksAhead).put("refused", memory.refusedAhead),
+            JSObject()
+                .put("on", memory.worksAhead)
+                .put("sends", memory.sendsAhead)
+                .put("refused", memory.refusedAhead),
         )
     }
 
@@ -381,6 +384,7 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     fun setWorksAhead(invoke: Invoke) = attempt(invoke) {
         val memory = Memory(context)
         memory.worksAhead = invoke.getArgs().getBoolean("on")
+        memory.sendsAhead = invoke.getArgs().getBoolean("sends")
         memory.refusedAhead = false
         AheadJob.keepScheduled(context)
         invoke.resolve()

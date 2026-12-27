@@ -18,6 +18,7 @@ App Android para sincronizar saves de Terraria e Stardew Valley entre dois dispo
 - **Conflitos:** quando um save mudou nos dois celulares, o Heimdall pergunta qual manter. Também pergunta quando a versão que mudou tem menos progresso, como um backup restaurado. Ele não mescla saves. Apagar um save em um celular não o apaga no outro.
 - **Fora do app:** um tile nas Configurações rápidas e um widget mostram a última situação conhecida e abrem o app. O botão deles compara os dois celulares e, se nada precisar de resposta, copia. Depois de começar, a cópia continua com o app em segundo plano, com o andamento em uma notificação.
 - **Com o app fechado (desligado por padrão):** cerca de uma vez por hora, no Wi-Fi e sem bateria fraca, o Heimdall copia, confere e comprime os saves que mudaram, para o envio depois ser mais rápido. Ele liga a Depuração por Wi-Fi se precisar e a deixa ligada, nunca substitui um save e não envia nada. As cópias ficam no celular, até 128 MB, e uma só é enviada se o save continuar igual.
+- **Deixar versões no outro celular (desligado por padrão):** quando um save muda e fica igual por um minuto com o jogo fechado, esse trabalho também deixa a versão nova no outro celular. Isso só funciona com o Heimdall aberto lá; o que não chega fica em uma fila e é tentado de novo mais tarde. No outro celular, a versão espera em uma pasta privada até a pessoa usar ou descartar.
 
 ## Onde ficam os saves
 

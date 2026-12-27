@@ -328,6 +328,16 @@ dd {
   border-radius: 20px;
 }
 
+.arrivals {
+  overflow: hidden;
+  margin-bottom: 12px;
+  border-radius: 20px;
+}
+
+.arrivals .item.note {
+  padding-left: 24px;
+}
+
 .game + .game {
   margin-top: 12px;
 }

@@ -85,6 +85,8 @@ class AheadJob : JobService() {
             .put("folder", folder)
             .put("program", program)
             .put("port", port)
+            .put("name", phoneName(this))
+            .put("sends", Memory(this).sendsAhead)
         Log.i(LOG_TAG, "Work ahead: ${Native.prepare(run, errand.toString())}")
     }
 

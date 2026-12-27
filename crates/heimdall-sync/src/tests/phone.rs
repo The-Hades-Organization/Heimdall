@@ -54,6 +54,8 @@ pub struct Android {
     pub gate: Option<Arc<Semaphore>>,
     /// How many times a save was copied to the outbox.
     pub parcels: u64,
+    /// How many times the phone heard of something left here.
+    pub arrivals: u64,
     /// How many received parcels were read.
     pub checks: u64,
 }
@@ -102,6 +104,7 @@ impl Handset {
             outbox: root.join("outbox"),
             inbox: root.join("inbox"),
             ready: root.join("ready"),
+            arrived: root.join("arrived"),
         };
         let (sender, states) = watch::channel(Vec::new());
         let phone = FakePhone {
@@ -345,6 +348,10 @@ impl Phone for FakePhone {
 
     async fn addresses(&self) -> Result<Vec<IpAddr>> {
         Ok(vec![Ipv4Addr::LOCALHOST.into()])
+    }
+
+    fn arrived(&self) {
+        lock(&self.android).arrivals += 1;
     }
 
     fn show(&self, state: LinkState) {

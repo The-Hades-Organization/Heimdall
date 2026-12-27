@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use heimdall_bridge::Bridge;
 use heimdall_core::transfer::{AHEAD, INBOX, OUTBOX};
 use heimdall_sync::{Folders, Link};
-use heimdall_types::{Choice, Invitation, LinkState, Peer, Plan, Report};
+use heimdall_types::{Arrival, Choice, Copied, Invitation, LinkState, Peer, Plan, Report};
 use serde::Deserialize;
 use tauri::{AppHandle, Manager, State, Window, WindowEvent, Wry};
 use tokio::sync::{OnceCell, watch};
@@ -86,6 +86,7 @@ async fn open(app: &AppHandle) -> Result<Link<AndroidPhone>> {
     heimdall_sync::clear(Path::new(AHEAD));
     let folders = Folders {
         ready: private.join(READY_FOLDER),
+        arrived: private.join("arrived"),
         private: private.join(LINK_FOLDER),
         outbox: PathBuf::from(OUTBOX),
         inbox: PathBuf::from(INBOX),
@@ -250,4 +251,32 @@ pub async fn sync(
     };
     lead.finish(&result);
     result
+}
+
+/// What the other phone left here while its app was closed.
+#[tauri::command]
+pub async fn arrivals(app: AppHandle, connection: State<'_, Connection>) -> Result<Vec<Arrival>> {
+    connection.link(&app).await?.arrivals().await
+}
+
+#[tauri::command]
+pub async fn use_arrival(
+    app: AppHandle,
+    connection: State<'_, Connection>,
+    arrival: Arrival,
+) -> Result<Copied> {
+    // Leaving the screen does not stop the app from listening halfway.
+    let _cover = connection.presence.cover();
+    connection.link(&app).await?.use_arrival(&arrival).await
+}
+
+#[tauri::command]
+pub async fn drop_arrival(
+    app: AppHandle,
+    connection: State<'_, Connection>,
+    save_id: String,
+    fingerprint: String,
+) -> Result<()> {
+    let link = connection.link(&app).await?;
+    link.drop_arrival(&save_id, &fingerprint).await
 }

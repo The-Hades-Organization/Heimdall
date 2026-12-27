@@ -68,6 +68,9 @@ pub struct Inner<P> {
     pub phone: P,
     pub folders: Folders,
     ready: Ready,
+    /// What the other phone left here. See [`crate::arrivals`].
+    pub arrived: Ready,
+    pub delivering: Arc<tokio::sync::Mutex<()>>,
     pub limits: Limits,
     pub identity: Identity,
     pub store: Store,
@@ -132,6 +135,8 @@ impl<P: Phone> Inner<P> {
             ledger: Mutex::new(Ledger::open(&store)?),
             is_serving: Mutex::default(),
             ready: Ready::new(folders.ready.clone()),
+            arrived: Ready::new(folders.arrived.clone()),
+            delivering: Arc::default(),
             folders,
             store,
         })
@@ -145,7 +150,9 @@ impl<P: Phone> Inner<P> {
         let mut paired = lock(&self.paired);
         self.store.save_paired(new.as_ref())?;
         *paired = new;
+        drop(paired);
         *lock(&self.plan) = None;
+        self.forget_arrivals();
         Ok(())
     }
 
