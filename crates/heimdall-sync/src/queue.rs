@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use heimdall_types::{Survey, Version};
+use heimdall_types::{Game, Survey, Version};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -28,10 +28,12 @@ const MAX_TRIES: u32 = 13;
 pub struct Queue {
     /// Whom it is for. Another pair starts over.
     peer: String,
-    /// False until the first look, whose saves are the starting point and not news.
-    has_looked: bool,
-    /// The last version of each save that settled.
-    settled: BTreeMap<String, String>,
+    /// Games whose folder was read. The saves of the first time are the starting point
+    /// and not news.
+    looked: Vec<Game>,
+    /// The last version of each save that settled. `None` for one that was already there
+    /// and could not be read.
+    settled: BTreeMap<String, Option<String>>,
     /// Versions that may still be changing.
     unsettled: BTreeMap<String, Sighting>,
     /// The newest version of each save, and never two.
@@ -77,16 +79,16 @@ impl Queue {
         survey: &Survey,
         is_news: impl Fn(&str, &str) -> bool,
     ) -> bool {
-        let is_first = !std::mem::replace(&mut self.has_looked, true);
         for version in &survey.catalog.versions {
+            let id = &version.save.id;
+            let is_first = !self.looked.contains(&version.save.game);
+            if is_first || self.settled.get(id) == Some(&None) {
+                self.settled.insert(id.clone(), version.fingerprint.clone());
+                continue;
+            }
             let Some(fingerprint) = &version.fingerprint else {
                 continue;
             };
-            let id = &version.save.id;
-            if is_first {
-                self.settled.insert(id.clone(), fingerprint.clone());
-                continue;
-            }
             if survey.busy.contains(&version.save.game) || self.is_settled(id, fingerprint) {
                 // While the game is open, nothing says that the save is finished.
                 self.unsettled.remove(id);
@@ -105,13 +107,18 @@ impl Queue {
                 *seen = sighting;
             } else if now - seen.since >= millis(SETTLE) {
                 self.unsettled.remove(id);
-                self.settled.insert(id.clone(), fingerprint.clone());
+                self.settled.insert(id.clone(), Some(fingerprint.clone()));
                 self.to_send.remove(id);
                 if is_news(id, fingerprint) {
                     self.to_send.insert(id.clone(), fingerprint.clone());
                     self.tries = 0;
                     self.due = now;
                 }
+            }
+        }
+        for game in Game::ALL {
+            if !self.looked.contains(&game) && !survey.catalog.unread.contains(&game) {
+                self.looked.push(game);
             }
         }
         self.forget_deleted(survey);
@@ -131,7 +138,8 @@ impl Queue {
     }
 
     pub fn is_settled(&self, save_id: &str, fingerprint: &str) -> bool {
-        self.settled.get(save_id).map(String::as_str) == Some(fingerprint)
+        let settled = self.settled.get(save_id);
+        settled.is_some_and(|settled| settled.as_deref() == Some(fingerprint))
     }
 
     /// Whether it is time to look for the other phone.
@@ -180,7 +188,7 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{Catalog, Game, Save, SaveKind};
+    use heimdall_types::{Catalog, Save, SaveKind};
 
     use super::*;
 
@@ -238,6 +246,30 @@ mod tests {
         let queue = started();
         assert!(queue.is_settled(WORLD, "one"));
         assert!(!queue.is_due(MINUTE));
+    }
+
+    #[test]
+    fn a_folder_not_read_the_first_time_has_no_news_later() {
+        let mut queue = Queue::default();
+        let mut unread = survey(&[], &[]);
+        unread.catalog.unread = vec![Game::Terraria];
+        queue.look(0, &unread, |_, _| true);
+        for now in [MINUTE, 2 * MINUTE] {
+            assert!(!queue.look(now, &world("one"), |_, _| true));
+            assert!(queue.is_settled(WORLD, "one") && queued(&queue).is_empty());
+        }
+        // Nor a save that was there and could not be read.
+        let mut queue = Queue::default();
+        let mut damaged = world("one");
+        damaged.catalog.versions[0].fingerprint = None;
+        queue.look(0, &damaged, |_, _| true);
+        for now in [MINUTE, 2 * MINUTE] {
+            assert!(!queue.look(now, &world("one"), |_, _| true));
+        }
+        assert!(queued(&queue).is_empty());
+        queue.look(3 * MINUTE, &world("two"), |_, _| true);
+        queue.look(4 * MINUTE, &world("two"), |_, _| true);
+        assert_eq!(queued(&queue), ["two"]);
     }
 
     #[test]
@@ -334,7 +366,7 @@ mod tests {
         assert_eq!(Queue::open(&folder, "bia").unwrap(), queue);
         assert_eq!(queued(&queue), ["two"]);
         let other = Queue::open(&folder, "caio").unwrap();
-        assert!(!other.has_looked && other.to_send.is_empty());
+        assert!(other.looked.is_empty() && other.to_send.is_empty());
 
         std::fs::write(folder.join(FILE), "{").unwrap();
         assert!(Queue::open(&folder, "bia").unwrap().to_send.is_empty());
