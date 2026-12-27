@@ -31,8 +31,8 @@ pub const AUTO_SUPPORT: &str = "Com o app fechado, no Wi-Fi e com o jogo fechado
 pub const AUTO_REFUSED: &str = "Nada está sendo enviado: o Android não deixou ligar a Depuração \
      por Wi-Fi nesta rede. Ligue-a nas Opções do desenvolvedor e permita sempre nesta rede.";
 /// What leaves Drive by itself.
-pub const KEPT: &str = "De cada save, o Drive guarda as 3 últimas versões de cada celular. As mais \
-     antigas saem depois de um envio, e ficam se houver dúvida.";
+pub const KEPT: &str = "De cada save, o Drive guarda pelo menos as 3 últimas versões de cada \
+     celular. As mais antigas só saem quando o Heimdall vê que a mais nova é continuação delas.";
 pub const BRING: &str = "Trazer";
 pub const LIST: &str = "No Drive";
 pub const EMPTY: &str = "Nenhum save no Drive ainda.";

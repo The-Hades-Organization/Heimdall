@@ -340,6 +340,11 @@ async fn a_good_version_stays_behind_what_did_not_grow_from_it() {
     // Damaged, for good or for a moment.
     check_line(&["1", "2", "!3", "!4", "!5"], as_it_is, &[]).await;
     check_line(&["1", "!2", "3", "4", "5"], as_it_is, &[]).await;
+    // The details that a warning goes with prove nothing.
+    let warned = |sent: &mut Package| {
+        sent.save.warning = (sent.fingerprint == "2").then_some(Warning::UnknownFormat);
+    };
+    check_line(&["1", "2", "3", "4", "5"], warned, &[]).await;
     // A game without a reader.
     let no_details = |sent: &mut Package| sent.save.details = None;
     check_line(&["1", "2", "3", "4", "5"], no_details, &[]).await;
