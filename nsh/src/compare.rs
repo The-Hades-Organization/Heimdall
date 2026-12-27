@@ -10,7 +10,7 @@ use crate::pieces::{icon, state_layer};
 use crate::theme::{Theme, Type, is_large_text, words};
 use heimdall_view::compare::{Facts, compare_facts, equal_line};
 use heimdall_view::icons::Icon;
-use heimdall_view::outlook::{Body, newest};
+use heimdall_view::outlook::{Body, Pick, newest};
 use heimdall_view::text;
 
 const HERE: &str = "Neste celular";
@@ -25,9 +25,10 @@ pub struct Versions {
     names: [String; 2],
     newest: Option<Direction>,
     is_choice: bool,
+    comparison: Comparison,
     /// The one that stays, when the plan already knows.
     planned: Option<Direction>,
-    picked: Signal<Option<Direction>>,
+    picked: Signal<Option<Pick>>,
 }
 
 impl Versions {
@@ -36,7 +37,7 @@ impl Versions {
         comparison: &Comparison,
         peer: &str,
         body: Body,
-        picked: Signal<Option<Direction>>,
+        picked: Signal<Option<Pick>>,
         now: u64,
     ) -> Self {
         let facts = |save: &Option<Save>| {
@@ -50,6 +51,7 @@ impl Versions {
             names: [HERE.into(), peer.into()],
             newest: newest(comparison),
             is_choice: body == Body::Choice,
+            comparison: comparison.clone(),
             planned: match body {
                 Body::Sides(direction) => direction,
                 Body::Facts | Body::Choice | Body::BringBack(_) => None,
@@ -58,13 +60,17 @@ impl Versions {
         }
     }
 
+    fn pick(&self) -> Option<Direction> {
+        self.picked.with(|pick| pick.as_ref()?.of(&self.comparison))
+    }
+
     fn is_picked(&self, side: Direction) -> bool {
-        self.is_choice && self.picked.get() == Some(side)
+        self.is_choice && self.pick() == Some(side)
     }
 
     fn loses(&self, side: Direction) -> bool {
         self.planned
-            .or_else(|| self.picked.get())
+            .or_else(|| self.pick())
             .is_some_and(|winner| winner != side)
     }
 
@@ -137,9 +143,12 @@ impl Versions {
         let spoken = self.clone();
         if self.is_choice {
             let (checked, picked) = (self.clone(), self.picked);
+            let about = self.comparison.clone();
             radio()
                 .checked(move || checked.is_picked(side))
-                .on_change(move |_: &bool| picked.set(Some(side)))
+                .on_change(move |_: &bool| {
+                    picked.set(Some(Pick::new(about.clone(), side)));
+                })
                 .accessibility_label(move || Some(SharedString::from(spoken.spoken(side))))
                 .group()
                 .flex_1()

@@ -100,6 +100,10 @@ impl<H: Host> Door for ThisPhone<H> {
         }
     }
 
+    fn is_copying(&self) -> bool {
+        self.engine.connection.copies().are_under_way()
+    }
+
     async fn attempt(&self, port: u16, errand: &Errand) -> Result<String, RunError> {
         let nothing = |()| String::new();
         match errand {
@@ -113,7 +117,7 @@ impl<H: Host> Door for ThisPhone<H> {
                     .await
                     .map(nothing)
             }
-            Errand::Run(command, limits) => {
+            Errand::Run(command, limits) | Errand::Close(command, limits, _) => {
                 let output = heimdall_adb::run(port, &self.key, command, *limits).await?;
                 if !output.stderr.is_empty() {
                     eprintln!("privileged: {}", output.stderr.trim_end());

@@ -15,7 +15,7 @@ use crate::bridge::shortcuts as bridge;
 use crate::icons::{Icon, draw};
 use crate::sheet::SheetFrame;
 use crate::widgets::Miniature;
-use crate::{glance, panel, record, storage};
+use crate::{clock, glance, panel, record, storage};
 
 /// The tap on the button of a shortcut. It is worth one comparison.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -61,6 +61,7 @@ impl App {
         self.link.leave_served_copy();
         self.go_home();
         if document().hidden() {
+            self.tapped_at.set_value(clock::now());
             self.tap.set_value(Tap::Waiting);
         } else if self.is_comparing_on_return() {
             // Opening the app already started the comparison that the tap asks for.

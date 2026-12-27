@@ -7,7 +7,7 @@ use heimdall_types::Peer;
 use heimdall_view::outlook::{Phase, peer_name};
 use heimdall_view::pairing::{self as view, QrPicture, Scan, Tab, Unpairing, Waited};
 
-use crate::session::{ANSWER, Session, State, Work, wall_clock, within};
+use crate::session::{ANSWER, BROKE, Session, State, Work, caught, wall_clock, within};
 
 /// This only sends word to what waits.
 const QUICK: Duration = Duration::from_secs(15);
@@ -149,7 +149,7 @@ impl<W: Work> Session<W> {
     /// Ends the turn unless another code has to follow.
     async fn offer_code(self: &Arc<Self>, turn: u32) {
         // Android may ask the person for permission first, so there is no limit.
-        let invitation = self.work.invite().await;
+        let invitation = caught(BROKE, self.work.invite()).await;
         let drawn = invitation.and_then(|invitation| {
             let picture = QrPicture::read(&invitation.qr_svg).ok_or(NOT_DRAWN)?;
             Ok((picture, invitation.expires_at))
@@ -202,7 +202,7 @@ impl<W: Work> Session<W> {
         let session = self.clone();
         self.runtime.spawn(async move {
             session.cancel_link().await;
-            let answer = session.work.scan_invitation().await;
+            let answer = caught(BROKE, session.work.scan_invitation()).await;
             let next = match session.confirm(answer).await {
                 Ok(Some(peer)) => return session.finish_pairing(turn, peer),
                 Ok(None) => Scan::Idle,

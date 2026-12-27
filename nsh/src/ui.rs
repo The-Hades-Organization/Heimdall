@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use heimdall_host::Reading;
-use heimdall_types::Direction;
+use heimdall_types::{Comparison, Direction};
 use nsh_core::prelude::*;
 
 use crate::clock;
@@ -12,7 +12,7 @@ use crate::help::HelpSheet;
 use crate::keeping::Keeping;
 use crate::pieces::Notice;
 use crate::theme::{Palette, Theme};
-use heimdall_view::outlook::Decision;
+use heimdall_view::outlook::{Decision, Pick};
 use heimdall_view::panel::Panel;
 
 const NOTICE_TIME: Duration = Duration::from_secs(6);
@@ -30,7 +30,7 @@ pub struct Ui {
     /// The save whose sheet shows. It outlives the closing of the sheet.
     pub opened: Signal<Option<String>>,
     pub is_sheet_open: Signal<bool>,
-    pub picked: Signal<Option<Direction>>,
+    pub picked: Signal<Option<Pick>>,
     pub is_menu_open: Signal<bool>,
     pub help: HelpSheet,
     #[cfg(feature = "samples")]
@@ -75,13 +75,15 @@ impl Ui {
     }
 
     pub fn open_save(self, id: String) {
-        let decision = self
-            .reading
-            .with_untracked(|r| r.outlook.as_ref()?.decisions.get(&id).copied());
-        self.picked.set(match decision {
-            Some(Decision::Copy(direction)) => Some(direction),
-            Some(Decision::Leave) | None => None,
-        });
+        self.picked.set(self.reading.with_untracked(|reading| {
+            let outlook = reading.outlook.as_ref()?;
+            match outlook.decisions.get(&id)? {
+                Decision::Copy(direction) => {
+                    Some(Pick::new(outlook.comparison(&id)?.clone(), *direction))
+                }
+                Decision::Leave => None,
+            }
+        }));
         self.opened.set(Some(id));
         self.is_sheet_open.set(true);
     }
@@ -104,8 +106,12 @@ impl Ui {
         });
     }
 
-    pub fn decide(self, save_id: String, decision: Decision) {
-        self.keep_answer(save_id, decision);
+    /// `about` is what the sheet showed. If that changed under the finger, it stays open on
+    /// the new versions.
+    pub fn decide(self, about: &Comparison, decision: Decision) {
+        if !self.keep_answer(about, decision) {
+            return;
+        }
         announce_for_accessibility(match decision {
             Decision::Copy(Direction::Send) => "Vai ser enviado quando você sincronizar",
             Decision::Copy(Direction::Receive) => "Vai ser recebido quando você sincronizar",

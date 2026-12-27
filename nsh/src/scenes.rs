@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use heimdall_types::{Copied, Report, Verdict};
+use heimdall_types::{Comparison, Copied, Report, Verdict};
 use heimdall_view::icons::Icon;
 use heimdall_view::outlook::{CopyStep, Decision, Phase};
 use heimdall_view::panel::PanelAction;
@@ -64,12 +64,13 @@ impl Ui {
         self.set_scene(scene);
     }
 
-    pub fn keep_answer(self, save_id: String, decision: Decision) {
+    pub fn keep_answer(self, about: &Comparison, decision: Decision) -> bool {
         self.reading.update(|reading| {
             if let Some(outlook) = &mut reading.outlook {
-                outlook.decisions.insert(save_id, decision);
+                outlook.decisions.insert(about.save_id.clone(), decision);
             }
         });
+        true
     }
 
     pub fn run(self, action: PanelAction) {

@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 
 /**
  * What the tile and the buttons outside the app open. It notes the press and gives
@@ -15,16 +16,23 @@ import android.os.Bundle
 class ShortcutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        isPressed = true
+        pressedAt = SystemClock.elapsedRealtime()
         startActivity(appIntent(this))
         finish()
     }
 
     internal companion object {
-        private var isPressed = false
+        /** Later than this, the person opened the app for something else. */
+        private const val PRESS_LIFE_MS = 60_000L
+
+        private var pressedAt: Long? = null
 
         /** True once for each press. */
-        fun takePress(): Boolean = isPressed.also { isPressed = false }
+        fun takePress(): Boolean {
+            val at = pressedAt ?: return false
+            pressedAt = null
+            return SystemClock.elapsedRealtime() - at < PRESS_LIFE_MS
+        }
 
         fun intent(context: Context): Intent =
             Intent(context, ShortcutActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

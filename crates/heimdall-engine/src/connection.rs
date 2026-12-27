@@ -2,17 +2,20 @@
 //! screen.
 
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use heimdall_core::transfer::{AHEAD, INBOX, OUTBOX};
 use heimdall_sync::{Folders, Link};
 use heimdall_types::{Arrival, Choice, Copied, Invitation, LinkState, Peer, Plan, Report};
 use serde::Deserialize;
 use tokio::sync::{OnceCell, watch};
+use tokio::time::sleep;
 
 use crate::copies::Copies;
 use crate::phone::AndroidPhone;
-use crate::presence::{self, Presence, Reception};
+use crate::presence::{self, Cover, Presence, Reception};
 use crate::sentences::Queue;
 use crate::{Engine, Host, background, shortcuts};
 
@@ -22,6 +25,11 @@ type Result<T> = std::result::Result<T, String>;
 pub const LINK_FOLDER: &str = "link";
 pub const READY_FOLDER: &str = "ready";
 
+/// How long the camera or a question of Android counts as being in the app. The answer may
+/// come later, or never, and until then the other phone could reach this one.
+const ASKING: Duration = Duration::from_secs(120);
+const GIVEN_UP: &str = "O pareamento foi cancelado.";
+
 pub struct Connection<H: Host> {
     /// Opened on first use, so that a failure can be tried again.
     link: OnceCell<Link<AndroidPhone<H>>>,
@@ -30,6 +38,8 @@ pub struct Connection<H: Host> {
     copies: Copies,
     /// The last comparison, to say what a sync copies when no one is on the screen.
     plan: Mutex<Option<Plan>>,
+    /// Changes when the person leaves the pairing.
+    given_up: watch::Sender<u32>,
 }
 
 impl<H: Host> Default for Connection<H> {
@@ -40,6 +50,7 @@ impl<H: Host> Default for Connection<H> {
             state: watch::Sender::default(),
             copies: Copies::default(),
             plan: Mutex::default(),
+            given_up: watch::Sender::default(),
         }
     }
 }
@@ -56,6 +67,26 @@ impl<H: Host> Connection<H> {
 
     pub fn presence(&self) -> &Presence {
         &self.presence
+    }
+
+    /// Waits for what the person answers over the app, and says that it still is in use for
+    /// what comes next. `None` when they left the pairing meanwhile.
+    async fn wait_for_person<T>(&self, asked: impl Future<Output = T>) -> Option<(T, Cover)> {
+        let mut given_up = self.given_up.subscribe();
+        let mut asked = pin!(asked);
+        let cover = self.presence.cover();
+        let answer = tokio::select! {
+            answer = &mut asked => return Some((answer, cover)),
+            _ = given_up.changed() => return None,
+            () = sleep(ASKING) => {
+                drop(cover);
+                tokio::select! {
+                    answer = asked => answer,
+                    _ = given_up.changed() => return None,
+                }
+            }
+        };
+        Some((answer, self.presence.cover()))
     }
 
     fn keep_plan(&self, plan: Plan) {
@@ -139,8 +170,13 @@ impl<H: Host> Engine<H> {
     }
 
     pub async fn invite(self: &Arc<Self>) -> Result<Invitation> {
-        let _cover = self.connection.presence.cover();
-        self.allow_local_network(true).await?;
+        let asked = self.allow_local_network(true);
+        let (allowed, _cover) = self
+            .connection
+            .wait_for_person(asked)
+            .await
+            .ok_or(GIVEN_UP)?;
+        allowed?;
         self.link().await?.invite().await
     }
 
@@ -153,16 +189,24 @@ impl<H: Host> Engine<H> {
 
     /// `None` when the person closed the camera without reading a code.
     pub async fn scan_invitation(self: &Arc<Self>) -> Result<Option<Peer>> {
-        let _cover = self.connection.presence.cover();
-        self.allow_local_network(true).await?;
-        let scanned: Scanned = self.host.call("scan", ()).await?;
-        match scanned.text {
+        let asked = async {
+            self.allow_local_network(true).await?;
+            self.host.call::<Scanned>("scan", ()).await
+        };
+        let Some((scanned, _cover)) = self.connection.wait_for_person(asked).await else {
+            return Ok(None);
+        };
+        match scanned?.text {
             Some(text) => self.link().await?.accept(&text).await.map(Some),
             None => Ok(None),
         }
     }
 
+    /// The person left the pairing: nothing waits for the camera or for Android any more.
     pub async fn cancel_link(self: &Arc<Self>) -> Result<()> {
+        self.connection
+            .given_up
+            .send_modify(|times| *times = times.wrapping_add(1));
         self.link().await?.cancel();
         Ok(())
     }
@@ -175,8 +219,13 @@ impl<H: Host> Engine<H> {
     }
 
     pub async fn compare(self: &Arc<Self>, may_ask: bool) -> Result<Plan> {
-        let _cover = self.connection.presence.cover();
-        self.allow_local_network(may_ask).await?;
+        let asked = self.allow_local_network(may_ask);
+        let (allowed, _cover) = self
+            .connection
+            .wait_for_person(asked)
+            .await
+            .ok_or(GIVEN_UP)?;
+        allowed?;
         let plan = self.link().await?.compare().await?;
         self.connection.keep_plan(plan.clone());
         Ok(plan)

@@ -7,7 +7,7 @@ use heimdall_adb::{Command, Doubt, Limits, Obstacle, RunError};
 use heimdall_privileged::wire::{self, MAX_REPLY_BYTES, MAX_REQUEST_BYTES};
 use heimdall_types::Request;
 use tokio::sync::OnceCell;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout, timeout_at};
 
 const _: () = assert!(MAX_REQUEST_BYTES <= heimdall_adb::MAX_ARGUMENT_BYTES);
 
@@ -110,6 +110,13 @@ const CLOSE: Terms = Terms {
     unconfirmed: "O Heimdall não conseguiu confirmar se o jogo fechou.",
 };
 
+/// How long a game waits to be closed. After that the person is back to playing, and was
+/// told that it did not close: shorter than the wait of any interface, with what follows.
+const CLOSE_PATIENCE: Duration = Duration::from_secs(60);
+const CLOSE_EXPIRED: &str = "O Heimdall estava ocupado e não chegou a pedir. \
+     Espere um pouco e tente de novo.";
+const CLOSE_DURING_COPY: &str = "Uma cópia de saves está em andamento. Espere a cópia terminar.";
+
 fn terms(request: &Request) -> &'static Terms {
     match request {
         Request::ReadSaves => &SAVES,
@@ -129,6 +136,8 @@ pub enum Errand {
     /// Only see that the phone answers.
     Knock,
     Run(Command, Limits),
+    /// Closes a game, unless a copy goes on or it is already too late to begin.
+    Close(Command, Limits, Instant),
     /// Let the app turn on Wireless debugging by itself.
     Grant,
 }
@@ -144,6 +153,8 @@ pub trait Door {
     /// Turns on Wireless debugging, if Android lets it.
     async fn turn_on(&self) -> bool;
     async fn attempt(&self, port: u16, errand: &Errand) -> Result<String, RunError>;
+    /// Whether saves are being copied, by either phone.
+    fn is_copying(&self) -> bool;
 }
 
 /// One run at a time: whoever asks during one gets its result.
@@ -218,13 +229,18 @@ impl Access {
                 self.run(door, request).await
             }
             // A game may save while it closes.
-            Request::Restore { .. }
-            | Request::Accept { .. }
-            | Request::Install { .. }
-            | Request::CloseGame { .. } => {
+            Request::Restore { .. } | Request::Accept { .. } | Request::Install { .. } => {
                 let _turn = self.writing.lock().await;
                 let _outdated = Outdated(self);
                 self.run(door, request).await
+            }
+            Request::CloseGame { .. } => {
+                let latest = Instant::now() + CLOSE_PATIENCE;
+                let Ok(_turn) = timeout_at(latest, self.writing.lock()).await else {
+                    return Err(Failure::NotStarted(CLOSE_EXPIRED.into()));
+                };
+                let _outdated = Outdated(self);
+                self.run_until(door, request, Some(latest)).await
             }
         }
     }
@@ -249,6 +265,16 @@ impl Access {
     }
 
     async fn run(&self, door: &impl Door, request: &Request) -> Answer {
+        self.run_until(door, request, None).await
+    }
+
+    /// `latest` is until when a game may be closed.
+    async fn run_until(
+        &self,
+        door: &impl Door,
+        request: &Request,
+        latest: Option<Instant>,
+    ) -> Answer {
         let needs_boxes = match request {
             Request::Catalog
             | Request::Stage { .. }
@@ -275,7 +301,11 @@ impl Access {
             time: terms.time,
             stdout: MAX_REPLY_BYTES,
         };
-        let ended = self.reach(door, &Errand::Run(command, limits)).await;
+        let errand = match latest {
+            Some(latest) => Errand::Close(command, limits, latest),
+            None => Errand::Run(command, limits),
+        };
+        let ended = self.reach(door, &errand).await;
         ended.map_err(|error| match error {
             Unreached::NotStarted(message) => Failure::NotStarted(message),
             Unreached::Unsure(Doubt::TimedOut) => Failure::Unsure(terms.took_too_long.into()),
@@ -319,6 +349,16 @@ impl Access {
         port: u16,
         errand: &Errand,
     ) -> Option<Result<String, Unreached>> {
+        if let Errand::Close(_, _, latest) = errand {
+            let refusal = if door.is_copying() {
+                Some(CLOSE_DURING_COPY)
+            } else {
+                (Instant::now() >= *latest).then_some(CLOSE_EXPIRED)
+            };
+            if let Some(refusal) = refusal {
+                return Some(Err(Unreached::NotStarted(refusal.into())));
+            }
+        }
         let ended = door.attempt(port, errand).await;
         if let Err(error) = &ended {
             eprintln!("access: port {port}: {error}");
@@ -386,6 +426,7 @@ mod tests {
         calls: RefCell<Vec<String>>,
         running: Cell<u32>,
         ran_together: Cell<bool>,
+        is_copying: Cell<bool>,
     }
 
     impl Fake {
@@ -406,6 +447,10 @@ mod tests {
     }
 
     impl Door for Fake {
+        fn is_copying(&self) -> bool {
+            self.is_copying.get()
+        }
+
         async fn program(&self) -> Result<String, String> {
             Ok("/data/app/program.so".into())
         }
@@ -629,5 +674,35 @@ mod tests {
             Access::default().ask(&phone, &request).await.unwrap();
             assert_eq!(phone.take_calls()[0] == "boxes", uses_boxes);
         }
+    }
+
+    /// The person was told that the game did not close, and is playing again.
+    #[tokio::test(start_paused = true)]
+    async fn a_game_that_waited_too_long_is_not_closed() {
+        let (access, phone) = (Access::default(), Fake::at(5));
+        let close = Request::CloseGame {
+            game: heimdall_types::Game::Terraria,
+        };
+        let begun = |phone: &Fake| {
+            phone
+                .take_calls()
+                .iter()
+                .any(|call| call.starts_with("try"))
+        };
+        let turn = access.writing.lock().await;
+        let late = access.ask(&phone, &close).await;
+        assert_eq!(late, Err(Failure::NotStarted(CLOSE_EXPIRED.into())));
+        drop(turn);
+        sleep(CLOSE_PATIENCE).await;
+        assert!(!begun(&phone));
+
+        phone.is_copying.set(true);
+        let refused = access.ask(&phone, &close).await;
+        assert_eq!(refused, Err(Failure::NotStarted(CLOSE_DURING_COPY.into())));
+        assert!(!begun(&phone));
+
+        phone.is_copying.set(false);
+        assert!(access.ask(&phone, &close).await.is_ok());
+        assert!(begun(&phone));
     }
 }

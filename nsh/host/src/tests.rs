@@ -13,7 +13,7 @@ use heimdall_types::{
     Access, Choice, Colors, Comparison, Conflict, Copied, Direction, Game, LinkState, Peer, Plan,
     Report, Save, SaveKind, Snapshot, Status, Verdict,
 };
-use heimdall_view::outlook::{Decision, Phase};
+use heimdall_view::outlook::{Decision, Phase, Pick};
 use serde_json::json;
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, mpsc};
@@ -341,19 +341,26 @@ pub fn is_planned(id: &str) -> impl Fn(&Phase) -> bool {
     move |phase| matches!(phase, Phase::Planned(plan) if plan.id == id)
 }
 
+/// The question of the plans with that `saved_at`.
+fn hero(saved_at: u64) -> Comparison {
+    let comparisons = plan("any", saved_at).comparisons;
+    let mut heroes = comparisons.into_iter().filter(|c| c.save_id == "hero");
+    heroes.next().unwrap()
+}
+
 const KEEP_THIS: Decision = Decision::Copy(Direction::Send);
 
 #[tokio::test(start_paused = true)]
 async fn opening_reads_and_compares_and_a_sync_takes_the_answers_once() {
     let session = session([plan("one", 1)]);
     // Nothing to answer yet, and nothing to copy.
-    session.decide("hero".into(), KEEP_THIS);
+    session.decide(&hero(1), KEEP_THIS);
     session.sync();
     session.set_shown(true);
     let reading = until(&session, is_planned("one")).await;
     assert_eq!(reading.panel().title, "Qual hero vale?");
     assert_eq!(*session.work().compared.lock().unwrap(), [false]);
-    session.decide("hero".into(), KEEP_THIS);
+    session.decide(&hero(1), KEEP_THIS);
     session.sync();
     session.sync();
     until(&session, |phase| matches!(phase, Phase::Syncing { .. })).await;
@@ -407,7 +414,7 @@ async fn an_answer_holds_only_while_the_save_is_the_same() {
         let session = session([plan("one", 1), plan("two", saved_at)]);
         session.set_shown(true);
         until(&session, is_planned("one")).await;
-        session.decide("hero".into(), KEEP_THIS);
+        session.decide(&hero(1), KEEP_THIS);
         session.reload(true);
         let reading = until(&session, is_planned("two")).await;
         assert_eq!(!reading.outlook.unwrap().decisions.is_empty(), holds);
@@ -439,7 +446,7 @@ async fn a_copy_goes_on_without_a_screen_and_its_result_waits() {
     let session = session([plan("one", 1), plan("two", 1)]);
     session.set_shown(true);
     until(&session, is_planned("one")).await;
-    session.decide("hero".into(), KEEP_THIS);
+    session.decide(&hero(1), KEEP_THIS);
     session.sync();
     session.set_shown(false);
     // Coming back in the middle does not touch it.
@@ -490,4 +497,37 @@ async fn an_answer_that_never_comes_does_not_hold_the_screen() {
     assert!(!reading.is_busy);
     session.reload(true);
     until(&session, is_planned("two")).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_about_other_versions_is_no_answer() {
+    let session = session([plan("one", 1), plan("two", 2)]);
+    session.set_shown(true);
+    until(&session, is_planned("one")).await;
+    let pick = Pick::new(hero(1), Direction::Send);
+    assert_eq!(pick.of(&hero(1)), Some(Direction::Send));
+    session.reload(false);
+    // The sheet stayed open, with what was marked before somebody played.
+    let reading = until(&session, is_planned("two")).await;
+    let shown = reading.outlook.unwrap().comparison("hero").unwrap().clone();
+    assert_eq!(pick.of(&shown), None);
+    assert!(!session.decide(&hero(1), KEEP_THIS));
+    assert!(
+        session
+            .follow()
+            .borrow()
+            .outlook
+            .as_ref()
+            .unwrap()
+            .decisions
+            .is_empty()
+    );
+    assert!(session.decide(&shown, KEEP_THIS));
+
+    // The same for the button that copies.
+    session.sync_seen("one");
+    sleep(Duration::from_secs(1)).await;
+    assert!(session.work().synced.lock().unwrap().is_empty());
+    session.sync_seen("two");
+    until(&session, |phase| matches!(phase, Phase::Syncing { .. })).await;
 }

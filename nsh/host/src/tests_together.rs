@@ -7,11 +7,12 @@ use heimdall_engine::Event;
 use heimdall_types::{Arrival, Copied, Direction, Game, RestoreFailure, Restored, Status, Verdict};
 use heimdall_view::closing::Closing;
 use heimdall_view::outlook::{Phase, WAIT_FOR_COPY};
+use heimdall_view::pairing::{Scan, Unpairing};
 use tokio::time::sleep;
 
 use crate::tests::keeper::{press, request, sure_plan, synced};
 use crate::tests::{copied, is_planned, plan, session, until};
-use crate::tests_screens::{COPYING, Live, once, put, screens};
+use crate::tests_screens::{BREAK, COPYING, Live, once, put, screens};
 use crate::{Cover, Note, Reading};
 
 /// Compared a while ago, with nothing to ask.
@@ -265,4 +266,74 @@ async fn the_setup_takes_the_place_of_a_question_about_a_backup() {
     session.confirm_restore();
     sleep(Duration::from_secs(1)).await;
     assert!(restored(&session).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_game_is_closed_during_a_copy() {
+    let session = at_rest().await;
+    // Asked before the copy, answered in the middle of it.
+    session.ask_close_game(Game::Terraria);
+    session.on_event(Event::Link(COPYING()));
+    until(&session, |phase| *phase == Phase::Serving).await;
+    let mut notes = session.notes();
+    session.go_on_closing();
+    assert_eq!(notes.recv().await, Ok(Note::Notice(WAIT_FOR_COPY.into())));
+    sleep(Duration::from_secs(1)).await;
+    assert_eq!(screens(&session).count("close"), 0);
+    let closing = now(&session).screens.closing;
+    assert_eq!(closing, Some((Game::Terraria, Closing::Asking)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_work_that_breaks_says_so_and_blocks_nothing() {
+    let session = at_rest().await;
+    let screens = screens(&session);
+    put(&screens.uses, Err(BREAK.into()));
+    session.answer_arrival(arrival(), true);
+    let reading = once(&session, |r| r.screens.arrivals.failure.is_some()).await;
+    assert!(!reading.screens.arrivals.is_busy);
+    // Nobody knows how far it got.
+    let reason = reading.screens.arrivals.failure.unwrap().reason;
+    assert!(reason.contains("Confira"), "{reason}");
+
+    put(&screens.closings, Err(BREAK.into()));
+    session.ask_close_game(Game::Terraria);
+    session.go_on_closing();
+    let failed = |r: &Reading| matches!(r.screens.closing, Some((_, Closing::Failed(_))));
+    once(&session, failed).await;
+    session.cancel_close_game();
+
+    put(&screens.codes, Err(BREAK.into()));
+    session.pair_with_code();
+    once(&session, |r| r.screens.setup.code.is_running()).await;
+    once(&session, |r| !r.screens.setup.code.is_running()).await;
+
+    put(&screens.forgets, Err(BREAK.into()));
+    session.ask_unpair();
+    session.unpair();
+    let failed = |r: &Reading| matches!(r.screens.unpairing, Some(Unpairing::Failed(_)));
+    once(&session, failed).await;
+    session.close_unpair();
+
+    session.open_pairing();
+    put(&screens.scans, Err(BREAK.into()));
+    session.scan();
+    let failed = |r: &Reading| {
+        let pairing = r.screens.pairing.as_ref();
+        pairing.is_some_and(|pairing| matches!(pairing.scan, Scan::Failed(_)))
+    };
+    once(&session, failed).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tap_that_did_not_open_the_app_is_forgotten() {
+    let session = session([sure_plan("one"), sure_plan("two")]);
+    session.set_shown(true);
+    until(&session, is_planned("one")).await;
+    session.set_shown(false);
+    press(&session).await;
+    sleep(Duration::from_secs(3600)).await;
+    session.set_shown(true);
+    sleep(Duration::from_secs(60)).await;
+    assert!(synced(&session).is_empty());
 }

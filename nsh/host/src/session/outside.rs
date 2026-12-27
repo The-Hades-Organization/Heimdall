@@ -12,11 +12,11 @@ use heimdall_types::{
 };
 use heimdall_view::outlook::{Outlook, Phase};
 use heimdall_view::record::{self, Record};
-use heimdall_view::shortcuts::Shortcut;
+use heimdall_view::shortcuts::{Shortcut, TAP_LIFE_MS, is_tap_fresh};
 use heimdall_view::{glance, panel};
 use tokio::time::Instant;
 
-use super::{ANSWER, Note, Session, State, TOOK_TOO_LONG, Work, within};
+use super::{ANSWER, Note, Session, State, TOOK_TOO_LONG, Work, wall_clock, within};
 use crate::store::Closed;
 
 /// Coming back to the app and learning that a shortcut did it take less than this.
@@ -107,9 +107,23 @@ pub(super) enum Tap {
     #[default]
     None,
     /// It came before the app was back on the screen.
-    Waiting,
+    Waiting(Tapped),
     /// The comparison under way belongs to it.
     Comparing,
+}
+
+/// When, by both clocks: one stops while the phone sleeps, and the other may be set back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Tapped(Instant, u64);
+
+impl Tapped {
+    fn now() -> Self {
+        Self(Instant::now(), wall_clock())
+    }
+
+    pub(super) fn is_fresh(self) -> bool {
+        self.0.elapsed().as_millis() < u128::from(TAP_LIFE_MS) && is_tap_fresh(self.1, wall_clock())
+    }
 }
 
 pub(super) struct Outside {
@@ -311,7 +325,7 @@ impl<W: Work> Session<W> {
                 state.forget_plan(Phase::Served);
             }
             if !state.is_shown {
-                state.outside.tap = Tap::Waiting;
+                state.outside.tap = Tap::Waiting(Tapped::now());
                 Next::Wait
             } else if state.is_comparing_on_return() {
                 // Opening the app already started the comparison that the tap asks for.

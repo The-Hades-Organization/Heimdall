@@ -107,9 +107,10 @@ fn content(ui: Ui, details: Details) -> impl IntoElement {
     let lead = compared.as_ref().map(|compared| {
         let is_choice = compared.story.body == Body::Choice;
         let lead = compared.story.lead.clone();
+        let comparison = compared.comparison.clone();
         words(
             move || {
-                let picked = ui.picked.get().filter(|_| is_choice);
+                let picked = picked(ui, &comparison).filter(|_| is_choice);
                 let consequence = picked.and_then(|direction| {
                     ui.reading
                         .with(|r| Some(r.outlook.as_ref()?.consequence(direction)))
@@ -251,25 +252,30 @@ fn footer(ui: Ui, details: &Details) -> Option<View> {
         .then(|| view().gap(px(4.0)).children(decisions).children(ways_back))
 }
 
+fn picked(ui: Ui, comparison: &Comparison) -> Option<Direction> {
+    ui.picked.with(|pick| pick.as_ref()?.of(comparison))
+}
+
 /// What the person can do about this save from its sheet.
 fn decisions(ui: Ui, details: &Details) -> Option<View> {
     let compared = details.compared.as_ref()?;
-    let id = details.save.id.clone();
-    let leave_id = id.clone();
+    let about = compared.comparison.clone();
+    let left = about.clone();
     let leave = text_button(
         Some(Icon::Check),
         "Deixar como está",
         Type::TitleMedium,
         ui.theme.color(|p| p.primary),
-        move || ui.decide(leave_id.clone(), Decision::Leave),
+        move || ui.decide(&left, Decision::Leave),
     );
     let filled = Look::Filled(Tone::Neutral);
     let main = match compared.story.body {
         Body::Choice => {
             let peer = compared.peer.clone();
+            let shown = about.clone();
             main_button(
                 ui.theme,
-                move || match ui.picked.get() {
+                move || match picked(ui, &shown) {
                     None => Face {
                         icon: None,
                         disabled: true,
@@ -283,8 +289,9 @@ fn decisions(ui: Ui, details: &Details) -> Option<View> {
                     }
                 },
                 move || {
-                    if let Some(direction) = ui.picked.get_untracked() {
-                        ui.decide(id.clone(), Decision::Copy(direction));
+                    let pick = ui.picked.get_untracked();
+                    if let Some(direction) = pick.and_then(|pick| pick.of(&about)) {
+                        ui.decide(&about, Decision::Copy(direction));
                     }
                 },
             )
@@ -303,7 +310,7 @@ fn decisions(ui: Ui, details: &Details) -> Option<View> {
                     format!("{} de novo", direction_label(direction)),
                 )
             },
-            move || ui.decide(id.clone(), Decision::Copy(direction)),
+            move || ui.decide(&about, Decision::Copy(direction)),
         )
         .into_element(),
         Body::Facts | Body::Sides(_) => return None,

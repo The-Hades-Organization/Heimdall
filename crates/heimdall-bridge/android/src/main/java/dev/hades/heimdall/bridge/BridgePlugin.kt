@@ -8,6 +8,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
@@ -56,6 +58,9 @@ private const val WIDGET_BY_HAND =
     "A tela inicial não aceitou o pedido. Toque e segure nela, abra a lista de widgets e " +
         "escolha o Heimdall."
 
+/** Far longer than between the camera and the app, in either direction. */
+private const val CAMERA_CHANGE_MS = 5_000L
+
 private const val UNEXPLAINED_FAILURE =
     "O Heimdall encontrou um erro inesperado. Feche o app, abra de novo e repita."
 
@@ -70,6 +75,7 @@ private const val UNEXPLAINED_FAILURE =
 class BridgePlugin(activity: Activity) : Plugin(activity) {
     private val context: Context = activity.applicationContext
     private val network = LocalNetwork(context)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     /** A new font size recreates the activity and its WebView, but not the plugin. */
     private var currentActivity: Activity = activity
@@ -77,6 +83,9 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     private var backCallback: OnBackPressedCallback? = null
     private var screenStaysOn = false
     private var pendingScan: Invoke? = null
+
+    /** The interface stopped, and it was not only to be recreated. */
+    private var isHidden = false
 
     init {
         // Opening the app may be over before Tauri creates this.
@@ -102,12 +111,38 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
             currentActivity = activity
             applyScreenStaysOn()
         }
+        isHidden = false
         Surfaces.onAppVisible(context)
+        giveUpLostScan()
+    }
+
+    /** With the app on the screen there is no camera: it ended without an answer. */
+    private fun giveUpLostScan() {
+        val scan = pendingScan ?: return
+        val giveUp = {
+            if (scan === pendingScan && !isHidden) {
+                pendingScan = null
+                resolveScan(scan, null)
+            }
+        }
+        mainHandler.postDelayed(giveUp, CAMERA_CHANGE_MS)
     }
 
     internal fun onHidden(activity: Activity) {
-        // The camera is still the app, and so is the activity about to be recreated.
-        if (pendingScan == null && !activity.isChangingConfigurations) Surfaces.onAppLeft(context)
+        // An older one may stop after the next is already on the screen.
+        if (activity !== currentActivity || activity.isChangingConfigurations) return
+        isHidden = true
+        // The camera is still the app.
+        if (pendingScan == null) Surfaces.onAppLeft(context)
+    }
+
+    /** The app comes back right after the camera, unless it was closed with it. */
+    private fun endScan() {
+        pendingScan = null
+        mainHandler.postDelayed(
+            { if (isHidden && pendingScan == null) Surfaces.onAppLeft(context) },
+            CAMERA_CHANGE_MS,
+        )
     }
 
     /** Tauri handles back only in the first activity; in the next ones it would close the app. */
@@ -231,7 +266,9 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
 
     @ActivityCallback
     fun onScanned(invoke: Invoke, result: ActivityResult) = attempt(invoke) {
-        pendingScan = null
+        // Another took its place, or it was given up: it has its answer.
+        if (invoke !== pendingScan) return@attempt
+        endScan()
         when (result.resultCode) {
             Activity.RESULT_OK -> resolveScan(invoke, result.data?.getStringExtra(ScanActivity.TEXT))
             ScanActivity.RESULT_CAMERA_FAILED -> throw ReadableFailure(CAMERA_FAILED)
