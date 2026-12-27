@@ -32,3 +32,4 @@ jobs:
           done
           find / -name CACHEDIR.TAG -not -path '/proc/*' 2>/dev/null
           nsh test --help | tail -40
+# Looks once at how Native Shell builds.
