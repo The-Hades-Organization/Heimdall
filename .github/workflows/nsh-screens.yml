@@ -11,12 +11,13 @@ on:
       - nsh/Cargo.*
       - nsh/host/**
       - nsh/src/**
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: nsh-screens
+  group: nsh-screens-${{ github.ref }}
   # The next one starts from what this one built.
   cancel-in-progress: false
 
@@ -74,6 +75,13 @@ jobs:
           opt-level = 0
           debug = false
           END
+
+      # The pictures do not have the code that is on the real saves.
+      - name: Both forms of the library compile
+        working-directory: nsh
+        run: |
+          cargo check --lib
+          cargo check --lib --features samples
 
       - name: Made-up saves
         run: sed -i 's/^\[features\]$/&\ndefault = ["samples"]/' nsh/Cargo.toml

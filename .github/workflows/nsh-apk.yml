@@ -9,12 +9,13 @@ on:
       - .github/workflows/nsh-apk.yml
       - nsh/nsh.json
       - nsh/android/**
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: nsh-apk
+  group: nsh-apk-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -124,7 +125,7 @@ jobs:
         run: |
           grep -E ':extractNativeLibs\(0x[0-9a-f]+\)=true' out/manifest.txt
           grep -E ':allowBackup\(0x[0-9a-f]+\)=false' out/manifest.txt
-          for name in SyncTile SyncWidget SaveWidget CopyService PairingService ScanActivity ChoiceActivity ShortcutActivity AskActivity ScreenWatch; do
+          for name in SyncTile SyncWidget SyncButtonWidget GameWidget GamesWidget SavesWidget SaveWidget AheadJob CopyService PairingService ScanActivity ChoiceActivity ShortcutActivity AskActivity ScreenWatch; do
             grep "\"dev.hades.heimdall.bridge.$name\"" out/manifest.txt
           done
           for name in xml/heimdall_widget layout/heimdall_widget drawable/heimdall_mark; do

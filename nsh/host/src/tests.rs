@@ -150,7 +150,10 @@ fn nothing_of_this_app_is_where_the_other_one_keeps_its_own() {
     ] {
         assert_eq!(path, format!("{own}{name}"));
     }
-    assert_eq!(backup::STORE, "/sdcard/Documents/Heimdall-NSH/backups");
+    // What the screen says is where they are.
+    let store = format!("/sdcard/Documents/{}/backups", crate::BACKUPS_FOLDER);
+    assert_eq!(backup::STORE, store);
+    assert_eq!(crate::BACKUPS_FOLDER, "Heimdall-NSH");
 }
 
 /// A wrong name here is only noticed by a phone.

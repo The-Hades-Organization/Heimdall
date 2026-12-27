@@ -51,7 +51,8 @@ const STATES = [
 
 async function show(app: App, line: string) {
   await app.press("label:Mais opções");
-  const isFarDown = STATES.findIndex(([name]) => name === line) > 7 || line === "Peças";
+  const at = STATES.findIndex(([name]) => name === line);
+  const isFarDown = at < 0 || at > 7;
   if (isFarDown) await app.scroll("text:Estados de exemplo", 2_000);
   await app.press(`id:${line}`);
   await app.waitFor("text:Estados de exemplo", { state: "gone" });
@@ -112,6 +113,93 @@ for (const theme of THEMES) {
     await picture(app, `snackbar-${theme}.png`);
   }, LONG);
 }
+
+/** The line of the list, its file name and a text that the screen must have. */
+const KEPT = [
+  ["Menu", "menu", "Com o app fechado"],
+  ["Backups: lendo", "backups-loading", "Deste celular"],
+  ["Backups: nenhum", "backups-empty", "Nenhum backup ainda"],
+  ["Backups: nomes iguais", "backups-same-names", "Ravena, personagem (Ravena2)"],
+  ["Backups: leitura falhou", "backups-failure", "Não deu para ler os backups"],
+  ["Backups: sem acesso", "backups-no-access", "A Depuração por Wi-Fi está desligada"],
+  ["Backups: antigos de fora", "backups-left-behind", "2 backups antigos não puderam ser lidos."],
+  ["Restaurando", "restore-running", "Restaurando Vale Torto"],
+  ["Restauração que falhou", "restore-unchanged", "O save não mudou"],
+  ["Restauração com o jogo aberto", "restore-game-open", "Fechar o Terraria"],
+  ["Restauração sem resposta", "restore-unsure", "O save pode ter mudado"],
+  ["App fechado: desligado", "ahead-off", "Deixar os saves prontos"],
+  ["App fechado: ligado", "ahead-on", "Mandar para o outro celular"],
+  ["App fechado: recusado", "ahead-refused", "Nada está sendo preparado"],
+] as const;
+
+for (const theme of THEMES) {
+  test(`backups and the app closed, ${theme}`, async () => {
+    const wrong: string[] = [];
+    for (const [line, file, expected] of KEPT) {
+      const app = await start({ colorScheme: theme });
+      try {
+        await show(app, line);
+        await picture(app, `${file}-${theme}.png`);
+        if (!app.texts().some((text) => text.includes(expected))) wrong.push(line);
+      } catch (error) {
+        wrong.push(`${line}: ${(error as Error).message.slice(0, 200)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, LONG);
+
+  test(`a restore asks, runs and can be undone, ${theme}`, async () => {
+    const app = await start({ colorScheme: theme });
+    await app.press("label:Backups");
+    await app.waitFor("id:backups-title");
+    expect(app.texts().join(" ")).toContain("Documentos/Heimdall-NSH");
+    await picture(app, `backups-${theme}.png`);
+    await app.press("text:Fazenda Cambucá >> nth=0");
+    await app.waitFor("text:Restaurar Fazenda Cambucá?");
+    await picture(app, `restore-${theme}.png`);
+    await app.press("text:Cancelar");
+    await app.waitFor("id:restore-title", { state: "gone" });
+    await app.press("text:Fazenda Cambucá >> nth=0");
+    await app.press("id:restore-go-on");
+    await app.waitFor("text:Backup de Fazenda Cambucá restaurado", { timeout: 10_000 });
+    await picture(app, `restored-${theme}.png`);
+    await app.press("text:Desfazer");
+    await app.waitFor("text:Restauração de Fazenda Cambucá desfeita", { timeout: 10_000 });
+    await app.back();
+    await app.waitFor("id:backups-title", { state: "gone" });
+  }, LONG);
+
+  test(`the sheet of a save leads to its backups, ${theme}`, async () => {
+    const app = await start({ colorScheme: theme });
+    await app.press("text:Vale Torto");
+    await app.press("text:Ver 4 backups");
+    await app.waitFor("id:backups-title");
+    await picture(app, `backups-target-${theme}.png`);
+  }, LONG);
+}
+
+test("the two permissions of the app closed are apart", async () => {
+  const app = await start();
+  await show(app, "App fechado: desligado");
+  expect(app.count("role:switch")).toBe(1);
+  await app.press("role:switch");
+  await app.waitFor("text:Mandar para o outro celular");
+  expect(app.count("role:switch")).toBe(2);
+  await app.press("role:switch >> nth=1");
+  await app.press("role:switch >> nth=0");
+  await app.waitFor("text:Mandar para o outro celular", { state: "gone" });
+}, LONG);
+
+test("backups with text at 200% and in a wide window", async () => {
+  const large = await start({ fontScale: 2 });
+  await large.press("label:Backups");
+  await picture(large, "backups-font-2.png");
+  await large.press("text:Fazenda Cambucá >> nth=0");
+  await picture(large, "restore-font-2.png");
+  const wide = await start({ width: 900, height: 420 });
+  await wide.press("label:Backups");
+  await picture(wide, "backups-wide.png");
+}, LONG);
 
 test("a group closes into its summary", async () => {
   const app = await start();

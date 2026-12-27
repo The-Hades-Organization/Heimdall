@@ -11,6 +11,7 @@ use heimdall_view::text;
 use nsh_base::button;
 use nsh_core::prelude::*;
 
+use crate::keeping_samples::KeptScene;
 use crate::pieces::{
     Face, Look, bottom_sheet, main_button, question_dialog, state_layer, step_progress, switch_row,
     text_button,
@@ -61,8 +62,9 @@ impl Ui {
         })
     }
 
-    fn show(self, scene: Scene) {
+    pub fn show(self, scene: Scene) {
         self.next_turn();
+        self.keeping.are_backups_open.set(false);
         self.scenes.is_menu_open.set(false);
         self.notice.set(None);
         self.set_scene(scene);
@@ -222,6 +224,10 @@ pub fn states(ui: Ui) -> impl IntoElement {
                         ui.scenes.are_pieces_open.set(true);
                     }),
                 ))
+                .children(
+                    KeptScene::ALL
+                        .map(|(scene, label)| line(label, Box::new(move || ui.show_kept(scene)))),
+                )
         },
         || None::<View>,
     )

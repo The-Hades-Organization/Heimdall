@@ -17,3 +17,6 @@ pub use phone::{Kotlin, Phone, Waiting};
 pub use reading::Reading;
 pub use session::{Cover, Keeper, Note, Session, Shelf, Work};
 pub use store::Closed;
+
+/// Where the backups of this app are, inside Documents. Today's app has its own.
+pub const BACKUPS_FOLDER: &str = "Heimdall-NSH";

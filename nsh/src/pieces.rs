@@ -428,16 +428,46 @@ pub fn step_progress(
 
 /// A setting that takes effect at once: the whole row is the target.
 pub fn switch_row(theme: Theme, label: &'static str, on: Signal<bool>) -> impl IntoElement {
+    let is_locked = computed(|| false);
+    let is_on = computed(move || on.get());
+    switch_line(theme, label, None, is_on, is_locked, move |next| {
+        on.set(next)
+    })
+}
+
+/// The same, with a line that explains it, for what somebody else decides.
+pub fn switch_line(
+    theme: Theme,
+    label: &'static str,
+    support: Option<&'static str>,
+    on: Memo<bool>,
+    is_locked: Memo<bool>,
+    change: impl Fn(bool) + 'static,
+) -> impl IntoElement {
+    let text = view()
+        .flex_shrink(1.0)
+        .child(words(label, Type::BodyLarge, theme.color(|p| p.on_surface)))
+        .children(support.map(|support| {
+            words(
+                support,
+                Type::BodyMedium,
+                theme.color(|p| p.on_surface_variant),
+            )
+        }));
+    let is_item = support.is_some();
     switch()
         .checked(on)
-        .on_change(move |next: &bool| on.set(*next))
+        .disabled(is_locked)
+        .on_change(move |next: &bool| change(*next))
         // The label is the last child, and comes first on the screen.
         .flex_row_reverse()
         .items_center()
         .justify_between()
         .gap(px(16.0))
-        .min_h(px(56.0))
-        .child(words(label, Type::BodyLarge, theme.color(|p| p.on_surface)).flex_shrink(1.0))
+        .min_h(px(if is_item { 72.0 } else { 56.0 }))
+        .px(px(if is_item { 16.0 } else { 0.0 }))
+        .py(px(if is_item { 10.0 } else { 0.0 }))
+        .child(text)
         .track_style(move |s| {
             let p = theme.0.get();
             let (track, border) = if on.get() {

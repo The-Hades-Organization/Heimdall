@@ -9,6 +9,8 @@ use heimdall_types::{
 };
 use nsh_core::prelude::{ImageAsset, asset};
 
+use crate::keeping_samples::shelf;
+
 use heimdall_host::Reading;
 use heimdall_view::outlook::{CopyStep, Copying, Outlook, Phase};
 use heimdall_view::panel::Failure;
@@ -77,6 +79,10 @@ pub fn reading(scene: Scene, now: u64) -> Reading {
         failure: None,
         ..Reading::default()
     };
+    reading.shelf = shelf(
+        reading.snapshot.as_ref().unwrap_or(&Snapshot::default()),
+        now,
+    );
     let every_save = |change: &dyn Fn(&mut GameSaves), reading: &mut Reading| {
         for game in reading.snapshot.iter_mut().flat_map(|s| &mut s.games) {
             change(game);

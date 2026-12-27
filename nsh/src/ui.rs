@@ -8,6 +8,7 @@ use heimdall_types::Direction;
 use nsh_core::prelude::*;
 
 use crate::clock;
+use crate::keeping::Keeping;
 use crate::pieces::Notice;
 use crate::theme::{Palette, Theme};
 use heimdall_view::outlook::Decision;
@@ -32,6 +33,7 @@ pub struct Ui {
     #[cfg(feature = "samples")]
     pub scenes: crate::scenes::Scenes,
     pub notice: Signal<Option<Notice>>,
+    pub keeping: Keeping,
     /// The whole app: what a button starts must outlive the button.
     owner: Owner,
 }
@@ -51,6 +53,7 @@ impl Ui {
             #[cfg(feature = "samples")]
             scenes: crate::scenes::Scenes::new(),
             notice: signal(None),
+            keeping: Keeping::new(),
             owner: Owner::current(),
         }
     }

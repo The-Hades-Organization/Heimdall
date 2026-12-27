@@ -7,6 +7,7 @@ use nsh_core::prelude::*;
 
 use crate::clock;
 use crate::compare::Versions;
+use crate::keeping::sheet_buttons;
 use crate::pieces::{Face, Look, bottom_sheet, icon, main_button, text_button};
 use crate::theme::{Theme, Type, words};
 use crate::ui::Ui;
@@ -21,6 +22,7 @@ struct Details {
     compared: Option<Compared>,
     stale_note: Option<&'static str>,
     file: Option<String>,
+    kept: usize,
 }
 
 #[derive(Clone, PartialEq)]
@@ -59,6 +61,7 @@ impl Details {
                     None
                 },
                 file: file_note(outlook, &save, &own),
+                kept: reading.shelf.count_of(&id),
                 save,
             })
         })
@@ -84,7 +87,7 @@ pub fn details(ui: Ui) -> impl IntoElement {
                 .into()
         },
         move || view().children(shown.get().map(|shown| content(ui, shown))),
-        move || shown.get().and_then(|shown| decisions(ui, &shown)),
+        move || shown.get().and_then(|shown| footer(ui, &shown)),
     )
 }
 
@@ -99,6 +102,7 @@ fn content(ui: Ui, details: Details) -> impl IntoElement {
         compared,
         stale_note,
         file,
+        ..
     } = details;
     let lead = compared.as_ref().map(|compared| {
         let is_choice = compared.story.body == Body::Choice;
@@ -237,6 +241,14 @@ fn facts(ui: Ui, save: &Save) -> Option<View> {
                     )
             }))
     })
+}
+
+fn footer(ui: Ui, details: &Details) -> Option<View> {
+    let undo = details.compared.as_ref().and_then(|c| c.story.undo.clone());
+    let ways_back = sheet_buttons(ui, &details.save, undo, details.kept);
+    let decisions = decisions(ui, details);
+    (decisions.is_some() || !ways_back.is_empty())
+        .then(|| view().gap(px(4.0)).children(decisions).children(ways_back))
 }
 
 /// What the person can do about this save from its sheet.

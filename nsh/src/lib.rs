@@ -1,13 +1,22 @@
 //! Heimdall drawn by Native Shell, on top of the Kotlin layer that the app already has.
 
+mod ahead;
+mod backups;
 #[cfg(not(feature = "samples"))]
 mod bridge;
 mod clock;
 mod compare;
 mod home;
+mod keeping;
+#[cfg(not(feature = "samples"))]
+mod keeping_live;
+#[cfg(feature = "samples")]
+mod keeping_samples;
 #[cfg(not(feature = "samples"))]
 mod live;
+mod menu;
 mod pieces;
+mod restore;
 #[cfg(feature = "samples")]
 mod samples;
 #[cfg(feature = "samples")]

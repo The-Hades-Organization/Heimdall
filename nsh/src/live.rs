@@ -19,6 +19,7 @@ impl Ui {
             Ok(live) => live,
             Err(reason) => return self.notify(reason, false),
         };
+        self.begin_keeping(live);
         self.start(async move {
             let mut readings = live.follow();
             loop {
@@ -36,6 +37,8 @@ impl Ui {
                 match notes.recv().await {
                     Ok(Note::Notice(text)) => self.notify(text, false),
                     Ok(Note::Spoken(text)) => announce_for_accessibility(text),
+                    Ok(Note::Done { text, undo }) => self.notify_done(text, undo),
+                    Ok(Note::GoHome) => self.go_home(),
                     Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => return,
                 }

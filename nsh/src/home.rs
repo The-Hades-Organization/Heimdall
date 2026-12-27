@@ -6,6 +6,7 @@ use nsh_base::{button, collapsible};
 use nsh_core::LiveRegion;
 use nsh_core::prelude::*;
 
+use crate::keeping::index;
 use crate::pieces::{
     Face, Look, badge, cookie, icon, icon_button, main_button, panel_colors, progress_bar,
     snackbar, state_layer, text_button,
@@ -14,10 +15,11 @@ use crate::theme::{
     EASE_OUT, Theme, Type, is_large_text, is_wide, panel_motion, safe_bottom, words,
 };
 use crate::ui::Ui;
-use crate::{clock, sheets};
+use crate::{ahead, backups, clock, menu, restore, sheets};
 use heimdall_view::icons::Icon;
 use heimdall_view::outlook::{BadgeTone, Mark};
 use heimdall_view::panel::{self, Group, Panel, PanelAction, Tone};
+use heimdall_view::restore::{ACCEPT, Request};
 
 pub fn home() -> impl IntoElement {
     let ui = Ui::new();
@@ -28,10 +30,12 @@ pub fn home() -> impl IntoElement {
         .flex_1()
         .bg(theme.color(|p| p.surface_container))
         .child(top_bar(ui))
+        .child(backups::screen(ui))
         .child(
             view()
                 .flex_1()
                 .min_h(px(0.0))
+                .style_when(ui.keeping.are_backups_open, |s| s.hidden())
                 .style_when(is_wide, |s| s.flex_row())
                 .child(
                     scroll().flex_1().child(
@@ -49,6 +53,9 @@ pub fn home() -> impl IntoElement {
             theme,
             ui.notice,
             move || {
+                if ui.keeping.are_backups_open.get() {
+                    return safe_bottom() + 8.0;
+                }
                 let height = panel_height.get();
                 if is_wide() {
                     (height + safe_bottom() + 24.0).min(window().height.0 - 72.0)
@@ -56,9 +63,12 @@ pub fn home() -> impl IntoElement {
                     height + 8.0
                 }
             },
-            move || ui.notify("Restauração de Fazenda Cambucá desfeita", false),
+            move || ui.undo(),
         ))
         .child(sheets::details(ui))
+        .child(ahead::ahead_sheet(ui))
+        .child(menu::menu(ui))
+        .child(restore::restore_dialog(ui))
         .children(samples_only(ui))
 }
 
@@ -97,6 +107,7 @@ fn top_bar(ui: Ui) -> impl IntoElement {
         .flex_row()
         .items_center()
         .flex_shrink_0()
+        .style_when(ui.keeping.are_backups_open, |s| s.hidden())
         .pt_safe_area()
         .px(px(4.0))
         .child(
@@ -121,15 +132,15 @@ fn top_bar(ui: Ui) -> impl IntoElement {
                 })),
         )
         .child(icon_button(theme, Icon::History, "Backups", move || {
-            ui.notify("Os backups ainda não existem na nova interface", false);
+            ui.open_backups(None);
         }))
         .children(menu_button(ui))
 }
 
-/// The menu has nothing to offer yet.
 #[cfg(not(feature = "samples"))]
-fn menu_button(_ui: Ui) -> Option<AnyElement> {
-    None
+fn menu_button(ui: Ui) -> Option<AnyElement> {
+    let open = move || ui.keeping.is_menu_open.set(true);
+    Some(icon_button(ui.theme, Icon::More, "Mais opções", open).into_element())
 }
 
 #[cfg(feature = "samples")]
@@ -141,8 +152,7 @@ fn menu_button(ui: Ui) -> Option<AnyElement> {
 /// One game with its saves, which the person opens and closes. A summary stands for them
 /// while closed.
 fn game_section(ui: Ui, game: Game) -> impl IntoElement {
-    let theme = ui.theme;
-    let collapsed = ui.collapsed[usize::from(game == Game::Terraria)];
+    let collapsed = ui.collapsed[index(game)];
     let group = computed(move || {
         ui.reading.with(|reading| {
             let only_there = reading
@@ -169,6 +179,18 @@ fn game_section(ui: Ui, game: Game) -> impl IntoElement {
                 .unwrap_or_else(|| (BadgeTone::Quiet, group.summary.clone()))
         })
     });
+    section(ui, game, collapsed, summary, group_content(ui, group))
+}
+
+/// What the lists of saves and of backups have in common.
+pub fn section(
+    ui: Ui,
+    game: Game,
+    collapsed: Signal<bool>,
+    summary: Memo<(BadgeTone, String)>,
+    content: impl IntoElement,
+) -> impl IntoElement {
+    let theme = ui.theme;
     let ink = theme.color(|p| p.on_surface);
     let quiet = theme.color(|p| p.on_surface_variant);
     let chevron = view()
@@ -184,7 +206,10 @@ fn game_section(ui: Ui, game: Game) -> impl IntoElement {
         )
         .child(icon(Icon::Chevron, 24.0, quiet));
     let header = button()
-        .on_press(move || collapsed.update(|collapsed| *collapsed = !*collapsed))
+        .on_press(move || {
+            collapsed.update(|collapsed| *collapsed = !*collapsed);
+            ui.keep_groups();
+        })
         .expanded(move || Some(!collapsed.get()))
         .group()
         .flex_row()
@@ -221,7 +246,7 @@ fn game_section(ui: Ui, game: Game) -> impl IntoElement {
         .overflow_hidden()
         .rounded(px(20.0))
         .child(header)
-        .content(group_content(ui, group))
+        .content(content)
 }
 
 fn game_icon(ui: Ui, game: Game) -> impl IntoElement {
@@ -298,18 +323,7 @@ fn group_content(ui: Ui, group: Memo<Group>) -> impl IntoElement {
                             .mt(px(4.0))
                             .mb(px(-8.0))
                             .ml(px(-12.0))
-                            .child(text_button(
-                                Some(Icon::Restore),
-                                "Restaurar um backup",
-                                Type::LabelLarge,
-                                theme.color(|p| p.primary),
-                                move || {
-                                    ui.notify(
-                                        "Os backups ainda não existem na nova interface",
-                                        false,
-                                    );
-                                },
-                            )),
+                            .children(ways_out(ui, save)),
                     )
                 })
                 .collect::<Vec<_>>()
@@ -320,6 +334,32 @@ fn group_content(ui: Ui, group: Memo<Group>) -> impl IntoElement {
                 .map(|(title, next_step)| note(title, next_step.into()))
         }))
         .child(when(is_reading, move || skeleton(theme)))
+}
+
+/// Of a save that a restore left in pieces.
+fn ways_out(ui: Ui, save: &Save) -> Vec<AnyElement> {
+    let color = ui.theme.color(|p| p.primary);
+    let kind = Type::LabelLarge;
+    let id = save.id.clone();
+    let has_backup = computed({
+        let id = id.clone();
+        move || ui.reading.with(|reading| reading.shelf.count_of(&id) > 0)
+    });
+    let restore = has_backup.get().then(|| {
+        let open = move || ui.open_backups(Some(id.clone()));
+        text_button(
+            Some(Icon::Restore),
+            "Restaurar um backup",
+            kind,
+            color,
+            open,
+        )
+        .into_element()
+    });
+    let save = save.clone();
+    let ask = move || ui.ask_restore(Request::accept(&save));
+    let accept = text_button(Some(Icon::Check), ACCEPT, kind, color, ask).into_element();
+    restore.into_iter().chain([accept]).collect()
 }
 
 fn skeleton(theme: Theme) -> impl IntoElement {
