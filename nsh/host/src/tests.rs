@@ -5,6 +5,7 @@ pub mod keeper;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -190,6 +191,8 @@ pub struct FakeDrive {
     pub state: Mutex<Option<heimdall_types::CloudState>>,
     pub sign_in: Mutex<Option<heimdall_types::DriveTrouble>>,
     pub failing: Mutex<Vec<String>>,
+    pub unread: Mutex<Vec<Game>>,
+    pub lists: AtomicU32,
 }
 
 /// An engine that does what the test says.

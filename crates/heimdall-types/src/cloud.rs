@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Peer, Save};
+use crate::{Game, Peer, Save};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,4 +74,7 @@ pub struct CloudSent {
     /// Those that already were, in this same version.
     pub already: Vec<String>,
     pub failures: Vec<CloudFailure>,
+    /// Games with a folder that could not be read whole: some of their saves may be in none
+    /// of the lists above.
+    pub unread: Vec<Game>,
 }

@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use heimdall_cloud::{Account, AccountState, FolderShelf, Shelf, ShelfError, Work};
-use heimdall_types::{Action, CloudState, Direction, Game, GlanceList, LinkState};
+use heimdall_types::{
+    Action, Catalog, CloudState, Direction, Game, GlanceList, LinkState, Save, SaveKind, Version,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -18,6 +20,7 @@ use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 
 use crate::android::key_store;
+use crate::cloud::to_send;
 use crate::{Engine, Event, Host};
 
 struct FakeHost {
@@ -417,4 +420,38 @@ async fn a_press_is_forgotten_when_nobody_takes_it() {
     // It had to ask Kotlin, which knows of newer ones.
     assert_eq!(calls(), before + 1);
     fs::remove_dir_all(&engine.host.folder).unwrap();
+}
+
+#[test]
+fn a_send_of_nothing_is_an_error_and_unread_games_are_told() {
+    let version = Version {
+        save: Save {
+            id: "a".into(),
+            game: Game::Terraria,
+            kind: SaveKind::World,
+            name: "a".into(),
+            saved_at: 1,
+            size: 1,
+            details: None,
+            warning: None,
+        },
+        fingerprint: Some("one".into()),
+    };
+    let empty = Catalog::default();
+    let unread = Catalog {
+        unread: vec![Game::Stardew],
+        ..Catalog::default()
+    };
+    let partial = Catalog {
+        versions: vec![version],
+        ..unread.clone()
+    };
+    let none = to_send(empty, None).unwrap_err();
+    let failed = to_send(unread, None).unwrap_err();
+    assert_ne!(none, failed);
+    let (versions, unread) = to_send(partial.clone(), None).unwrap();
+    assert_eq!((versions.len(), unread), (1, vec![Game::Stardew]));
+    let (_, unread) = to_send(partial.clone(), Some("a")).unwrap();
+    assert_eq!(unread, []);
+    assert!(to_send(partial, Some("b")).is_err());
 }

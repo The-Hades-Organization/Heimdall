@@ -24,6 +24,8 @@ struct State {
     hidden: Vec<String>,
     is_late: bool,
     says_no_digest: bool,
+    /// Ids up to this one were reserved and are no longer known.
+    forgotten: u64,
 }
 
 impl FolderShelf {
@@ -56,6 +58,11 @@ impl FolderShelf {
                 state.hidden.clear();
             }
         });
+    }
+
+    /// The ids reserved until now are good for nothing.
+    pub fn forget_reserved(&self) {
+        self.state(|state| state.forgotten = state.clock);
     }
 
     pub fn hide_digests(&self) {
@@ -126,6 +133,10 @@ impl FolderShelf {
             } else {
                 Err(ShelfError::Other("the id is taken".into()))
             };
+        }
+        let number = id.strip_prefix("file-").and_then(|n| n.parse().ok());
+        if number.is_some_and(|number: u64| self.state(|state| number <= state.forgotten)) {
+            return Err(ShelfError::NotFound);
         }
         let created = self.state(|state| {
             state.clock += 1;

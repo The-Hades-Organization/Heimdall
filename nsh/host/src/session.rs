@@ -18,7 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use heimdall_engine::{Engine, Event, Host};
 use heimdall_types::{
-    Choice, Colors, Comparison, LinkState, Peer, Plan, Report, Snapshot, Status, Verdict,
+    Choice, Colors, Comparison, FolderState, Game, LinkState, Peer, Plan, Report, Snapshot, Status,
+    Verdict,
 };
 use heimdall_view::outlook::{
     COPY_CONTINUES, CopyStep, Copying, Decision, Outlook, Phase, Queue, WAIT_FOR_COPY, peer_name,
@@ -220,6 +221,12 @@ impl State {
         let games = self.snapshot.iter().flat_map(|snapshot| &snapshot.games);
         let saves = games.flat_map(|game| &game.saves);
         saves.map(|save| save.id.clone()).collect()
+    }
+
+    pub(crate) fn unread_games(&self) -> Vec<Game> {
+        let games = self.snapshot.iter().flat_map(|snapshot| &snapshot.games);
+        let unread = games.filter(|game| game.folder == FolderState::Failed);
+        unread.map(|game| game.game).collect()
     }
 
     fn is_copying(&self) -> bool {
@@ -513,11 +520,14 @@ impl<W: Work> Session<W> {
         }
         if is_ready {
             let snapshot = within(ANSWER, self.work.read_saves()).await;
+            let mut is_other = false;
             let is_latest = self.change(|state| {
                 let is_latest = state.request == request;
                 if is_latest {
                     match snapshot {
                         Ok(snapshot) => {
+                            let before = state.snapshot.as_ref();
+                            is_other = before.is_none_or(|before| before.games != snapshot.games);
                             self.store.keep_snapshot(&snapshot);
                             state.outside.read(&snapshot);
                             state.snapshot = Some(snapshot);
@@ -530,6 +540,9 @@ impl<W: Work> Session<W> {
             });
             if !is_latest {
                 return;
+            }
+            if is_other {
+                self.renew_drive();
             }
             self.runtime
                 .spawn(self.clone().read_backups(request, by_user));
@@ -883,6 +896,10 @@ impl<W: Work> Session<W> {
             Refresh,
             Compare,
             CompareForTap,
+        }
+        if is_shown && self.change(|state| state.has_left) {
+            // The person may have played.
+            self.renew_drive();
         }
         let look = self.change(|state| {
             state.is_shown = is_shown;

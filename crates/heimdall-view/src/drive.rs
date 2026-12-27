@@ -57,6 +57,18 @@ pub fn unread_note(count: u32) -> Option<String> {
 }
 
 /// `failed` is how many of the saves did not go, with the reason of the first.
+/// Of the folders that could not be read, nobody knows how many saves are missing.
+pub fn folder_not_sent(games: &[Game], is_any_sent: bool) -> String {
+    let names: Vec<_> = games.iter().map(|game| game.name()).collect();
+    let names = names.join(" e ");
+    let start = if is_any_sent {
+        "Só uma parte foi enviada."
+    } else {
+        "Nada foi enviado."
+    };
+    format!("{start} Não deu para ler todos os saves de {names}. Feche o jogo e tente de novo.")
+}
+
 pub fn not_all_sent(failed: usize, reason: &str) -> String {
     match failed {
         1 => format!("1 save não foi enviado. {reason}"),

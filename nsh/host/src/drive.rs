@@ -8,7 +8,7 @@ use std::sync::Arc;
 use heimdall_cloud::AccountState;
 use heimdall_engine::{Engine, Host};
 use heimdall_types::{Arrival, CloudList, CloudSent, CloudState, DriveTrouble};
-use heimdall_view::drive::{BROUGHT, NOT_READ, NOTHING_TO_SEND, not_all_sent};
+use heimdall_view::drive::{BROUGHT, NOT_READ, NOTHING_TO_SEND, folder_not_sent, not_all_sent};
 
 use crate::google::GoogleAccount;
 use crate::session::{BROKE, Note, Session, Work, caught};
@@ -102,6 +102,8 @@ pub struct Drive {
     pub list: Option<CloudList>,
     /// Everything was sent since the screen opened.
     pub is_sent: bool,
+    /// The saves may have changed since the list was asked for.
+    pub is_old: bool,
     /// What did not work the last time.
     pub trouble: Option<(Task, DriveTrouble)>,
 }
@@ -127,6 +129,31 @@ impl<W: Work> Session<W> {
 
     /// Does nothing while another one goes on.
     pub fn run_drive(self: &Arc<Self>, task: Task) {
+        self.begin_drive(task, false);
+    }
+
+    /// The saves are other ones, or may be: nothing said about them before is true now.
+    pub(crate) fn renew_drive(self: &Arc<Self>) {
+        self.change(|state| {
+            let drive = &mut state.screens.drive;
+            drive.is_sent = false;
+            drive.is_old = drive.is_old || drive.list.is_some() || drive.task.is_some();
+            drive.list = None;
+        });
+        self.list_again();
+    }
+
+    fn list_again(self: &Arc<Self>) {
+        let is_due = self.change(|state| {
+            let drive = &state.screens.drive;
+            drive.is_old && drive.task.is_none() && drive.state == Some(CloudState::SignedIn)
+        });
+        if is_due {
+            self.begin_drive(Task::Load, true);
+        }
+    }
+
+    fn begin_drive(self: &Arc<Self>, task: Task, is_again: bool) {
         let is_busy = self.change(|state| state.screens.drive.task.is_some());
         if is_busy || (task.moves() && self.is_blocked_by_copy()) {
             return;
@@ -136,7 +163,16 @@ impl<W: Work> Session<W> {
             let begins = drive.task.is_none();
             if begins {
                 drive.task = Some(task.clone());
-                drive.trouble = None;
+                drive.is_old = false;
+                // What a send told stays while only the list is made again.
+                let stays = is_again
+                    && matches!(
+                        drive.trouble,
+                        Some((Task::Send | Task::Bring(_), DriveTrouble::Told(_)))
+                    );
+                if !stays {
+                    drive.trouble = None;
+                }
             }
             begins
         });
@@ -152,8 +188,11 @@ impl<W: Work> Session<W> {
             session.change(|state| {
                 let drive = &mut state.screens.drive;
                 drive.task = None;
-                drive.trouble = done.err().map(|trouble| (task, trouble));
+                if let Err(trouble) = done {
+                    drive.trouble = Some((task, trouble));
+                }
             });
+            session.list_again();
         });
     }
 
@@ -183,7 +222,11 @@ impl<W: Work> Session<W> {
             Task::Send => {
                 self.change(|state| state.screens.drive.is_sent = false);
                 let sent = self.send_drive().await;
-                self.change(|state| state.screens.drive.is_sent = sent.is_ok());
+                self.change(|state| {
+                    let drive = &mut state.screens.drive;
+                    // A save that changed on the way may have gone as it was before.
+                    drive.is_sent = sent.is_ok() && !drive.is_old;
+                });
                 // Some may be there even so.
                 let listed = self.list_drive().await;
                 sent.and(listed)?;
@@ -206,7 +249,18 @@ impl<W: Work> Session<W> {
             let reason = not_all_sent(sent.failures.len(), &first.reason);
             return self.understand(Err(reason)).await;
         }
-        if sent.sent.is_empty() && sent.already.is_empty() {
+        let is_any_sent = !(sent.sent.is_empty() && sent.already.is_empty());
+        let mut unread = sent.unread;
+        for game in self.change(|state| state.unread_games()) {
+            if !unread.contains(&game) {
+                unread.push(game);
+            }
+        }
+        if !unread.is_empty() {
+            let told = folder_not_sent(&unread, is_any_sent);
+            return Err(DriveTrouble::Told(told));
+        }
+        if !is_any_sent {
             return Err(DriveTrouble::Told(NOTHING_TO_SEND.into()));
         }
         // The engine only tells of what it could read now.
@@ -242,9 +296,14 @@ impl<W: Work> Session<W> {
     }
 
     async fn list_drive(&self) -> Answer<()> {
+        self.change(|state| state.screens.drive.is_old = false);
         let list = self.work.drive_list().await;
         let list = self.understand(list).await?;
-        self.change(|state| state.screens.drive.list = Some(list));
+        self.change(|state| {
+            let drive = &mut state.screens.drive;
+            // Of saves that changed meanwhile, another one is on its way.
+            drive.list = (!drive.is_old).then_some(list);
+        });
         Ok(())
     }
 }

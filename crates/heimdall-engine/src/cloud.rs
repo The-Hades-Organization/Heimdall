@@ -37,6 +37,9 @@ const NOT_KEPT: &str = "O Heimdall não conseguiu gravar os próprios dados. Lib
      celular e tente de novo.";
 const UNREADABLE: &str = "Não deu para ler este save inteiro. Feche o jogo e tente de novo.";
 const NO_SAVE: &str = "Este save não está mais neste celular.";
+const NO_SAVES: &str = "Nenhum save encontrado neste celular.";
+const NO_FOLDER: &str =
+    "Não deu para ler a pasta dos saves. Nada foi enviado. Feche o jogo e tente de novo.";
 
 pub struct Cloud {
     account: Option<Arc<dyn Account>>,
@@ -128,14 +131,11 @@ impl<H: Host> Engine<H> {
         let shelf = self.cloud.account()?.shelf();
         let listing = self.mailbox().await?.list(&shelf).await.map_err(explain)?;
         let (catalog, histories) = self.link().await?.histories().await?;
-        let mut versions = catalog.versions;
-        if let Some(save_id) = &save_id {
-            versions.retain(|version| version.save.id == *save_id);
-            if versions.is_empty() {
-                return Err(NO_SAVE.into());
-            }
-        }
-        let mut told = CloudSent::default();
+        let (versions, unread) = to_send(catalog, save_id.as_deref())?;
+        let mut told = CloudSent {
+            unread,
+            ..CloudSent::default()
+        };
         let mut stopped = None;
         for version in versions {
             let save_id = version.save.id.clone();
@@ -286,6 +286,31 @@ fn arrange(listing: Listing, catalog: &Catalog, histories: &Histories, me: &str)
         versions,
         unread: listing.unread,
     }
+}
+
+/// The versions to be sent, never none, and the games that may have others.
+pub(crate) fn to_send(
+    catalog: Catalog,
+    save_id: Option<&str>,
+) -> Result<(Vec<Version>, Vec<Game>)> {
+    let Catalog {
+        mut versions,
+        mut unread,
+        ..
+    } = catalog;
+    if let Some(save_id) = save_id {
+        versions.retain(|version| version.save.id == save_id);
+        unread.clear();
+    }
+    if !versions.is_empty() {
+        return Ok((versions, unread));
+    }
+    Err(match save_id {
+        Some(_) => NO_SAVE,
+        None if unread.is_empty() => NO_SAVES,
+        None => NO_FOLDER,
+    }
+    .into())
 }
 
 #[cfg(test)]

@@ -299,8 +299,10 @@ impl Mailbox {
             && is_whole(&content, &manifest)
         {
             match self.upload(shelf, &outgoing, &content, &manifest).await {
-                // The shelf has something else with one of the ids.
-                Err(MailError::Shelf(ShelfError::Other(_)) | MailError::Damaged) => {}
+                // The shelf has something else with one of the ids, or no longer knows it.
+                Err(
+                    MailError::Shelf(ShelfError::Other(_)) | MailError::Damaged | MailError::Gone,
+                ) => {}
                 sent => return sent.map(|()| Sent::Done),
             }
         }

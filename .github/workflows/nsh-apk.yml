@@ -183,6 +183,9 @@ jobs:
           # another one. Nine places, for the cloud and for a transfer.
           test "$(grep -c 'E: exclude ' out/extraction.txt)" -eq 18
           test "$(grep -c 'E: include ' out/extraction.txt)" -eq 0
+          rules=$(grep -m1 -oE '0x[0-9a-f]+ xml/nsh_data_extraction_rules' out/resources.txt | cut -d' ' -f1)
+          test -n "$rules"
+          grep -E ":dataExtractionRules\(0x[0-9a-f]+\)=@$rules\$" out/manifest.txt
           for name in SyncTile SyncWidget SyncButtonWidget GameWidget GamesWidget SavesWidget SaveWidget AheadJob CopyService PairingService ScanActivity ChoiceActivity ShortcutActivity AskActivity ScreenWatch; do
             grep "\"dev.hades.heimdall.bridge.$name\"" out/manifest.txt
           done

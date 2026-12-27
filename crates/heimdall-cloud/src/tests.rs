@@ -309,3 +309,20 @@ async fn hostile_files_are_refused_before_they_cost_anything() {
     }
     assert!(format::unpack(good, &content).is_some());
 }
+
+#[tokio::test]
+async fn an_id_that_the_shelf_forgot_does_not_block_the_save() {
+    // Without the content, and with it but without the version.
+    for calls in [2, 3] {
+        let place = Place::new();
+        let ana = place.mailbox("a");
+        let sent = package("a", "two", &[]);
+        place.folder.fail_after(calls, ShelfError::Offline, false);
+        assert!(send(&place, &ana, sent.clone()).await.is_err());
+        place.folder.work_again();
+        place.folder.forget_reserved();
+        assert_eq!(send(&place, &ana, sent.clone()).await, Ok(Sent::Done));
+        let offered = only(&place, &ana).await;
+        assert_eq!(ana.fetch(&place.shelf, &offered.id).await, Ok(sent));
+    }
+}
