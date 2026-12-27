@@ -1,7 +1,10 @@
 //! The made-up states of the screens around the main one, and what their buttons do.
 
-use heimdall_host::{Arrivals, Code, Pairing, Reading, Setup};
-use heimdall_types::{Access, Arrival, Conflict, Direction, Game, Status, Verdict};
+use heimdall_host::{Arrivals, Code, Drive, Pairing, Reading, Setup, Task};
+use heimdall_types::{
+    Access, Arrival, CloudList, CloudState, CloudVersion, Conflict, Direction, Game, Peer,
+    Standing, Status, Verdict,
+};
 use heimdall_view::arrivals::{Failure as ArrivalFailure, used};
 use heimdall_view::closing::{Closing, closed};
 use heimdall_view::outlook::{COPY_CONTINUES, Phase, peer_name};
@@ -62,6 +65,33 @@ const ALL: [(Stage, &str); 18] = [
 fn picture() -> Code {
     let picture = QrPicture::read(include_str!("sample-code.svg"));
     picture.map_or(Code::Expired, Code::Ready)
+}
+
+/// The saves of this phone, as two phones would have left them.
+fn drive_list(reading: &Reading) -> CloudList {
+    let saves = reading.snapshot.iter().flat_map(|snapshot| &snapshot.games);
+    let saves = saves.flat_map(|game| &game.saves).enumerate();
+    let version = |(i, save): (usize, &heimdall_types::Save)| CloudVersion {
+        id: save.id.clone(),
+        phone: Peer {
+            id: "b".into(),
+            name: "Galaxy A54".into(),
+        },
+        is_mine: i % 2 == 0,
+        is_latest: true,
+        save: save.clone(),
+        fingerprint: save.id.clone(),
+        sent_at: save.saved_at + 60_000,
+        standing: if i % 2 == 0 {
+            Standing::Same
+        } else {
+            Standing::News
+        },
+    };
+    CloudList {
+        versions: saves.map(version).collect(),
+        unread: 0,
+    }
 }
 
 fn arrivals(reading: &Reading) -> Vec<Arrival> {
@@ -270,6 +300,7 @@ impl Ui {
         });
         let mut told = None;
         self.reading.update(|reading| {
+            let in_drive = drive_list(reading);
             let screens = &mut reading.screens;
             match ask {
                 Ask::OpenPairing => {
@@ -332,6 +363,29 @@ impl Ui {
                     screens.closing = game.map(|game| (game, Closing::Asking));
                 }
                 Ask::ConfirmRestore | Ask::UndoRestore(_) => {}
+                Ask::OpenDrive => {
+                    let state = screens.drive.state.get_or_insert(CloudState::SignedOut);
+                    if *state == CloudState::SignedIn {
+                        screens.drive.is_sent = false;
+                    }
+                }
+                Ask::Drive(task) => match task {
+                    Task::Load => {}
+                    Task::SignIn => {
+                        screens.drive.state = Some(CloudState::SignedIn);
+                        screens.drive.list = Some(in_drive);
+                    }
+                    Task::SignOut => {
+                        screens.drive = Drive {
+                            state: Some(CloudState::SignedOut),
+                            ..Drive::default()
+                        };
+                    }
+                    Task::Send => screens.drive.is_sent = true,
+                    Task::Bring(_) => {
+                        told = Some("O exemplo não traz saves".into());
+                    }
+                },
             }
         });
         if let Some(told) = told {

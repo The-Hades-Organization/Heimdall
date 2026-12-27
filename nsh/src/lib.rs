@@ -9,6 +9,7 @@ mod cards;
 mod clock;
 mod compare;
 mod dialogs;
+mod drive;
 mod help;
 mod home;
 mod keeping;

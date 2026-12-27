@@ -2,10 +2,9 @@
 
 use std::sync::Arc;
 
-use heimdall_engine::Engine;
-use heimdall_host::{Phone, Session};
+use heimdall_host::{Phone, Session, WithDrive};
 
-pub type Live = Session<Arc<Engine<Phone<platform::Java>>>>;
+pub type Live = Session<WithDrive<Phone<platform::Java>>>;
 
 /// The one of this process, made the first time. The error is for the person to read.
 pub fn live() -> Result<&'static Arc<Live>, &'static str> {
@@ -51,7 +50,7 @@ mod platform {
     use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError};
 
     use heimdall_engine::Engine;
-    use heimdall_host::{Kotlin, Phone, Session, Waiting};
+    use heimdall_host::{GoogleAccount, GoogleDrive, Kotlin, Phone, Session, Waiting, WithDrive};
     use jni::objects::{JClass, JObject, JString, JValue};
     use jni::sys::{jint, jlong};
     use jni::{JNIEnv, JavaVM};
@@ -83,7 +82,7 @@ mod platform {
     );
 
     /// What never changes while the app is installed.
-    #[derive(Deserialize)]
+    #[derive(Clone, Deserialize)]
     pub struct Java {
         folder: PathBuf,
         package: String,
@@ -147,10 +146,13 @@ mod platform {
         let java: Java = serde_json::from_str(&start()?).map_err(|error| error.to_string())?;
         let (sender, mut events) = mpsc::unbounded_channel();
         let handle = runtime.handle().clone();
-        let engine = Engine::new(Phone::new(java, WAITING.clone(), handle.clone(), sender));
+        let phone = |java, sender| Phone::new(java, WAITING.clone(), handle.clone(), sender);
+        let account = GoogleAccount::new(phone(java.clone(), sender.clone()));
+        let drive = GoogleDrive::new(account.clone());
+        let engine = Engine::with_account(phone(java, sender), Some(drive));
         // Kotlin tells the real state right after `start`, and each change of it.
         engine.start(false);
-        let live = Session::new(engine, handle);
+        let live = Session::new(WithDrive::new(engine, account), handle.clone());
         runtime.spawn({
             let live = live.clone();
             async move {

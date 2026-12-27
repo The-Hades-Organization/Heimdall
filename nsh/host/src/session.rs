@@ -414,7 +414,7 @@ impl<W: Work> Session<W> {
         result
     }
 
-    fn tell(&self, note: Note) {
+    pub(crate) fn tell(&self, note: Note) {
         // With no screen there is nobody to tell.
         self.notes.send(note).ok();
     }

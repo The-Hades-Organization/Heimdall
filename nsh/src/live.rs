@@ -94,6 +94,8 @@ impl Ui {
             Ask::ConfirmRestore => live.confirm_restore(),
             Ask::CloseGameOfRestore => live.close_game_of_restore(),
             Ask::UndoRestore(request) => live.undo_restore(request),
+            Ask::OpenDrive => live.open_drive(),
+            Ask::Drive(task) => live.run_drive(task),
         }
     }
 

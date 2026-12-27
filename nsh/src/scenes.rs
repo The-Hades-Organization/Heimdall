@@ -59,6 +59,7 @@ impl Ui {
     pub fn show(self, scene: Scene) {
         self.next_turn();
         self.keeping.are_backups_open.set(false);
+        self.keeping.is_drive_open.set(false);
         self.scenes.is_menu_open.set(false);
         self.notice.set(None);
         self.set_scene(scene);

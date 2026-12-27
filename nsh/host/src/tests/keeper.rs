@@ -19,7 +19,7 @@ use tokio::sync::Notify;
 use tokio::time::sleep;
 
 use super::{FakeWork, is_planned, plan, session, until};
-use crate::{Closed, Cover, Keeper, Note, Reading, Session, Shelf};
+use crate::{Closed, Cover, GoogleAccount, Keeper, Note, Reading, Session, Shelf, WithDrive};
 
 #[derive(Default)]
 pub struct Keeps {
@@ -462,7 +462,8 @@ async fn the_widgets_and_the_switches_reach_kotlin() {
     let folder = heimdall_engine::Host::private_folder(&phone).unwrap();
     let calls = phone.kotlin().calls.clone();
     let engine = heimdall_engine::Engine::new(phone);
-    let session = Session::new(engine, Handle::current());
+    let account = GoogleAccount::new(super::phone("keeper-drive").0);
+    let session = Session::new(WithDrive::new(engine, account), Handle::current());
     assert!(folder.join("screen").is_dir());
     assert!(session.works_ahead().await.unwrap().on);
     let sends = Ahead {

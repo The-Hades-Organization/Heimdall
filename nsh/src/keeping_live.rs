@@ -47,10 +47,10 @@ impl Ui {
         ];
         // Each one is read, so that the effect follows them all.
         let is_any_open = sheets.map(|sheet| sheet.get()).contains(&true) | self.help.is_open();
-        let are_backups_open = self.keeping.are_backups_open.get();
+        let is_home_covered = self.is_home_covered();
         if is_any_open {
             Cover::Sheet
-        } else if are_backups_open {
+        } else if is_home_covered {
             Cover::Backups
         } else {
             Cover::Nothing
@@ -65,6 +65,7 @@ impl Ui {
         self.keeping.is_ahead_open.set(false);
         self.keeping.are_shortcuts_open.set(false);
         self.keeping.are_backups_open.set(false);
+        self.keeping.is_drive_open.set(false);
     }
 
     /// The person opened or closed a group.

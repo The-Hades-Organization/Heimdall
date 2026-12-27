@@ -8,6 +8,7 @@ use crate::screens::Ask;
 use crate::theme::{Theme, Type, words};
 use crate::ui::Ui;
 use heimdall_view::ahead::TITLE as AHEAD;
+use heimdall_view::drive::TITLE as DRIVE;
 use heimdall_view::icons::Icon;
 use heimdall_view::outlook::peer_name;
 use heimdall_view::pairing;
@@ -46,6 +47,7 @@ fn lines(ui: Ui) -> Vec<AnyElement> {
         line(ui, Icon::Widget, SHORTCUTS.into(), move || {
             ui.open_shortcuts();
         }),
+        line(ui, Icon::Upload, DRIVE.into(), move || ui.open_drive()),
         line(ui, Icon::Clock, AHEAD.into(), move || ui.open_ahead()),
         line(
             ui,

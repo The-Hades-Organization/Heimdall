@@ -25,7 +25,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: nsh-apk-${{ github.ref }}
+  # A run by hand cancels no other.
+  group: nsh-apk-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 env:

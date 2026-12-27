@@ -106,7 +106,7 @@ pub fn problem(trouble: &DriveTrouble) -> Problem {
         DriveTrouble::Offline => ("Sem internet", "Conecte o celular e tente de novo."),
         DriveTrouble::NotSetUp => (
             "O Google não reconheceu o Heimdall",
-            "Esta versão do app não está registrada no Google. Procure uma atualização do Heimdall.",
+            "Se o Heimdall acabou de ser instalado, tente de novo mais tarde. Se continuar, procure uma atualização.",
         ),
         DriveTrouble::Told(reason) => ("Não deu certo", reason.as_str()),
         DriveTrouble::Failed => (
@@ -155,7 +155,11 @@ mod tests {
     #[test]
     fn the_list_goes_by_game() {
         let [first, second] = Game::ALL;
-        let versions = [version(second, "1"), version(first, "2"), version(second, "3")];
+        let versions = [
+            version(second, "1"),
+            version(first, "2"),
+            version(second, "3"),
+        ];
         let groups = by_game(&versions);
         assert_eq!(groups[0].0, first);
         let ids: Vec<_> = groups[1].1.iter().map(|v| v.id.as_str()).collect();

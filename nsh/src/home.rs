@@ -17,7 +17,7 @@ use crate::theme::{
     EASE_OUT, Theme, Type, is_large_text, is_wide, panel_motion, safe_bottom, words,
 };
 use crate::ui::Ui;
-use crate::{ahead, backups, clock, dialogs, help, menu, pairing, setup, sheets, shortcuts};
+use crate::{ahead, backups, clock, dialogs, drive, help, menu, pairing, setup, sheets, shortcuts};
 use heimdall_view::icons::Icon;
 use heimdall_view::outlook::{BadgeTone, Mark};
 use heimdall_view::panel::{self, Group, Panel, PanelAction, Tone};
@@ -44,7 +44,7 @@ pub fn home() -> impl IntoElement {
             theme,
             ui.notice,
             move || {
-                if place.get() != Place::Home || ui.keeping.are_backups_open.get() {
+                if place.get() != Place::Home || ui.is_home_covered() {
                     return safe_bottom() + 16.0;
                 }
                 let height = panel_height.get();
@@ -72,12 +72,13 @@ fn main_screen(ui: Ui, panel_height: Signal<f32>) -> impl IntoElement {
         .flex_1()
         .child(top_bar(ui))
         .child(backups::screen(ui))
+        .child(drive::screen(ui))
         .child(
             view()
                 .flex_1()
                 .min_h(px(0.0))
                 // It stays as it was behind the backups.
-                .style_when(ui.keeping.are_backups_open, |s| s.hidden())
+                .style_when(move || ui.is_home_covered(), |s| s.hidden())
                 .style_when(is_wide, |s| s.flex_row())
                 .child(
                     scroll().flex_1().child(
@@ -129,7 +130,7 @@ fn top_bar(ui: Ui) -> impl IntoElement {
         .flex_row()
         .items_center()
         .flex_shrink_0()
-        .style_when(ui.keeping.are_backups_open, |s| s.hidden())
+        .style_when(move || ui.is_home_covered(), |s| s.hidden())
         .pt_safe_area()
         .px(px(4.0))
         .child(

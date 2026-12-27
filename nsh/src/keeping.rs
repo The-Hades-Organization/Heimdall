@@ -22,6 +22,7 @@ pub struct Keeping {
     pub target: Signal<Option<String>>,
     /// The groups of the backups, as those of the main screen.
     pub collapsed: [Signal<bool>; 2],
+    pub is_drive_open: Signal<bool>,
     pub is_ahead_open: Signal<bool>,
     /// `None` until Android says it, and if it never does.
     pub ahead: Signal<Option<Ahead>>,
@@ -44,6 +45,7 @@ impl Keeping {
             are_backups_open: signal(false),
             target: signal(None),
             collapsed: [signal(false), signal(false)],
+            is_drive_open: signal(false),
             is_ahead_open: signal(false),
             ahead: signal(None),
             is_ahead_changing: signal(false),
@@ -78,6 +80,17 @@ impl Ui {
         self.is_sheet_open.set(false);
         self.drop_undo();
         self.keeping.are_backups_open.set(true);
+    }
+
+    pub fn open_drive(self) {
+        self.drop_undo();
+        self.keeping.is_drive_open.set(true);
+        self.ask(Ask::OpenDrive);
+    }
+
+    /// Another screen is in the place of the main one.
+    pub fn is_home_covered(self) -> bool {
+        self.keeping.are_backups_open.get() | self.keeping.is_drive_open.get()
     }
 
     pub fn open_ahead(self) {

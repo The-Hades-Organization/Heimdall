@@ -1,6 +1,7 @@
 //! Which screen shows, how the back button leaves it, and what the buttons of all the
 //! screens but the main one ask for.
 
+use heimdall_host::Task;
 use heimdall_types::{Action, Arrival, Game};
 use heimdall_view::panel::PanelAction;
 use heimdall_view::restore::Request;
@@ -51,6 +52,8 @@ pub enum Ask {
     /// From the restore that found it open.
     CloseGameOfRestore,
     UndoRestore(Request),
+    OpenDrive,
+    Drive(Task),
 }
 
 impl Ui {
@@ -111,6 +114,9 @@ impl Ui {
             Place::Pairing => self.ask(Ask::LeavePairing),
             Place::Home if self.keeping.are_backups_open.get_untracked() => {
                 self.keeping.are_backups_open.set(false);
+            }
+            Place::Home if self.keeping.is_drive_open.get_untracked() => {
+                self.keeping.is_drive_open.set(false);
             }
             Place::Opening | Place::Setup | Place::Home => return !self.may_leave(),
         }

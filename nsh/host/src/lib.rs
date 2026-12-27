@@ -10,6 +10,7 @@
 mod arrivals;
 mod closing;
 mod drive;
+mod google;
 mod pairing;
 mod phone;
 mod reading;
@@ -20,12 +21,15 @@ mod store;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_drive;
+#[cfg(test)]
 mod tests_screens;
 #[cfg(test)]
 mod tests_together;
 
 pub use arrivals::Arrivals;
 pub use drive::{Drive, DriveWork, Task, WithDrive};
+pub use google::{GoogleAccount, GoogleDrive};
 pub use pairing::{Code, Pairing};
 pub use phone::{Kotlin, Phone, Waiting};
 pub use reading::Reading;
