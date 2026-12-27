@@ -4,7 +4,7 @@ name: ci
 on:
   push:
     branches-ignore: ["spike/**", "design/**"]
-    paths: [".github/workflows/ci.yml", "Cargo.*", "crates/**", "frontend/**", "src-tauri/**"]
+    paths: [".github/workflows/ci.yml", "Cargo.*", "crates/**", "frontend/**", "src-tauri/**", "nsh/Cargo.*", "nsh/host/**", "nsh/nsh.json", "nsh/*.sh"]
   workflow_dispatch:
 
 permissions:
@@ -34,6 +34,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: ci
+          workspaces: |
+            .
+            nsh
           cache-directories: ~/.cache/trunk
 
       - name: Tools
@@ -55,6 +58,20 @@ jobs:
 
       - name: Tests
         run: cargo test --locked -p heimdall-types -p heimdall-core -p heimdall-adb -p heimdall-privileged -p heimdall-sync -p heimdall-engine -p heimdall-view -p heimdall-frontend
+
+      # What the app drawn by Native Shell has around the engine. Its screens compile in
+      # `nsh-screens`.
+      - name: Heimdall 2, without the screens
+        working-directory: nsh
+        run: |
+          ./version.sh
+          cargo fmt --all --check
+          for features in "" "--features prototype"; do
+            # shellcheck disable=SC2086
+            cargo clippy --locked -p heimdall-host $features --all-targets -- -D warnings
+            # shellcheck disable=SC2086
+            cargo test --locked -p heimdall-host $features
+          done
 
       - name: Frontend
         working-directory: frontend

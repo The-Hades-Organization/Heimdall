@@ -1,15 +1,21 @@
-# The APK of `nsh/`, drawn by Native Shell. Not the app that people use.
+# The APK of Heimdall 2, drawn by Native Shell: an update over the app of `src-tauri`. With
+# `[prototype]` in the message of the commit, or the switch of a manual run, it is the
+# prototype instead, an app of its own that may be beside Heimdall.
 name: nsh-apk
 
 on:
   push:
-    branches: [app/native-shell]
-    # A larger `build` in `nsh.json` asks for an APK. Android refuses an older one anyway.
+    branches: [app/v2]
     paths:
       - .github/workflows/nsh-apk.yml
       - nsh/nsh.json
       - nsh/android/**
   workflow_dispatch:
+    inputs:
+      prototype:
+        description: The prototype, beside Heimdall on the same phone
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -24,15 +30,16 @@ env:
   GRADLE: 9.9.2
   GRADLE_SHA256: 971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b
   CARGO_INCREMENTAL: 0
-  # Fast build: with the LTO of `nsh`, the library alone takes 13 minutes.
-  CARGO_PROFILE_RUNNER_LTO: "off"
-  CARGO_PROFILE_RUNNER_CODEGEN_UNITS: 16
   NDK: 29.0.14206865
+  PROTOTYPE: ${{ inputs.prototype || contains(github.event.head_commit.message, '[prototype]') }}
+  # Of the certificate of 1.5.0. Android refuses an update signed with another one.
+  CERTIFICATE: 6977b1449acaed8f8fc2925326fd8d47bb05a30ce3957c5d52b6bb1154ba2ffd
 
 jobs:
   apk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 32
+    # With the LTO of `nsh`, the library alone takes 13 minutes.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,6 +49,30 @@ jobs:
         with:
           version: ${{ env.NSH }}
           components: android
+
+      - name: Version, and which of the two apps
+        run: |
+          app=$(nsh/version.sh)
+          read -r version build <<< "$app"
+          id=dev.hades.heimdall
+          if [ "$PROTOTYPE" = true ]; then
+            nsh/prototype.sh
+            id=$id.nsh
+            {
+              echo "FEATURES=--features heimdall-core/prototype"
+              # Fast build: only for a first look.
+              for profile in RUNNER RELEASE; do
+                echo "CARGO_PROFILE_${profile}_LTO=off"
+                echo "CARGO_PROFILE_${profile}_CODEGEN_UNITS=16"
+              done
+            } >> "$GITHUB_ENV"
+          fi
+          test "$(jq -r .id nsh/nsh.json)" = "$id"
+          {
+            echo "VERSION=$version"
+            echo "BUILD=$build"
+            echo "ID=$id"
+          } >> "$GITHUB_ENV"
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -74,12 +105,9 @@ jobs:
 
       # Named like a library because Android extracts nothing else.
       - name: Privileged program
-        env:
-          CARGO_PROFILE_RELEASE_LTO: "off"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
         run: |
-          cargo build --locked --release -p heimdall-privileged --target "$TARGET" \
-            --features heimdall-core/prototype
+          # shellcheck disable=SC2086
+          cargo build --locked --release -p heimdall-privileged --target "$TARGET" $FEATURES
           install -D "target/$TARGET/release/heimdall-privileged" \
             nsh/android/jniLibs/arm64-v8a/libheimdall_privileged.so
 
@@ -95,7 +123,10 @@ jobs:
       # command line, so our key stays out of it.
       - name: APK
         working-directory: nsh
-        run: nsh package --target android --abi arm64-v8a
+        run: |
+          nsh package --target android --abi arm64-v8a
+          # `nsh package` has no `--locked`.
+          git diff --exit-code Cargo.lock
 
       - name: Sign with the test key
         env:
@@ -108,18 +139,34 @@ jobs:
           umask 077
           printf %s "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/keystore.p12"
           mkdir out
-          "$build_tools/zipalign" -P 16 -f 4 "${apks[0]}" out/heimdall-nsh.apk
+          "$build_tools/zipalign" -P 16 -f 4 "${apks[0]}" out/heimdall.apk
           "$build_tools/apksigner" sign --ks "$RUNNER_TEMP/keystore.p12" --ks-type PKCS12 \
-            --ks-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false out/heimdall-nsh.apk
+            --ks-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false out/heimdall.apk
           rm "$RUNNER_TEMP/keystore.p12"
-          "$build_tools/zipalign" -c -P 16 4 out/heimdall-nsh.apk
-          "$build_tools/apksigner" verify --verbose --print-certs out/heimdall-nsh.apk | tee out/verification.txt
-          "$build_tools/aapt2" dump badging out/heimdall-nsh.apk | tee -a out/verification.txt
-          "$build_tools/aapt2" dump xmltree --file AndroidManifest.xml out/heimdall-nsh.apk > out/manifest.txt
-          "$build_tools/aapt2" dump resources out/heimdall-nsh.apk > out/resources.txt
-          unzip -v out/heimdall-nsh.apk > out/contents.txt
+          "$build_tools/zipalign" -c -P 16 4 out/heimdall.apk
+          "$build_tools/apksigner" verify --verbose --print-certs out/heimdall.apk | tee out/verification.txt
+          grep -xF "V3.0 Signer: certificate SHA-256 digest: $CERTIFICATE" out/verification.txt
+          "$build_tools/aapt2" dump badging out/heimdall.apk | tee -a out/verification.txt
+          "$build_tools/aapt2" dump xmltree --file AndroidManifest.xml out/heimdall.apk > out/manifest.txt
+          "$build_tools/aapt2" dump resources out/heimdall.apk > out/resources.txt
+          unzip -v out/heimdall.apk > out/contents.txt
+          (cd out && sha256sum heimdall.apk | tee heimdall.apk.sha256)
           ls -l out
           grep -E 'classes|lib/' out/contents.txt
+
+      - name: An update over the app that people have
+        run: |
+          grep -F "package: name='$ID' versionCode='$BUILD' versionName='$VERSION' " out/verification.txt
+          grep -xF "minSdkVersion:'30'" out/verification.txt
+          grep -xF "targetSdkVersion:'37'" out/verification.txt
+          test "$(grep -c '^launchable-activity:' out/verification.txt)" -eq 1
+          # 1.5.0. Android refuses a smaller one.
+          test "$BUILD" -gt 1005000
+          if [ "$PROTOTYPE" != true ]; then
+            grep -xF "application-label:'Heimdall'" out/verification.txt
+          fi
+          # The icon that the person put on the home screen.
+          grep '"dev.hades.heimdall.MainActivity"' out/manifest.txt
 
       - name: Every piece is there
         run: |
@@ -133,33 +180,40 @@ jobs:
           done
           readelf="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
           # Kotlin calls these functions in the library that has the interface.
-          unzip -p out/heimdall-nsh.apk lib/arm64-v8a/libnsh.so > "$RUNNER_TEMP/libnsh.so"
+          unzip -p out/heimdall.apk lib/arm64-v8a/libnsh.so > "$RUNNER_TEMP/libnsh.so"
           "$readelf" --dyn-syms --wide "$RUNNER_TEMP/libnsh.so" > "$RUNNER_TEMP/symbols"
           for name in NshBridge_answer NshBridge_screen Native_isWorthwhile Native_prepare Native_stop; do
             grep "Java_dev_hades_heimdall_bridge_$name" "$RUNNER_TEMP/symbols"
           done
           # A library has no interpreter.
-          unzip -p out/heimdall-nsh.apk lib/arm64-v8a/libheimdall_privileged.so > "$RUNNER_TEMP/program"
+          unzip -p out/heimdall.apk lib/arm64-v8a/libheimdall_privileged.so > "$RUNNER_TEMP/program"
           "$readelf" --program-headers --wide "$RUNNER_TEMP/program" | grep -E '^ +INTERP '
-          # Today's app may be on the same phone: none of its folders is used here.
+          # The two apps may be on the same phone: neither has the folders of the other.
+          own=(Android/data/dev.hades.heimdall/ Documents/Heimdall/)
+          foreign=(Android/data/dev.hades.heimdall.nsh/ Documents/Heimdall-NSH/)
+          if [ "$PROTOTYPE" = true ]; then
+            swap=("${own[@]}")
+            own=("${foreign[@]}")
+            foreign=("${swap[@]}")
+          fi
           for file in program libnsh.so; do
-            grep -aqF Android/data/dev.hades.heimdall.nsh/files/ "$RUNNER_TEMP/$file"
-            for folder in Android/data/dev.hades.heimdall/ Documents/Heimdall/; do
+            grep -aqF "${own[0]}files/" "$RUNNER_TEMP/$file"
+            for folder in "${foreign[@]}"; do
               if grep -aqF "$folder" "$RUNNER_TEMP/$file"; then
                 echo "$file has $folder"
                 exit 1
               fi
             done
           done
-          grep -aqF Documents/Heimdall-NSH/ "$RUNNER_TEMP/program"
+          grep -aqF "${own[1]}" "$RUNNER_TEMP/program"
           # Kotlin finds the commands by their names.
-          unzip -p out/heimdall-nsh.apk 'classes*.dex' > "$RUNNER_TEMP/dex"
+          unzip -p out/heimdall.apk 'classes*.dex' > "$RUNNER_TEMP/dex"
           grep -aqF awaitPairingCode "$RUNNER_TEMP/dex"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: heimdall-nsh
+          name: ${{ env.PROTOTYPE == 'true' && 'heimdall-prototype' || 'heimdall-2' }}
           path: out/
           retention-days: 14
           if-no-files-found: ignore

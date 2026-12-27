@@ -3,7 +3,7 @@ name: nsh-screens
 
 on:
   push:
-    branches: [app/native-shell]
+    branches: [app/v2]
     paths:
       - .github/workflows/nsh-screens.yml
       - nsh/*.test.tsx
