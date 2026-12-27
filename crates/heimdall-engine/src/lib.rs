@@ -68,7 +68,7 @@ mod cloud;
 mod commands;
 mod connection;
 mod copies;
-mod drive;
+pub mod drive;
 mod phone;
 mod presence;
 mod sentences;

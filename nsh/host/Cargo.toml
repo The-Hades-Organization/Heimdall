@@ -10,6 +10,7 @@ publish = false
 prototype = ["heimdall-core/prototype"]
 
 [dependencies]
+heimdall-cloud = { path = "../../crates/heimdall-cloud" }
 heimdall-core = { path = "../../crates/heimdall-core" }
 heimdall-engine = { path = "../../crates/heimdall-engine" }
 heimdall-types = { path = "../../crates/heimdall-types" }

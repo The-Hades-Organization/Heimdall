@@ -2,7 +2,6 @@
 //! engine.
 
 use std::future::Future;
-use std::sync::Arc;
 
 use heimdall_engine::{Engine, Host};
 use heimdall_types::{Action, Arrival, Copied, Game, Invitation, Peer};
@@ -10,7 +9,7 @@ use heimdall_view::closing::Closing;
 use heimdall_view::pairing::Unpairing;
 
 use crate::arrivals::Arrivals;
-use crate::drive::Drive;
+use crate::drive::{Drive, WithDrive};
 use crate::pairing::Pairing;
 use crate::setup::Setup;
 
@@ -35,7 +34,7 @@ pub trait ScreenWork: Send + Sync + 'static {
 }
 
 /// Each one is the method of the engine with the same name.
-impl<H: Host> ScreenWork for Arc<Engine<H>> {
+impl<H: Host> ScreenWork for WithDrive<H> {
     async fn invite(&self) -> Result<Invitation, String> {
         Engine::invite(self).await
     }

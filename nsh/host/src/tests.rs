@@ -184,10 +184,20 @@ fn kotlin_and_rust_agree_on_the_bridge() {
     }
 }
 
+/// What the fake Drive answers.
+#[derive(Default)]
+pub struct FakeDrive {
+    pub state: Mutex<Option<heimdall_types::CloudState>>,
+    pub sign_in: Mutex<Option<heimdall_types::DriveTrouble>>,
+    pub failing: Mutex<Vec<String>>,
+    pub calls: Mutex<Vec<String>>,
+}
+
 /// An engine that does what the test says.
 #[derive(Default)]
 pub struct FakeWork {
     pub screens: crate::tests_screens::FakeScreens,
+    pub drive: FakeDrive,
     plans: Mutex<VecDeque<Plan>>,
     synced: Mutex<Vec<(String, Vec<Choice>)>>,
     pub compared: Mutex<Vec<bool>>,

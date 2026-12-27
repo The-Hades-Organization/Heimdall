@@ -32,7 +32,7 @@ use tokio::sync::{broadcast, watch};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::Reading;
-use crate::drive::DriveWork;
+use crate::drive::{DriveWork, WithDrive};
 use crate::screens::{ScreenWork, Screens};
 use crate::store::Store;
 pub use outside::{Cover, Keeper};
@@ -79,7 +79,7 @@ pub trait Work: Keeper + ScreenWork + DriveWork {
 }
 
 /// Each one is the method of the engine with the same name.
-impl<H: Host> Work for Arc<Engine<H>> {
+impl<H: Host> Work for WithDrive<H> {
     async fn status(&self) -> Result<Status, String> {
         Engine::status(self).await
     }
@@ -214,6 +214,10 @@ impl State {
             shelf: self.shelf.clone(),
             screens: self.screens.clone(),
         }
+    }
+
+    pub(crate) fn snapshot(&self) -> Option<&Snapshot> {
+        self.snapshot.as_ref()
     }
 
     fn is_copying(&self) -> bool {

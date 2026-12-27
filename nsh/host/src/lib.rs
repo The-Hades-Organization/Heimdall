@@ -25,7 +25,7 @@ mod tests_screens;
 mod tests_together;
 
 pub use arrivals::Arrivals;
-pub use drive::{Drive, DriveWork, Task};
+pub use drive::{Drive, DriveWork, Task, WithDrive};
 pub use pairing::{Code, Pairing};
 pub use phone::{Kotlin, Phone, Waiting};
 pub use reading::Reading;

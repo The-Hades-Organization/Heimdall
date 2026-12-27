@@ -17,6 +17,7 @@ use heimdall_view::{glance, panel};
 use tokio::time::Instant;
 
 use super::{ANSWER, Note, Session, State, TOOK_TOO_LONG, Work, wall_clock, within};
+use crate::drive::WithDrive;
 use crate::store::Closed;
 
 /// Coming back to the app and learning that a shortcut did it take less than this.
@@ -43,7 +44,7 @@ pub trait Keeper: Send + Sync + 'static {
 }
 
 /// Each one is the method of the engine with the same name.
-impl<H: Host> Keeper for Arc<Engine<H>> {
+impl<H: Host> Keeper for WithDrive<H> {
     fn folder(&self) -> Option<PathBuf> {
         Engine::private_folder(self).ok()
     }

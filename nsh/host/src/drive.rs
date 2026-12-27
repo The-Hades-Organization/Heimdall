@@ -2,55 +2,85 @@
 //! save: what comes from there waits for the same answer as any other arrival.
 
 use std::future::Future;
+use std::ops::Deref;
 use std::sync::Arc;
 
+use heimdall_cloud::AccountState;
+use heimdall_engine::drive::GoogleAccount;
 use heimdall_engine::{Engine, Host};
-use heimdall_types::{DriveState, DriveTrouble, DriveVersion};
-use heimdall_view::drive::{BROUGHT, SAME};
+use heimdall_types::{Arrival, CloudList, CloudSent, CloudState, DriveTrouble, Snapshot};
+use heimdall_view::drive::{BROUGHT, not_all_sent};
 
 use crate::session::{BROKE, Note, Session, Work, caught};
 
 type Answer<T> = Result<T, DriveTrouble>;
 
-/// The part of [`crate::Work`] that this screen needs.
+/// The part of [`crate::Work`] that this screen needs. What a `String` says is for the person
+/// to read.
 pub trait DriveWork: Send + Sync + 'static {
-    fn drive_state(&self) -> impl Future<Output = Answer<DriveState>> + Send;
+    fn drive_state(&self) -> impl Future<Output = Answer<CloudState>> + Send;
+    /// Waits for the person on the screen of Google.
     fn drive_sign_in(&self) -> impl Future<Output = Answer<()>> + Send;
     fn drive_sign_out(&self) -> impl Future<Output = Answer<()>> + Send;
-    fn drive_versions(&self) -> impl Future<Output = Answer<Vec<DriveVersion>>> + Send;
-    /// Every save that is not there yet. `step` gets how many are done, and of how many.
+    fn drive_list(&self) -> impl Future<Output = Result<CloudList, String>> + Send;
+    /// Only this save, or every one.
     fn drive_send(
         &self,
-        step: impl Fn(usize, usize) + Send + Sync,
-    ) -> impl Future<Output = Answer<()>> + Send;
-    /// Leaves it with the arrivals. False if this phone already has that version.
-    fn drive_bring(&self, id: String) -> impl Future<Output = Answer<bool>> + Send;
+        save_id: Option<String>,
+    ) -> impl Future<Output = Result<CloudSent, String>> + Send;
+    /// Leaves it with the arrivals.
+    fn drive_fetch(&self, id: String) -> impl Future<Output = Result<Arrival, String>> + Send;
 }
 
-impl<H: Host> DriveWork for Arc<Engine<H>> {
-    async fn drive_state(&self) -> Answer<DriveState> {
-        Engine::drive_state(self).await
+/// The engine, and the account whose Drive it uses.
+pub struct WithDrive<H: Host> {
+    engine: Arc<Engine<H>>,
+    account: Arc<GoogleAccount<H>>,
+}
+
+impl<H: Host> WithDrive<H> {
+    /// `account` is the one that the engine was made with.
+    pub fn new(engine: Arc<Engine<H>>, account: Arc<GoogleAccount<H>>) -> Self {
+        Self { engine, account }
+    }
+}
+
+impl<H: Host> Deref for WithDrive<H> {
+    type Target = Arc<Engine<H>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.engine
+    }
+}
+
+impl<H: Host> DriveWork for WithDrive<H> {
+    async fn drive_state(&self) -> Answer<CloudState> {
+        Ok(match self.account.look().await? {
+            AccountState::Unavailable => CloudState::Unavailable,
+            AccountState::SignedOut => CloudState::SignedOut,
+            AccountState::NeedsPerson => CloudState::NeedsPerson,
+            AccountState::SignedIn => CloudState::SignedIn,
+        })
     }
 
     async fn drive_sign_in(&self) -> Answer<()> {
-        Engine::drive_sign_in(self).await
+        self.account.enter().await
     }
 
     async fn drive_sign_out(&self) -> Answer<()> {
-        Engine::drive_sign_out(self).await
+        self.account.leave().await
     }
 
-    // The next three wait for the mailbox (`heimdall-cloud`).
-    async fn drive_versions(&self) -> Answer<Vec<DriveVersion>> {
-        Err(DriveTrouble::Failed)
+    async fn drive_list(&self) -> Result<CloudList, String> {
+        self.engine.cloud_list().await
     }
 
-    async fn drive_send(&self, _step: impl Fn(usize, usize) + Send + Sync) -> Answer<()> {
-        Err(DriveTrouble::Failed)
+    async fn drive_send(&self, save_id: Option<String>) -> Result<CloudSent, String> {
+        self.engine.cloud_send(save_id).await
     }
 
-    async fn drive_bring(&self, _id: String) -> Answer<bool> {
-        Err(DriveTrouble::Failed)
+    async fn drive_fetch(&self, id: String) -> Result<Arrival, String> {
+        self.engine.cloud_fetch(id).await
     }
 }
 
@@ -69,12 +99,12 @@ pub enum Task {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Drive {
     /// `None` until Android says it.
-    pub state: Option<DriveState>,
+    pub state: Option<CloudState>,
     pub task: Option<Task>,
     /// How many saves were sent, and of how many.
     pub progress: Option<(usize, usize)>,
     /// `None` until the first list.
-    pub versions: Option<Vec<DriveVersion>>,
+    pub list: Option<CloudList>,
     /// Everything was sent since the screen opened.
     pub is_sent: bool,
     /// What did not work the last time.
@@ -128,48 +158,78 @@ impl<W: Work> Session<W> {
             Task::Load => {
                 let state = self.work.drive_state().await?;
                 self.know_drive(state);
-                if state == DriveState::SignedIn {
-                    self.list_drive().await?;
+                match state {
+                    CloudState::SignedIn => self.list_drive().await?,
+                    CloudState::NeedsPerson => return Err(DriveTrouble::NeedsPerson),
+                    CloudState::Unavailable => return Err(DriveTrouble::NoServices),
+                    CloudState::SignedOut => {}
                 }
             }
             Task::SignIn => {
                 self.work.drive_sign_in().await?;
-                self.know_drive(DriveState::SignedIn);
+                // It may be another account.
+                self.know_drive(CloudState::SignedOut);
+                self.know_drive(CloudState::SignedIn);
                 self.list_drive().await?;
             }
             Task::SignOut => {
                 self.work.drive_sign_out().await?;
-                self.know_drive(DriveState::SignedOut);
+                self.know_drive(CloudState::SignedOut);
             }
             Task::Send => {
                 self.change(|state| state.screens.drive.is_sent = false);
-                let step = |done, all| {
-                    self.change(|state| state.screens.drive.progress = Some((done, all)));
-                };
-                self.work.drive_send(step).await?;
-                self.change(|state| state.screens.drive.is_sent = true);
-                // What was sent is there, whatever the list says now.
-                self.list_drive().await.ok();
+                let sent = self.send_drive().await;
+                self.change(|state| state.screens.drive.is_sent = sent.is_ok());
+                // Some may be there even so.
+                let listed = self.list_drive().await;
+                sent.and(listed)?;
             }
             Task::Bring(id) => {
-                if self.work.drive_bring(id.clone()).await? {
-                    self.load_arrivals();
-                    self.tell(Note::GoHome);
-                    self.notify(BROUGHT);
-                } else {
-                    self.notify(SAME);
-                }
+                let fetched = self.work.drive_fetch(id.clone()).await;
+                self.understand(fetched).await?;
+                self.load_arrivals();
+                self.tell(Note::GoHome);
+                self.notify(BROUGHT);
             }
         }
         Ok(())
     }
 
+    /// One save at a time, so that the person sees it move.
+    async fn send_drive(self: &Arc<Self>) -> Answer<()> {
+        let ids = self.change(|state| state.snapshot().map(save_ids).unwrap_or_default());
+        if ids.is_empty() {
+            let sent = self.work.drive_send(None).await;
+            return check(&[self.understand(sent).await?]);
+        }
+        let mut answers = Vec::new();
+        for (done, id) in ids.iter().enumerate() {
+            let progress = Some((done, ids.len()));
+            self.change(|state| state.screens.drive.progress = progress);
+            let sent = self.work.drive_send(Some(id.clone())).await;
+            // What stops one stops the rest: the account, the network or the connection.
+            answers.push(self.understand(sent).await?);
+        }
+        check(&answers)
+    }
+
+    /// The reason may be that only the person can go on, which has a way out of its own.
+    async fn understand<T>(&self, answer: Result<T, String>) -> Answer<T> {
+        match answer {
+            Ok(value) => Ok(value),
+            Err(reason) => Err(match self.work.drive_state().await {
+                Ok(CloudState::NeedsPerson) => DriveTrouble::NeedsPerson,
+                _ => DriveTrouble::Told(reason),
+            }),
+        }
+    }
+
     /// Of another account, or of none, the old list is not true.
-    fn know_drive(&self, now: DriveState) {
+    fn know_drive(&self, now: CloudState) {
         self.change(|state| {
             let drive = &mut state.screens.drive;
             if drive.state != Some(now) {
-                drive.versions = None;
+                drive.list = None;
                 drive.is_sent = false;
             }
             drive.state = Some(now);
@@ -177,8 +237,25 @@ impl<W: Work> Session<W> {
     }
 
     async fn list_drive(&self) -> Answer<()> {
-        let versions = self.work.drive_versions().await?;
-        self.change(|state| state.screens.drive.versions = Some(versions));
+        let list = self.work.drive_list().await;
+        let list = self.understand(list).await?;
+        self.change(|state| state.screens.drive.list = Some(list));
         Ok(())
+    }
+}
+
+fn save_ids(snapshot: &Snapshot) -> Vec<String> {
+    let saves = snapshot.games.iter().flat_map(|game| &game.saves);
+    saves.map(|save| save.id.clone()).collect()
+}
+
+fn check(answers: &[CloudSent]) -> Answer<()> {
+    let failures: Vec<_> = answers.iter().flat_map(|sent| &sent.failures).collect();
+    match failures.first() {
+        None => Ok(()),
+        Some(first) => Err(DriveTrouble::Told(not_all_sent(
+            failures.len(),
+            &first.reason,
+        ))),
     }
 }
