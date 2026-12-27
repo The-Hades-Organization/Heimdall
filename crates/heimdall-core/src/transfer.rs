@@ -47,6 +47,12 @@ pub fn stage(root: &Path, outbox: &Path, save_id: &str) -> Result<Parcel, Restor
         })
 }
 
+/// Whether the parcel `parcel_id` is a whole save, by the same checks that [`install`]
+/// makes first. Needs no access to the games. The error is for the person.
+pub fn check(inbox: &Path, save_id: &str, parcel_id: &str) -> Result<(), String> {
+    backup::check_parcel(inbox, save_id, parcel_id).map_err(|refusal| refusal.message_for_install())
+}
+
 /// Puts the parcel `parcel_id` in place, after backing up the current version.
 /// Refused if it carries any save other than `save_id`.
 /// The parcel is deleted either way, unless another operation is under way.

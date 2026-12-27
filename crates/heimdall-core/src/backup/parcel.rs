@@ -11,7 +11,7 @@ use super::failure::Failure;
 use super::fingerprint::{self, Expected};
 use super::records::{Manifest, StoredFile};
 use super::spot::Spot;
-use super::vault::{Replacement, Vault, open_store, split};
+use super::vault::{Replacement, Vault, open_store, split, verify};
 use crate::saves::folder::Folder;
 use crate::saves::location::{Location, Part, is_plain_name};
 use crate::saves::whole;
@@ -138,14 +138,7 @@ impl Vault<'_> {
         save_id: &str,
         expected: Option<&str>,
     ) -> Result<Restored> {
-        // The summary of the save in it is what the other phone says, and goes unused.
-        let (manifest, location) = Manifest::read(&source).map_err(|_| Refusal::DamagedParcel)?;
-        if manifest.save.id != save_id {
-            return Err(Refusal::OtherSave);
-        }
-        if manifest.in_pieces || !is_whole(&source, &location, &manifest) {
-            return Err(Refusal::DamagedParcel);
-        }
+        let (manifest, location) = read_whole(&source, save_id)?;
         let replacement = Replacement {
             source,
             manifest,
@@ -155,6 +148,32 @@ impl Vault<'_> {
         };
         Ok(self.put_in_place(store, replacement)?)
     }
+}
+
+/// What [`Vault::install`] demands of a parcel, for whoever can still ask for another.
+/// Looks at nothing outside it.
+pub fn check(inbox: &Path, save_id: &str, parcel_id: &str) -> Result<()> {
+    if !is_plain_name(parcel_id) {
+        return Err(Refusal::MissingParcel);
+    }
+    let source = open_store(inbox)
+        .and_then(|inbox| inbox.subfolder(parcel_id.as_bytes()))
+        .map_err(missing_or_failed)?;
+    let (manifest, _) = read_whole(&source, save_id)?;
+    Ok(verify(&source, &manifest)?)
+}
+
+/// Everything but whether the content is the one that the manifest describes.
+fn read_whole(source: &Folder, save_id: &str) -> Result<(Manifest, Location)> {
+    // The summary of the save in it is what the other phone says, and goes unused.
+    let (manifest, location) = Manifest::read(source).map_err(|_| Refusal::DamagedParcel)?;
+    if manifest.save.id != save_id {
+        return Err(Refusal::OtherSave);
+    }
+    if manifest.in_pieces || !is_whole(source, &location, &manifest) {
+        return Err(Refusal::DamagedParcel);
+    }
+    Ok((manifest, location))
 }
 
 fn missing_or_failed(error: io::Error) -> Refusal {
