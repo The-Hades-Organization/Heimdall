@@ -48,6 +48,8 @@ pub struct Android {
     /// The install leaves something other than what was sent.
     pub mixes_files: bool,
     pub has_small_files: bool,
+    /// A file that is empty in the save of the other phone.
+    pub has_map: bool,
     /// When set, each install takes a permit first.
     pub gate: Option<Arc<Semaphore>>,
     /// How many times a save was copied to the outbox.
@@ -255,7 +257,8 @@ impl Phone for FakePhone {
         fs::write(folder.join("0"), &content).unwrap();
         let filler = if android.has_small_files { 10 } else { FILLER };
         fs::write(folder.join("1"), vec![7; filler]).unwrap();
-        fs::write(folder.join("2"), "").unwrap();
+        let map = if android.has_map { FILLER } else { 0 };
+        fs::write(folder.join("2"), vec![7; map]).unwrap();
         Ok(Parcel {
             id,
             fingerprint: fingerprint(&content),

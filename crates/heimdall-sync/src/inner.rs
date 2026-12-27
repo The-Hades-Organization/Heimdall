@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use heimdall_types::{Catalog, Direction, LinkState, Peer};
+use heimdall_types::{Catalog, Direction, LinkState, Parcel, Peer};
 use tokio::sync::watch;
 use tokio::time::timeout;
 
@@ -35,6 +35,8 @@ pub struct Limits {
     pub reply: Duration,
     /// For one call to the privileged process, which may copy a whole save.
     pub work: Duration,
+    /// For this process to read a received save as a whole.
+    pub check: Duration,
     /// For a sync that is already going on.
     pub turn: Duration,
 }
@@ -47,16 +49,17 @@ impl Default for Limits {
             connect: Duration::from_secs(5),
             reply: Duration::from_secs(20),
             work: CALL_LIMIT,
+            check: Duration::from_secs(60),
             turn: Duration::from_secs(2 * 60),
         }
     }
 }
 
 impl Limits {
-    /// For the other phone to do its part of a copy: an install, the check
-    /// after it, and the answer.
+    /// For the other phone to do its part of a copy: the check of what arrived, an
+    /// install, the reading after it, and the answer.
     pub fn patience(&self) -> Duration {
-        2 * self.work + self.reply
+        self.check + 2 * self.work + self.reply
     }
 }
 
@@ -241,7 +244,8 @@ impl<P: Phone> Inner<P> {
     /// Copies a save to the outbox and gets it ready to go, if it is still the one with
     /// `fingerprint`.
     pub async fn prepare(&self, save_id: &str, fingerprint: &str) -> Result<Outgoing> {
-        Outgoing::prepare(self.stage(save_id, fingerprint).await?).await
+        let staged = self.stage(self.phone.stage(save_id), fingerprint).await?;
+        Outgoing::prepare(staged).await
     }
 
     /// The version in place, for the other phone to send only what changed. Asks the
@@ -251,7 +255,10 @@ impl<P: Phone> Inner<P> {
         let Some(fingerprint) = expected.filter(|_| Bases::pay_off(files)) else {
             return Bases::default();
         };
-        let bases = match self.stage(save_id, fingerprint).await {
+        let bases = match self
+            .stage(self.phone.stage_base(save_id), fingerprint)
+            .await
+        {
             Ok(staged) => Bases::of(staged, files).await,
             Err(message) => Err(message),
         };
@@ -261,8 +268,12 @@ impl<P: Phone> Inner<P> {
         })
     }
 
-    async fn stage(&self, save_id: &str, fingerprint: &str) -> Result<Staged> {
-        let parcel = timeout(self.limits.work, self.phone.stage(save_id))
+    async fn stage(
+        &self,
+        copy: impl Future<Output = Result<Parcel>>,
+        fingerprint: &str,
+    ) -> Result<Staged> {
+        let parcel = timeout(self.limits.work, copy)
             .await
             .unwrap_or_else(|_| Err(messages::TOO_SLOW.into()))?;
         let staged = Staged::open(&self.folders.outbox, &parcel.id).await?;
@@ -396,15 +407,26 @@ impl<P: Phone> Inner<P> {
         bases: Option<Bases>,
         (save_id, name): (&str, &str),
     ) -> Wire<std::result::Result<(), Unreceived>> {
+        let may_ask_again = bases.is_some();
         let progress = self.progress(save_id, name, Direction::Receive, incoming.total());
         let received = incoming.receive(connection, bases, progress).await?;
         if received.is_err() {
             return Ok(received);
         }
-        // Every file is the one announced, so another copy would be no better.
-        let checked = timeout(self.limits.reply, self.phone.check(save_id, &incoming.id)).await;
-        let checked = checked.unwrap_or_else(|_| Err(messages::TOO_SLOW.into()));
-        Ok(checked.map_err(Unreceived::Failed))
+        let Ok(checked) = timeout(self.limits.check, self.phone.check(save_id, &incoming.id)).await
+        else {
+            return Ok(Err(Unreceived::Failed(messages::TOO_SLOW.into())));
+        };
+        Ok(checked.map_err(|message| {
+            // Every file is the one announced, so most likely it is like this on the other
+            // phone too. The save is worth being sure of it.
+            if may_ask_again {
+                eprintln!("{save_id} does not look whole, asking for all of it: {message}");
+                Unreceived::Unverified
+            } else {
+                Unreceived::Failed(message)
+            }
+        }))
     }
 
     /// Without `bases`, everything goes as it is.

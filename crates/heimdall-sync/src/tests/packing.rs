@@ -155,9 +155,23 @@ async fn a_cut_in_the_middle_of_a_delta_loses_nothing() {
     }
 }
 
-/// The save opens on neither phone, so sending it again would change nothing.
 #[tokio::test]
-async fn a_save_that_arrives_equal_and_does_not_open_is_not_sent_again() {
+async fn an_empty_file_takes_the_place_of_a_full_one() {
+    for direction in [Direction::Send, Direction::Receive] {
+        let (ana, bia, new) = played_pair(direction).await;
+        let destination = source(opposite(direction), &ana, &bia);
+        destination.with(|android| android.has_map = true);
+        let (used, failure) = sync_over(&ana, &bia, ENDLESS).await;
+        assert_eq!(failure, None);
+        assert!(used < 100_000, "{used} bytes");
+        assert!(destination.save(WORLD).unwrap() == new);
+    }
+}
+
+/// It does not open on the other phone either, but only a second copy, as it is, proves
+/// that what came in parts is not to blame.
+#[tokio::test]
+async fn a_save_that_does_not_open_comes_whole_once_and_is_not_installed() {
     for direction in [Direction::Send, Direction::Receive] {
         for size in [10, SIZE] {
             let (ana, bia) = pair().await;
@@ -172,9 +186,12 @@ async fn a_save_that_arrives_equal_and_does_not_open_is_not_sent_again() {
                 Direction::Receive => messages::here(UNREADABLE),
             };
             assert_eq!(failure, Some(expected));
-            assert!(used < 100_000, "{used} bytes");
+            assert!(
+                used > size as u64 && used < 2 * size as u64 + 300_000,
+                "{used} bytes"
+            );
             let destination = source(opposite(direction), &ana, &bia);
-            assert_eq!(destination.with(|android| android.checks), 1);
+            assert_eq!(destination.with(|android| android.checks), 2);
             assert!(destination.save(WORLD).unwrap() == old);
             assert!(destination.with(|android| android.backups.is_empty()));
             assert!(ana.has_no_parcels() && bia.has_no_parcels());

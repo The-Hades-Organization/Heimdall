@@ -462,8 +462,9 @@ impl Bases {
     }
 }
 
+/// An empty file is as small as it gets, and the other phone refuses a base for it.
 fn may_change_little(file: &FileInfo) -> bool {
-    file.packed <= file.size / 10 * 9
+    file.packed < file.size && file.packed <= file.size / 10 * 9
 }
 
 /// Why a parcel did not arrive whole. The connection can still go on.
