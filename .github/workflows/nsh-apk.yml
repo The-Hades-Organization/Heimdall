@@ -5,7 +5,7 @@ name: nsh-apk
 
 on:
   push:
-    branches: [app/v2]
+    branches: [main]
     paths:
       - .github/workflows/nsh-apk.yml
       - nsh/nsh.json
