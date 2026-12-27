@@ -3,10 +3,12 @@
 use std::fs;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use heimdall_types::{Action, Direction, Game, GlanceList, LinkState};
+use heimdall_cloud::{Account, AccountState, FolderShelf, Shelf, ShelfError, Work};
+use heimdall_types::{Action, CloudState, Direction, Game, GlanceList, LinkState};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -82,22 +84,103 @@ impl FakeHost {
     }
 }
 
+fn folder(name: &str) -> PathBuf {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp/heimdall-engine-tests")
+        .join(format!("{}-{name}", std::process::id()));
+    fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
 fn engine(name: &str) -> Arc<Engine<FakeHost>> {
     slow_engine(name, None)
 }
 
 fn slow_engine(name: &str, slow: Option<&'static str>) -> Arc<Engine<FakeHost>> {
-    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../.tmp/heimdall-engine-tests")
-        .join(format!("{}-{name}", std::process::id()));
-    fs::create_dir_all(&folder).unwrap();
     Engine::new(FakeHost {
-        folder,
+        folder: folder(name),
         calls: Mutex::default(),
         events: Mutex::default(),
         slow,
         answer: Notify::new(),
     })
+}
+
+fn engine_with_account(name: &str, account: Arc<Drive>) -> Arc<Engine<FakeHost>> {
+    let host = FakeHost {
+        folder: folder(name),
+        calls: Mutex::default(),
+        events: Mutex::default(),
+        slow: None,
+        answer: Notify::new(),
+    };
+    Engine::with_account(host, Some(account))
+}
+
+struct Drive {
+    shelf: Arc<FolderShelf>,
+    is_in: AtomicBool,
+}
+
+impl Account for Drive {
+    fn state(&self) -> Work<'_, AccountState> {
+        Box::pin(async {
+            Ok(if self.is_in.load(Ordering::Relaxed) {
+                AccountState::SignedIn
+            } else {
+                AccountState::SignedOut
+            })
+        })
+    }
+
+    fn sign_in(&self) -> Work<'_, ()> {
+        Box::pin(async {
+            self.is_in.store(true, Ordering::Relaxed);
+            Ok(())
+        })
+    }
+
+    fn sign_out(&self) -> Work<'_, ()> {
+        Box::pin(async {
+            self.is_in.store(false, Ordering::Relaxed);
+            Ok(())
+        })
+    }
+
+    fn shelf(&self) -> Arc<dyn Shelf> {
+        self.shelf.clone()
+    }
+}
+
+#[tokio::test]
+async fn the_account_is_optional_and_its_troubles_are_told() {
+    let alone = engine("no-account");
+    assert_eq!(alone.cloud_state().await, Ok(CloudState::Unavailable));
+    assert!(alone.cloud_sign_in().await.is_err());
+    assert!(alone.cloud_send(None).await.is_err());
+    assert!(alone.cloud_list().await.is_err());
+    assert!(alone.arrivals().await.is_ok());
+
+    let shelf = Arc::new(FolderShelf::new(alone.host.folder.join("shelf")));
+    let account = Arc::new(Drive {
+        shelf: shelf.clone(),
+        is_in: AtomicBool::new(false),
+    });
+    let engine = engine_with_account("account", account);
+    assert_eq!(engine.cloud_state().await, Ok(CloudState::SignedOut));
+    engine.cloud_sign_in().await.unwrap();
+    assert_eq!(engine.cloud_state().await, Ok(CloudState::SignedIn));
+    shelf.fail_after(0, ShelfError::NeedsPerson, false);
+    let failure = engine.cloud_list().await.unwrap_err();
+    assert!(failure.contains("permissão"), "{failure}");
+    shelf.work_again();
+    let failure = engine.cloud_fetch("other".into()).await.unwrap_err();
+    assert!(failure.contains("não está mais"), "{failure}");
+    engine.cloud_sign_out().await.unwrap();
+    assert_eq!(engine.cloud_state().await, Ok(CloudState::SignedOut));
+    for engine in [alone, engine] {
+        fs::remove_dir_all(&engine.host.folder).unwrap();
+    }
 }
 
 /// As if it had been paired with another phone in an earlier run.
