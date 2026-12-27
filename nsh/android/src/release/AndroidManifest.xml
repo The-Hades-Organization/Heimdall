@@ -8,6 +8,16 @@
             android:exported="false"
             android:theme="@style/HeimdallAsk" />
 
+        <!-- Until 1.5 this was the screen, and icons on the home screen still open it. It has
+             no filter, or the app would be in the list of apps twice. -->
+        <activity
+            android:name="dev.hades.heimdall.MainActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <!-- Has no data. Android creates it before the first activity, which has to be seen. -->
         <provider
             android:name="dev.hades.heimdall.bridge.ScreenWatch"

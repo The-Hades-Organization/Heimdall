@@ -34,9 +34,15 @@ class ShortcutActivity : Activity() {
         /** Only opens the app. */
         fun openApp(context: Context): PendingIntent = pending(context, appIntent(context))
 
+        /**
+         * The one that launchers send, without the package that Android adds here: to some
+         * versions of Android that is another intent, worth another screen over the open one.
+         */
         fun appIntent(context: Context): Intent = checkNotNull(
             context.packageManager.getLaunchIntentForPackage(context.packageName),
         ) { "the app has no main activity" }
+            .setPackage(null)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         private fun pending(context: Context, intent: Intent): PendingIntent =
             PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)

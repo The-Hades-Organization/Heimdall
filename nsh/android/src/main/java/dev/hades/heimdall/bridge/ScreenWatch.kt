@@ -17,9 +17,9 @@ class ScreenWatch : ContentProvider(), Application.ActivityLifecycleCallbacks {
         return true
     }
 
-    /** The camera, a permission or the choice of a widget is not the interface. */
+    /** The camera, a permission or what only opens the app is not the interface. */
     private inline fun onInterface(activity: Activity, run: () -> Unit) {
-        if (activity.javaClass.`package`?.name != ScreenWatch::class.java.`package`?.name) run()
+        if (!activity.javaClass.name.startsWith("dev.hades.heimdall.")) run()
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) =
