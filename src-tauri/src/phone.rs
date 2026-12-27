@@ -1,9 +1,11 @@
 //! This phone, as the connection with the other one sees it.
 
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use heimdall_bridge::Bridge;
+use heimdall_core::transfer::{self, INBOX};
 use heimdall_sync::{Phone, Result};
 use heimdall_types::{Catalog, Game, LINK_EVENT, LinkState, Parcel, Reply, Request, Restored};
 use serde::Deserialize;
@@ -17,6 +19,8 @@ use crate::{ask, parse_list, parse_or};
 
 const UNREADABLE_PARCEL: &str = "O Heimdall não entendeu a resposta ao preparar o save para envio. \
      Nada foi alterado. Atualize o app e tente de novo.";
+const UNCHECKED_PARCEL: &str = "O Heimdall não conseguiu conferir o save recebido. Nada foi \
+     alterado. Atualize o app e tente de novo.";
 /// The save may already have been replaced, so this cannot deny it.
 const UNREADABLE_INSTALL: &str = "O Heimdall não sabe se a gravação do save terminou. \
      Confira o save na lista antes de abrir o jogo.";
@@ -83,6 +87,18 @@ impl Phone for AndroidPhone {
         let json = ask(&self.app, &request).await?;
         self.app.state::<OpenHere>().note(&json);
         parse_or(&json, UNREADABLE_PARCEL)
+    }
+
+    /// In the app itself, which owns the inbox: another trip to the privileged process
+    /// would only read the same files.
+    async fn check(&self, save_id: &str, parcel_id: &str) -> Result<()> {
+        let (save_id, parcel_id) = (save_id.to_owned(), parcel_id.to_owned());
+        let check = move || transfer::check(Path::new(INBOX), &save_id, &parcel_id);
+        let checked = tauri::async_runtime::spawn_blocking(check).await;
+        checked.unwrap_or_else(|error| {
+            eprintln!("check of a received save: {error}");
+            Err(UNCHECKED_PARCEL.into())
+        })
     }
 
     async fn install(

@@ -378,7 +378,7 @@ impl<P: Phone> Meeting<P> {
         record: Record,
         expected: Option<String>,
     ) -> Wire<Installed> {
-        let outgoing = match inner.stage(&task.save_id, &record.fingerprint).await {
+        let outgoing = match inner.prepare(&task.save_id, &record.fingerprint).await {
             Ok(outgoing) => outgoing,
             Err(message) => return Ok(Installed::failed(messages::here(&message))),
         };
@@ -390,16 +390,24 @@ impl<P: Phone> Meeting<P> {
             files: outgoing.infos(),
         });
         self.connection.send(&ask).await?;
-        match self.connection.receive().await? {
-            Answer::Ready => {}
-            answer => return self.refusal(answer),
-        }
-        let names = (task.save_id.as_str(), task.name.as_str());
-        let sent = inner
-            .send_parcel(&mut self.connection, outgoing, names)
-            .await?;
+        // It may copy the version it has first.
         let patience = inner.limits.patience();
-        let answer = self.connection.receive_within(patience).await?;
+        let bases = match self.connection.receive_within(patience).await? {
+            Answer::Ready { bases } => bases,
+            answer => return self.refusal(answer),
+        };
+        let names = (task.save_id.as_str(), task.name.as_str());
+        let connection = &mut self.connection;
+        let mut sent = inner
+            .send_parcel(connection, &outgoing, Some(&bases), names)
+            .await?;
+        let mut answer = connection.receive_within(patience).await?;
+        if matches!(answer, Answer::Again) {
+            sent = inner
+                .send_parcel(connection, &outgoing, None, names)
+                .await?;
+            answer = connection.receive_within(patience).await?;
+        }
         if let Err(message) = sent {
             return Ok(Installed::failed(messages::here(&message)));
         }
@@ -430,7 +438,7 @@ impl<P: Phone> Meeting<P> {
             answer => return self.refusal(answer),
         };
         check_files(&files)?;
-        let installed = match self.fetch(inner, task, files).await? {
+        let installed = match self.fetch(inner, task, expected.as_deref(), files).await? {
             Ok(incoming) => {
                 let install = Install {
                     peer: self.peer.id.clone(),
@@ -455,20 +463,34 @@ impl<P: Phone> Meeting<P> {
         &mut self,
         inner: &Inner<P>,
         task: &Task,
+        expected: Option<&str>,
         files: Vec<FileInfo>,
     ) -> Wire<Result<Incoming>> {
+        let bases = inner.bases(&task.save_id, expected, &files).await;
         let incoming = match Incoming::create(&inner.folders.inbox, files) {
             Ok(incoming) => incoming,
             Err(message) => return Ok(Err(messages::here(&message))),
         };
-        self.connection.send(&Ask::Ready).await?;
+        let connection = &mut self.connection;
+        let ready = Ask::Ready {
+            bases: bases.infos(),
+        };
+        connection.send(&ready).await?;
+        bases.send_marks(connection).await?;
         let names = (task.save_id.as_str(), task.name.as_str());
-        let received = inner
-            .receive_parcel(&mut self.connection, &incoming, names)
+        let mut received = inner
+            .receive_parcel(connection, &incoming, Some(bases), names)
             .await?;
+        if received == Err(Unreceived::Unverified) {
+            connection.send(&Ask::Again).await?;
+            received = inner
+                .receive_parcel(connection, &incoming, None, names)
+                .await?;
+        }
         Ok(match received {
             Ok(()) => Ok(incoming),
             Err(Unreceived::Aborted) => Err(messages::there(&self.peer.name, messages::NOT_SENT)),
+            Err(Unreceived::Unverified) => Err(messages::here(messages::NOT_WHOLE)),
             Err(Unreceived::Failed(message)) => Err(messages::here(&message)),
         })
     }

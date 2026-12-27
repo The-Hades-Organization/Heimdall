@@ -23,6 +23,9 @@ pub const FARM: &str = "stardew/Saves/Sun_1";
 /// Larger than one frame.
 const FILLER: usize = 200_000;
 
+/// A save with this in it does not open.
+pub const CUT: &str = "cut-short";
+pub const UNREADABLE: &str = "the save does not open";
 pub const OTHER_SAVE: &str = "a parcel of another save";
 
 #[derive(Default)]
@@ -47,7 +50,10 @@ pub struct Android {
     pub has_small_files: bool,
     /// When set, each install takes a permit first.
     pub gate: Option<Arc<Semaphore>>,
-    parcels: u64,
+    /// How many times a save was copied to the outbox.
+    pub parcels: u64,
+    /// How many received parcels were read.
+    pub checks: u64,
 }
 
 pub struct FakePhone {
@@ -67,7 +73,10 @@ pub struct Handset {
 }
 
 pub fn fingerprint(content: &str) -> String {
-    format!("print-{content}")
+    match content.len() {
+        0..100 => format!("print-{content}"),
+        _ => crate::pack::digest(content.as_bytes()),
+    }
 }
 
 impl Handset {
@@ -252,6 +261,19 @@ impl Phone for FakePhone {
             fingerprint: fingerprint(&content),
             size: filler as u64,
         })
+    }
+
+    async fn check(&self, save_id: &str, parcel_id: &str) -> Result<()> {
+        lock(&self.android).checks += 1;
+        let folder = parcel_folder(&self.inbox, parcel_id).unwrap();
+        let read = |name: &str| fs::read_to_string(folder.join(name)).unwrap();
+        if read("manifest.json") != save_id {
+            return Err(OTHER_SAVE.into());
+        }
+        if read("0").contains(CUT) {
+            return Err(UNREADABLE.into());
+        }
+        Ok(())
     }
 
     async fn install(

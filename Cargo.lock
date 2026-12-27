@@ -1959,6 +1959,7 @@ dependencies = [
 name = "heimdall-sync"
 version = "1.2.1"
 dependencies = [
+ "flate2",
  "getrandom 0.4.4",
  "heimdall-types",
  "qrcode",

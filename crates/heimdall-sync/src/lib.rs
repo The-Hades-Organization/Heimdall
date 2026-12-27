@@ -9,6 +9,7 @@ mod invitation;
 mod lead;
 mod ledger;
 mod messages;
+mod pack;
 mod pair;
 mod parcel;
 mod plan;
@@ -51,6 +52,9 @@ pub trait Phone: Send + Sync + 'static {
     fn name(&self) -> String;
     fn catalog(&self) -> impl Future<Output = Result<Catalog>> + Send;
     fn stage(&self, save_id: &str) -> impl Future<Output = Result<Parcel>> + Send;
+    /// Whether a received parcel is a whole `save_id`, before it gets anywhere near the
+    /// games. A format that Heimdall does not know is no reason to refuse it.
+    fn check(&self, save_id: &str, parcel_id: &str) -> impl Future<Output = Result<()>> + Send;
     /// Refused if the parcel carries a save other than `save_id`.
     fn install(
         &self,

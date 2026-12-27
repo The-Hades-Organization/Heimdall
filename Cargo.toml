@@ -28,6 +28,10 @@ incremental = false
 [profile.dev.package.num-bigint-dig]
 opt-level = 3
 
+# Tests compress megabytes.
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

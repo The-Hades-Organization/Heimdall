@@ -11,7 +11,7 @@ use crate::inner::Limits;
 use crate::ledger::{Record, Records};
 use crate::messages;
 use crate::secure::{self, Connection, Fault, MAX_CHUNK, Purpose};
-use crate::wire::{Answer, Ask, FileInfo, Hello, Push, VERSION};
+use crate::wire::{Answer, Ask, FileInfo, Hello, Part, Push, VERSION, Way};
 
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -19,6 +19,8 @@ fn file(name: &str, size: u64) -> FileInfo {
     FileInfo {
         name: name.into(),
         size,
+        packed: size,
+        digest: "0".repeat(64),
     }
 }
 
@@ -36,7 +38,7 @@ fn push(files: Vec<FileInfo>) -> Ask {
 }
 
 /// Speaks for Ana, up to where Bia waits for asks.
-async fn impersonate(ana: &Handset, bia: &Handset) -> Connection {
+pub async fn impersonate(ana: &Handset, bia: &Handset) -> Connection {
     let inner = &ana.link.inner;
     let peer = inner.paired().unwrap();
     let stream = TcpStream::connect(bia.address()).await.unwrap();
@@ -52,7 +54,7 @@ async fn impersonate(ana: &Handset, bia: &Handset) -> Connection {
     connection
 }
 
-async fn assert_hung_up(mut connection: Connection) {
+pub async fn assert_hung_up(mut connection: Connection) {
     let answer = connection.receive::<Answer>().await;
     assert!(matches!(answer, Err(Fault::Lost)), "{answer:?}");
 }
@@ -119,7 +121,12 @@ async fn more_data_than_announced_ends_the_session() {
     let mut connection = impersonate(&ana, &bia).await;
     connection.send(&push(vec![file("0", 10)])).await.unwrap();
     let ready = connection.receive::<Answer>().await.unwrap();
-    assert!(matches!(ready, Answer::Ready));
+    assert!(matches!(ready, Answer::Ready { bases } if bases.is_empty()));
+    let part = Part {
+        way: Way::Whole,
+        size: 10,
+    };
+    connection.send(&[part]).await.unwrap();
     connection.send_data(&[7; 11]).await.unwrap();
     assert_hung_up(connection).await;
     assert_unharmed(&ana, &bia).await;
@@ -190,7 +197,7 @@ async fn noise_from_a_stranger_is_dropped() {
 }
 
 /// Listens in the place of Bia and hands over one session, after the catalog.
-async fn stand_in(bia: &Handset, listener: TcpListener) -> Connection {
+pub async fn stand_in(bia: &Handset, listener: TcpListener) -> Connection {
     let inner = &bia.link.inner;
     let peer = inner.paired().unwrap();
     let (mut stream, _) = listener.accept().await.unwrap();
@@ -205,7 +212,7 @@ async fn stand_in(bia: &Handset, listener: TcpListener) -> Connection {
     connection
 }
 
-async fn answer_with_catalog(connection: &mut Connection, bia: &Handset) {
+pub async fn answer_with_catalog(connection: &mut Connection, bia: &Handset) {
     let (view, records) = {
         let inner = &bia.link.inner;
         let peer = inner.paired().unwrap().peer().id;

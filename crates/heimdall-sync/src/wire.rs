@@ -9,11 +9,12 @@ use heimdall_types::{Catalog, Game, Save};
 use serde::{Deserialize, Serialize};
 
 use crate::ledger::{Record, Records};
+use crate::pack::{BLOCK, MAX_WORKED};
 use crate::secure::{Fault, Wire};
 use crate::view::game_of;
 
 /// Of the messages below. Phones with different ones do not sync.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 const MAX_SAVES: usize = 5000;
 const MAX_RECORDS: usize = 20_000;
@@ -24,6 +25,8 @@ const MAX_MESSAGE: usize = 600;
 const MAX_FINGERPRINT: usize = 128;
 /// Of the numbers that JavaScript represents exactly.
 const MAX_NUMBER: u64 = (1 << 53) - 1;
+
+const DIGEST: usize = 64;
 
 const MAX_FILES: usize = 4096;
 const MAX_FILE_NAME: usize = 255;
@@ -56,7 +59,11 @@ pub enum Ask {
         save_id: String,
         record: Record,
     },
-    Ready,
+    Ready {
+        bases: Vec<Base>,
+    },
+    /// What arrived does not match what was announced: all of it again, as it is.
+    Again,
     Received {
         installed: bool,
     },
@@ -80,7 +87,11 @@ pub enum Answer {
         catalog: Catalog,
         records: Records,
     },
-    Ready,
+    Ready {
+        bases: Vec<Base>,
+    },
+    /// As in [`Ask::Again`].
+    Again,
     Offer {
         files: Vec<FileInfo>,
     },
@@ -93,6 +104,34 @@ pub enum Answer {
 pub struct FileInfo {
     pub name: String,
     pub size: u64,
+    /// Once compressed. The same as `size` if that does not make it smaller.
+    pub packed: u64,
+    /// SHA-256 of the content, in hexadecimal.
+    pub digest: String,
+}
+
+/// A file of the version that the receiving phone has, to send only what changed.
+/// The marks of its blocks follow the message, as data.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Base {
+    pub name: String,
+    pub blocks: u32,
+}
+
+/// How one file goes. The message with all of them, in the order they were announced,
+/// comes right before the data; an empty one says that the sender gave up.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Part {
+    pub way: Way,
+    /// Bytes to come.
+    pub size: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Way {
+    Whole,
+    Compressed,
+    Delta,
 }
 
 /// One line without control characters.
@@ -159,15 +198,55 @@ pub fn check_push(push: &Push) -> Wire<()> {
 /// Before anything is created: the names become files in the inbox.
 pub fn check_files(files: &[FileInfo]) -> Wire<()> {
     let mut names = HashSet::new();
-    let mut total = 0_u64;
+    let (mut total, mut worked) = (0_u64, 0_u64);
     let is_valid = (1..=MAX_FILES).contains(&files.len())
         && files.iter().all(|file| {
             total = total.saturating_add(file.size);
+            if file.packed < file.size {
+                worked = worked.saturating_add(file.size);
+            }
             // The shared storage of Android ignores case.
-            is_plain_name(&file.name) && names.insert(file.name.to_lowercase())
+            is_plain_name(&file.name)
+                && names.insert(file.name.to_lowercase())
+                && file.packed <= file.size
+                && is_digest(&file.digest)
         })
-        && total <= MAX_PARCEL;
+        && total <= MAX_PARCEL
+        && worked <= MAX_WORKED;
     require(is_valid, "files")
+}
+
+/// `files` are the ones this phone announced.
+pub fn check_bases(bases: &[Base], files: &[FileInfo]) -> Wire<()> {
+    let mut names = HashSet::new();
+    let mut blocks = 0_u64;
+    let is_valid = bases.iter().all(|base| {
+        blocks += u64::from(base.blocks);
+        base.blocks > 0
+            && names.insert(base.name.as_str())
+            && files
+                .iter()
+                .any(|file| file.name == base.name && file.packed < file.size)
+    }) && blocks <= MAX_WORKED / BLOCK as u64;
+    require(is_valid, "bases")
+}
+
+/// `files` were already checked, and `bases` are the ones this phone offered.
+pub fn check_parts(parts: &[Part], files: &[FileInfo], bases: &[Base]) -> Wire<()> {
+    let is_valid = parts.len() == files.len()
+        && parts.iter().zip(files).all(|(part, file)| match part.way {
+            Way::Whole => part.size == file.size,
+            Way::Compressed => part.size == file.packed && file.packed < file.size,
+            Way::Delta => {
+                part.size < file.packed && bases.iter().any(|base| base.name == file.name)
+            }
+        });
+    require(is_valid, "parts")
+}
+
+fn is_digest(digest: &str) -> bool {
+    let is_digit = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    digest.len() == DIGEST && digest.bytes().all(is_digit)
 }
 
 /// A single visible name, safe to join to a folder.
@@ -206,7 +285,13 @@ mod tests {
         FileInfo {
             name: name.into(),
             size,
+            packed: size,
+            digest: "0".repeat(DIGEST),
         }
+    }
+
+    fn part(way: Way, size: u64) -> Part {
+        Part { way, size }
     }
 
     #[test]
@@ -231,8 +316,75 @@ mod tests {
             vec![file("a", u64::MAX), file("b", u64::MAX)],
             vec![file("a", 1), file("A", 1)],
             (0..=MAX_FILES).map(|i| file(&i.to_string(), 0)).collect(),
+            // More than fits in memory once unpacked, and what makes no sense.
+            vec![FileInfo {
+                packed: 1,
+                ..file("a", MAX_WORKED + 1)
+            }],
+            vec![FileInfo {
+                packed: 2,
+                ..file("a", 1)
+            }],
+            vec![FileInfo {
+                digest: "A".repeat(DIGEST),
+                ..file("a", 1)
+            }],
+            vec![FileInfo {
+                digest: String::new(),
+                ..file("a", 1)
+            }],
         ] {
             assert!(check_files(&bad).is_err());
+        }
+    }
+
+    #[test]
+    fn a_part_is_never_larger_than_announced() {
+        let files = [
+            FileInfo {
+                packed: 50,
+                ..file("a", 100)
+            },
+            file("b", 10),
+        ];
+        let base = |name: &str, blocks| Base {
+            name: name.into(),
+            blocks,
+        };
+        let bases = [base("a", 1)];
+        let whole = part(Way::Whole, 10);
+        for good in [
+            part(Way::Whole, 100),
+            part(Way::Compressed, 50),
+            part(Way::Delta, 49),
+        ] {
+            assert!(check_parts(&[good, whole.clone()], &files, &bases).is_ok());
+        }
+        for bad in [
+            part(Way::Whole, 101),
+            part(Way::Compressed, 51),
+            part(Way::Compressed, 49),
+            part(Way::Delta, 50),
+        ] {
+            assert!(check_parts(&[bad, whole.clone()], &files, &bases).is_err());
+        }
+        let delta = [part(Way::Delta, 1), whole.clone()];
+        assert!(check_parts(&delta, &files, &[]).is_err());
+        assert!(check_parts(&[whole.clone(), part(Way::Compressed, 10)], &files, &bases).is_err());
+        assert!(check_parts(&[whole], &files, &bases).is_err());
+
+        assert!(check_bases(&bases, &files).is_ok());
+        let most = (MAX_WORKED / BLOCK as u64) as u32;
+        assert!(check_bases(&[base("a", most)], &files).is_ok());
+        for bad in [
+            vec![base("a", 0)],
+            vec![base("a", most + 1)],
+            vec![base("a", 1), base("a", 1)],
+            // Not compressible, so it goes whole, and not announced at all.
+            vec![base("b", 1)],
+            vec![base("c", 1)],
+        ] {
+            assert!(check_bases(&bad, &files).is_err());
         }
     }
 

@@ -12,12 +12,12 @@ use tokio::time::timeout;
 use crate::invitation::Invitations;
 use crate::lead::Planned;
 use crate::ledger::{Ledger, Record, Records};
-use crate::parcel::{Incoming, Outgoing};
+use crate::parcel::{Bases, Incoming, Outgoing, Staged, Unreceived};
 use crate::secure::{Connection, Wire};
 use crate::store::{Identity, Paired, Store, id_of};
 use crate::turns::Turns;
 use crate::view::{Found, View};
-use crate::wire::{Hello, VERSION, clean_name};
+use crate::wire::{Base, FileInfo, Hello, VERSION, clean_name};
 use crate::{CALL_LIMIT, Folders, Phone, Result, messages, qr};
 
 /// Addresses remembered for the paired phone.
@@ -238,14 +238,36 @@ impl<P: Phone> Inner<P> {
         }
     }
 
-    /// Copies a save to the outbox, if it is still the one with `fingerprint`.
-    pub async fn stage(&self, save_id: &str, fingerprint: &str) -> Result<Outgoing> {
+    /// Copies a save to the outbox and gets it ready to go, if it is still the one with
+    /// `fingerprint`.
+    pub async fn prepare(&self, save_id: &str, fingerprint: &str) -> Result<Outgoing> {
+        Outgoing::prepare(self.stage(save_id, fingerprint).await?).await
+    }
+
+    /// The version in place, for the other phone to send only what changed. Asks the
+    /// privileged process for a copy, so only when that can make a difference: without
+    /// it, the save still comes, compressed.
+    pub async fn bases(&self, save_id: &str, expected: Option<&str>, files: &[FileInfo]) -> Bases {
+        let Some(fingerprint) = expected.filter(|_| Bases::pay_off(files)) else {
+            return Bases::default();
+        };
+        let bases = match self.stage(save_id, fingerprint).await {
+            Ok(staged) => Bases::of(staged, files).await,
+            Err(message) => Err(message),
+        };
+        bases.unwrap_or_else(|message| {
+            eprintln!("{save_id}: no base for a delta: {message}");
+            Bases::default()
+        })
+    }
+
+    async fn stage(&self, save_id: &str, fingerprint: &str) -> Result<Staged> {
         let parcel = timeout(self.limits.work, self.phone.stage(save_id))
             .await
             .unwrap_or_else(|_| Err(messages::TOO_SLOW.into()))?;
-        let outgoing = Outgoing::open(&self.folders.outbox, &parcel.id).await?;
+        let staged = Staged::open(&self.folders.outbox, &parcel.id).await?;
         if parcel.fingerprint == fingerprint {
-            Ok(outgoing)
+            Ok(staged)
         } else {
             Err(messages::CHANGED.into())
         }
@@ -365,25 +387,36 @@ impl<P: Phone> Inner<P> {
         }
     }
 
+    /// The error `Unverified` is for asking for all of it again. Without `bases`, it
+    /// already is the second time, and has to come as it is.
     pub async fn receive_parcel(
         &self,
         connection: &mut Connection,
         incoming: &Incoming,
+        bases: Option<Bases>,
         (save_id, name): (&str, &str),
-    ) -> Wire<std::result::Result<(), crate::parcel::Unreceived>> {
+    ) -> Wire<std::result::Result<(), Unreceived>> {
         let progress = self.progress(save_id, name, Direction::Receive, incoming.total());
-        incoming.receive(connection, progress).await
+        let received = incoming.receive(connection, bases, progress).await?;
+        if received.is_err() {
+            return Ok(received);
+        }
+        // Every file is the one announced, so another copy would be no better.
+        let checked = timeout(self.limits.reply, self.phone.check(save_id, &incoming.id)).await;
+        let checked = checked.unwrap_or_else(|_| Err(messages::TOO_SLOW.into()));
+        Ok(checked.map_err(Unreceived::Failed))
     }
 
+    /// Without `bases`, everything goes as it is.
     pub async fn send_parcel(
         &self,
         connection: &mut Connection,
-        outgoing: Outgoing,
+        outgoing: &Outgoing,
+        bases: Option<&[Base]>,
         (save_id, name): (&str, &str),
     ) -> Wire<Result<()>> {
-        let total = outgoing.infos().iter().map(|file| file.size).sum();
-        let progress = self.progress(save_id, name, Direction::Send, total);
-        outgoing.send(connection, progress).await
+        let progress = self.progress(save_id, name, Direction::Send, outgoing.total());
+        outgoing.send(connection, bases, progress).await
     }
 }
 
