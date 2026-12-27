@@ -5,9 +5,10 @@
 //! [`Shelf`], and who may use it through [`Account`].
 //!
 //! A version is two files that never change: its content, and then a small manifest. Without
-//! both, whole, it does not exist. A phone only writes files of its own, and nothing here
-//! deletes any.
+//! both, whole, it does not exist. A phone only writes files of its own, and deletes none but
+//! those: see `clean.rs`.
 
+mod clean;
 #[cfg(any(test, feature = "testing"))]
 mod folder;
 mod format;
@@ -17,6 +18,7 @@ mod shelf;
 #[cfg(test)]
 mod tests;
 
+pub use clean::{Cleaned, KEPT};
 #[cfg(any(test, feature = "testing"))]
 pub use folder::FolderShelf;
 pub use format::{File, MAX_CONTENT, Package};

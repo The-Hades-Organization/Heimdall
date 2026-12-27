@@ -10,8 +10,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use heimdall_types::{Peer, Save};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
+use crate::clean::Whole;
 use crate::format::{self, Kind, MAX_MANIFEST, Manifest, Name, Package};
 use crate::shelf::{Entry, Shelf, ShelfError};
 
@@ -45,7 +46,7 @@ impl From<ShelfError> for MailError {
     }
 }
 
-type Result<T> = std::result::Result<T, MailError>;
+pub(crate) type Result<T> = std::result::Result<T, MailError>;
 
 /// A version that is whole on the shelf, as far as the list says.
 #[derive(Clone, Debug, PartialEq)]
@@ -122,11 +123,27 @@ impl Mailbox {
         &self.phone
     }
 
+    pub(crate) async fn take_turn(&self) -> MutexGuard<'_, ()> {
+        self.sending.lock().await
+    }
+
+    /// The id of the last version of the save that this phone remembers sending.
+    pub(crate) fn last_sent(&self, save_id: &str) -> Result<Option<String>> {
+        Ok(self.state()?.saves.remove(save_id).map(|last| last.id))
+    }
+
+    /// The id of the content of a send that was cut.
+    pub(crate) fn on_its_way(&self) -> Result<Option<String>> {
+        Ok(self.state()?.outgoing.map(|outgoing| outgoing.content_id))
+    }
+
     /// Every version there is, of every phone.
     pub async fn list(&self, shelf: &Arc<dyn Shelf>) -> Result<Listing> {
         let mut listing = Listing::default();
         for found in self.read_all(shelf, &mut listing.unread).await? {
-            let (entry, _, manifest) = found;
+            let Whole {
+                entry, manifest, ..
+            } = found;
             listing.versions.push(Offered {
                 id: entry.id,
                 phone: manifest.phone,
@@ -141,14 +158,19 @@ impl Mailbox {
     }
 
     /// Each manifest with the content that goes with it.
-    async fn read_all(
+    async fn read_all(&self, shelf: &Arc<dyn Shelf>, unread: &mut u32) -> Result<Vec<Whole>> {
+        self.pair(shelf, &shelf.list().await?, unread).await
+    }
+
+    pub(crate) async fn pair(
         &self,
         shelf: &Arc<dyn Shelf>,
+        entries: &[Entry],
         unread: &mut u32,
-    ) -> Result<Vec<(Entry, Entry, Manifest)>> {
-        let mut contents: BTreeMap<(String, String), Vec<Entry>> = BTreeMap::new();
+    ) -> Result<Vec<Whole>> {
+        let mut contents: BTreeMap<(String, String), Vec<&Entry>> = BTreeMap::new();
         let mut versions = Vec::new();
-        for entry in shelf.list().await? {
+        for entry in entries {
             match Name::parse(&entry.name) {
                 Some(name) if name.kind == Kind::Content => {
                     contents
@@ -166,7 +188,7 @@ impl Mailbox {
         versions.truncate(MAX_VERSIONS);
         let mut found = Vec::new();
         for (entry, name) in versions {
-            let manifest = match self.read_manifest(shelf, &entry, &name).await {
+            let manifest = match self.read_manifest(shelf, entry, &name).await {
                 Ok(manifest) => manifest,
                 // Deleted since the list was made.
                 Err(MailError::Gone) => continue,
@@ -185,7 +207,11 @@ impl Mailbox {
                         .is_none_or(|sha| *sha == manifest.digest)
             });
             match content {
-                Some(content) => found.push((entry, content.clone(), manifest)),
+                Some(&content) => found.push(Whole {
+                    entry: entry.clone(),
+                    content: content.clone(),
+                    manifest,
+                }),
                 None => *unread += 1,
             }
         }
@@ -228,8 +254,10 @@ impl Mailbox {
     /// the one that the manifest announced.
     pub async fn fetch(&self, shelf: &Arc<dyn Shelf>, id: &str) -> Result<Package> {
         let found = self.read_all(shelf, &mut 0).await?;
-        let found = found.into_iter().find(|(entry, ..)| entry.id == id);
-        let (_, content, manifest) = found.ok_or(MailError::Gone)?;
+        let found = found.into_iter().find(|found| found.entry.id == id);
+        let Whole {
+            content, manifest, ..
+        } = found.ok_or(MailError::Gone)?;
         let data = shelf.get(&content.id, manifest.packed).await?;
         format::unpack(manifest, &data).ok_or(MailError::Damaged)
     }
@@ -283,7 +311,7 @@ impl Mailbox {
         listing: &Listing,
         package: Package,
     ) -> Result<Sent> {
-        let _turn = self.sending.lock().await;
+        let _turn = self.take_turn().await;
         let save_id = package.save.id.clone();
         if self
             .is_sent(shelf, listing, &save_id, &package.fingerprint)
