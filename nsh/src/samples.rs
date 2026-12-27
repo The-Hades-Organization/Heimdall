@@ -214,6 +214,7 @@ fn snapshot(now: u64) -> Snapshot {
         interrupted: false,
         interrupted_saves: Vec::new(),
         saves,
+        untouched: vec![],
     };
     use Game::{Stardew, Terraria};
     Snapshot {

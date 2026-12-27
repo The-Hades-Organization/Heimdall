@@ -267,6 +267,7 @@ async fn the_widgets_hear_of_each_comparison_and_doubt_what_a_restore_touches() 
         interrupted: false,
         interrupted_saves: vec![],
         saves: comparisons.into_iter().filter_map(|c| c.here).collect(),
+        untouched: vec![],
     }];
     session.set_shown(true);
     until(&session, is_planned("one")).await;

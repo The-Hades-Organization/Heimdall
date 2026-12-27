@@ -208,6 +208,7 @@ mod tests {
                 interrupted: false,
                 interrupted_saves: Vec::new(),
                 saves: vec![save("a"); saves],
+                untouched: vec![],
             }],
         };
         let own = |snapshot: &Snapshot, failure: Option<&Failure>| {

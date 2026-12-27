@@ -1,6 +1,6 @@
 //! A phone whose saves live in memory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -58,6 +58,8 @@ pub struct Android {
     pub arrivals: u64,
     /// How many received parcels were read.
     pub checks: u64,
+    /// Of `saves`, those with nothing of the person inside.
+    pub untouched: HashSet<String>,
 }
 
 pub struct FakePhone {
@@ -235,13 +237,16 @@ impl Phone for FakePhone {
                 fingerprint: Some(fingerprint(content)),
             }
         });
+        let is_untouched = |version: &Version| android.untouched.contains(&version.save.id);
+        let (untouched, versions) = versions.partition(is_untouched);
         let complete = Game::ALL.into_iter();
         Ok(Catalog {
-            versions: versions.collect(),
+            versions,
             unread: vec![],
             complete: complete
                 .filter(|game| !android.missing.contains(game))
                 .collect(),
+            untouched,
         })
     }
 

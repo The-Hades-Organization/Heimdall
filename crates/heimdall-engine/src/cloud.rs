@@ -253,7 +253,9 @@ fn arrange(listing: Listing, catalog: &Catalog, histories: &Histories, me: &str)
     }
     let versions = listing.versions.into_iter().map(|version| {
         let save = version.save;
-        let here = catalog.versions.iter().find(|here| here.save.id == save.id);
+        let is_it = |here: &&Version| here.save.id == save.id;
+        let untouched = catalog.untouched.iter().find(is_it);
+        let here = catalog.versions.iter().find(is_it).or(untouched);
         let is_known = match here {
             Some(here) => here.fingerprint.is_some(),
             None => catalog.complete.contains(&save.game),
@@ -263,6 +265,7 @@ fn arrange(listing: Listing, catalog: &Catalog, histories: &Histories, me: &str)
         let standing = match history.relation(&version.fingerprint, &version.ancestors) {
             _ if !is_known => Standing::Question,
             Relation::Same => Standing::Same,
+            _ if untouched.is_some() => Standing::Question,
             // Nothing tells which of the two went further.
             Relation::New | Relation::After if here.is_some() && !has_progress => {
                 Standing::Question
@@ -380,6 +383,7 @@ mod tests {
             versions: vec![version],
             complete: vec![Game::Terraria],
             unread: vec![],
+            untouched: vec![],
         };
         let list = arrange(listing.clone(), &catalog, &histories, "a");
         let told: Vec<_> = list
@@ -428,15 +432,19 @@ mod tests {
             }],
             complete: vec![Game::Invented],
             unread: vec![],
+            untouched: vec![],
         };
         let standing = |print, catalog: &Catalog, histories: &Histories| {
             arrange(listing(print), catalog, histories, "a").versions[0].standing
         };
         assert_eq!(standing("two", &catalog, &histories), Standing::Question);
         assert_eq!(standing("one", &catalog, &histories), Standing::Same);
-        // On a phone that never had it, there is nothing to lose.
-        catalog.versions.clear();
+        // Here, but with nothing of the person inside.
         let none = Histories::default();
+        catalog.untouched = std::mem::take(&mut catalog.versions);
+        assert_eq!(standing("two", &catalog, &none), Standing::Question);
+        // On a phone that never had it, there is nothing to lose.
+        catalog.untouched.clear();
         assert_eq!(standing("two", &catalog, &none), Standing::News);
     }
 }

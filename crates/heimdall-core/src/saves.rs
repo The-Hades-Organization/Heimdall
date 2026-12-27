@@ -5,6 +5,7 @@ pub(crate) mod discovery;
 pub(crate) mod folder;
 pub(crate) mod inside;
 pub(crate) mod location;
+mod region;
 mod relogic;
 mod stardew;
 pub(crate) mod whole;
@@ -38,6 +39,7 @@ pub fn read(root: &Path) -> Snapshot {
 }
 
 /// What could be recovered from inside a file.
+#[derive(Default)]
 struct Summary {
     name: Option<String>,
     details: Option<Details>,

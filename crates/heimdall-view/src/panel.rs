@@ -490,6 +490,11 @@ pub fn group(
             "O jogo salva quando você sai do mundo.",
             "Nenhum save",
         ),
+        (FolderState::Read, Some(SaveKind::Region)) => notice(
+            "Nenhuma cidade ainda",
+            "Crie uma cidade, saia do jogo e atualize a lista.",
+            "Nenhuma cidade",
+        ),
         (FolderState::Read, _) => notice(
             "Nenhum save ainda",
             "Jogue um pouco, saia do jogo e atualize a lista.",
@@ -679,6 +684,7 @@ mod tests {
                 interrupted: false,
                 interrupted_saves: Vec::new(),
                 saves,
+                untouched: vec![],
             }],
         }
     }

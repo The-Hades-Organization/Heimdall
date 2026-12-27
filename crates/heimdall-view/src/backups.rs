@@ -151,7 +151,8 @@ pub fn current(save: &Save, snapshot: Option<&Snapshot>, up_to_date: bool) -> Cu
     let Some(snapshot) = snapshot else {
         return Current::Unknown;
     };
-    if find_save(snapshot, &save.id).is_some() {
+    let mut untouched = snapshot.games.iter().flat_map(|game| &game.untouched);
+    if find_save(snapshot, &save.id).is_some() || untouched.any(|own| own.id == save.id) {
         return Current::Present;
     }
     let folder_failed = snapshot
@@ -392,6 +393,7 @@ mod tests {
                 interrupted: false,
                 interrupted_saves: Vec::new(),
                 saves: vec![ana()],
+                untouched: vec![],
             }],
         };
         let backups = [
@@ -434,6 +436,7 @@ mod tests {
                 interrupted: false,
                 interrupted_saves: Vec::new(),
                 saves: vec![ana()],
+                untouched: vec![],
             }],
         };
         let old_name = save(Game::Terraria, "c1", "Old name");
@@ -539,6 +542,7 @@ mod current_tests {
                 interrupted: false,
                 interrupted_saves: Vec::new(),
                 saves,
+                untouched: vec![],
             }],
         }
     }

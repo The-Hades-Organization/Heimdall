@@ -98,6 +98,15 @@ impl Spot {
         self.within_limits(parts)
     }
 
+    /// What the game would open in the place of a file of the save.
+    pub fn fallbacks(&self) -> io::Result<Vec<Part>> {
+        let Some(own) = &self.own else {
+            return Ok(Vec::new());
+        };
+        let found = inside::fallbacks(own, self.location.saves())?;
+        Ok(found.into_keys().map(Part::Inside).collect())
+    }
+
     fn within_limits(
         &self,
         parts: BTreeMap<Part, Metadata>,

@@ -42,7 +42,7 @@ impl Icon {
         match kind {
             SaveKind::Farm => Self::Farm,
             SaveKind::Character => Self::Character,
-            SaveKind::World | SaveKind::Plain => Self::World,
+            SaveKind::World | SaveKind::Region | SaveKind::Plain => Self::World,
         }
     }
 

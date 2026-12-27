@@ -76,6 +76,7 @@ impl Hello {
     /// Only what whoever said this can hear.
     pub fn filter(&self, catalog: &mut Catalog, records: &mut Records) {
         catalog.versions.retain(|v| self.knows(v.save.game));
+        catalog.untouched.retain(|v| self.knows(v.save.game));
         catalog.complete.retain(|game| self.knows(*game));
         catalog.unread.retain(|game| self.knows(*game));
         records.retain(|id, _| Game::of_save(id).is_some_and(|game| self.knows(game)));
@@ -244,12 +245,14 @@ fn known_catalog<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Catalog, 
         versions: Vec<Heard<Version, ForeignVersion>>,
         complete: Vec<Heard<Game, ForeignGame>>,
         unread: Vec<Heard<Game, ForeignGame>>,
+        untouched: Vec<Heard<Version, ForeignVersion>>,
     }
     let whole = Whole::deserialize(deserializer)?;
     Ok(Catalog {
         versions: known(whole.versions),
         complete: known(whole.complete),
         unread: known(whole.unread),
+        untouched: known(whole.untouched),
     })
 }
 
@@ -285,14 +288,18 @@ pub fn clean_message(message: &str) -> String {
 
 pub fn check_catalog(catalog: &Catalog) -> Wire<()> {
     let mut ids = HashSet::new();
-    let is_valid = catalog.versions.len() <= MAX_SAVES
+    let is_valid = catalog.versions.len() + catalog.untouched.len() <= MAX_SAVES
         && catalog.complete.len() <= Game::ALL.len()
         && catalog.unread.len() <= Game::ALL.len()
-        && catalog.versions.iter().all(|version| {
-            ids.insert(version.save.id.as_str())
-                && is_valid_save(&version.save)
-                && version.fingerprint.as_deref().is_none_or(is_fingerprint)
-        });
+        && catalog
+            .versions
+            .iter()
+            .chain(&catalog.untouched)
+            .all(|version| {
+                ids.insert(version.save.id.as_str())
+                    && is_valid_save(&version.save)
+                    && version.fingerprint.as_deref().is_none_or(is_fingerprint)
+            });
     require(is_valid, "catalog")
 }
 
@@ -443,7 +450,7 @@ mod tests {
         let older: Hello = serde_json::from_str(&json).unwrap();
         let newer = Hello::with_games("Bia", 7, &Game::ALL);
         let json = serde_json::to_string(&newer).unwrap();
-        assert!(json.ends_with(r#""games":["stardew","terraria","invented"]}"#));
+        assert!(json.ends_with(r#""games":["stardew","terraria","theotown","invented"]}"#));
         // The shape that 3.0.0 reads.
         #[derive(Deserialize)]
         struct Older {

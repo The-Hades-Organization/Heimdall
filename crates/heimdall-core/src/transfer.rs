@@ -37,10 +37,13 @@ pub fn catalog(root: &Path) -> Catalog {
             FolderState::Failed => catalog.unread.push(game.game),
             FolderState::Missing => {}
         }
-        catalog.versions.extend(game.saves.into_iter().map(|save| {
+        let version = |save| {
             let fingerprint = backup::fingerprint::of_listed(root, &save);
             Version { save, fingerprint }
-        }));
+        };
+        catalog.versions.extend(game.saves.into_iter().map(version));
+        let untouched = game.untouched.into_iter().map(version);
+        catalog.untouched.extend(untouched);
     }
     catalog
 }

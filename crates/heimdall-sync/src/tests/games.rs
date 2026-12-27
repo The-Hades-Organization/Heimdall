@@ -181,3 +181,32 @@ async fn a_game_without_a_reader_syncs_and_every_difference_is_a_question() {
     ana.link.sync(&plan.id, &[]).await.unwrap();
     assert_eq!(bia.save(TOWN).as_deref(), Some("two"));
 }
+
+#[tokio::test]
+async fn a_region_that_nobody_touched_is_in_the_way_and_the_person_is_asked() {
+    const REGION: &str = "theotown/regions/default";
+    let (ana, bia) = pair().await;
+    for phone in [&ana, &bia] {
+        phone.with(|android| android.untouched.insert(REGION.into()));
+    }
+    ana.play(REGION, "wild-here");
+    bia.play(REGION, "wild-there");
+    assert!(ana.link.compare().await.unwrap().comparisons.is_empty());
+
+    ana.with(|android| android.untouched.clear());
+    ana.play(REGION, "played");
+    for leader in [&ana, &bia] {
+        let plan = leader.link.compare().await.unwrap();
+        assert_eq!(verdict(&plan), Verdict::Ask(Conflict::NeverSynced));
+        leader.link.sync(&plan.id, &[]).await.unwrap();
+        assert_eq!(bia.save(REGION).as_deref(), Some("wild-there"));
+    }
+    let plan = ana.link.compare().await.unwrap();
+    let choice = Choice {
+        save_id: REGION.into(),
+        direction: Direction::Send,
+    };
+    let report = ana.link.sync(&plan.id, &[choice]).await.unwrap();
+    assert_eq!(report.copied[0].failure, None);
+    assert_eq!(bia.save(REGION).as_deref(), Some("played"));
+}

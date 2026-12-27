@@ -106,7 +106,7 @@ mod erased {
 
 #[test]
 fn what_3_0_0_said_is_still_said() {
-    // The one that only tests have is in the list of the games looked at.
-    let said = said().replace(r#","invented""#, "");
+    // The list of the games looked at has the later ones. It never leaves the phone.
+    let said = said().replace(r#","theotown","invented""#, "");
     assert_eq!(said, fs::read_to_string(FIXTURE).unwrap());
 }

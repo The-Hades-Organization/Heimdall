@@ -659,6 +659,7 @@ fn snapshot() -> Snapshot {
                     Vec::new()
                 },
                 saves: stardew,
+                untouched: vec![],
             },
             GameSaves {
                 game: Game::Terraria,
@@ -666,6 +667,7 @@ fn snapshot() -> Snapshot {
                 interrupted: false,
                 interrupted_saves: Vec::new(),
                 saves: terraria,
+                untouched: vec![],
             },
         ],
     }

@@ -4,6 +4,7 @@ mod adopt;
 mod leftovers;
 mod parcel;
 mod plain;
+mod region;
 mod shared_store;
 mod unchanged;
 mod unlock;
@@ -37,7 +38,12 @@ const CHARACTER: &str = "terraria/Players/ada.plr";
 const WORLD: &str = "terraria/Worlds/earth.wld";
 const FARM: &str = "stardew/Saves/Sun_1";
 
-const PENDING: [&str; 3] = [".pending-stardew", ".pending-terraria", ".pending-invented"];
+const PENDING: [&str; 4] = [
+    ".pending-stardew",
+    ".pending-terraria",
+    ".pending-theotown",
+    ".pending-invented",
+];
 
 const SAVED_AT: u64 = 1_700_000_000_123;
 const NOW: u64 = 1_800_000_000_000;

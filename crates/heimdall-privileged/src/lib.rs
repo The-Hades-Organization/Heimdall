@@ -18,7 +18,8 @@ use heimdall_core::backup::Unadopted;
 pub use heimdall_core::log;
 use heimdall_core::{backup, closing, saves, transfer};
 use heimdall_types::{
-    Backups, Catalog, Game, Parcel, Reply, Request, RestoreFailure, Restored, Snapshot, Survey,
+    Backups, Catalog, Game, Parcel, Reply, Request, RestoreFailure, Restored, Save, Snapshot,
+    Survey,
 };
 use serde::Serialize;
 
@@ -257,6 +258,9 @@ fn read(phone: &Phone) -> Snapshot {
     let ids = backup::unsettled_saves(&phone.saves, &[&phone.store, &phone.old_store]);
     for game in &mut snapshot.games {
         game.interrupted = interrupted.contains(&game.game);
+        // Half of a version may have come in, so the person has to see it.
+        let in_pieces = |save: &mut Save| ids.contains(&save.id);
+        game.saves.extend(game.untouched.extract_if(.., in_pieces));
         let is_here = |id: &&String| game.saves.iter().any(|save| save.id == **id);
         if game.interrupted {
             game.interrupted_saves = ids.iter().filter(is_here).cloned().collect();
@@ -296,7 +300,7 @@ fn catalog(phone: &Phone) -> Result<Catalog, String> {
 /// Two versions mixed by a dead restore would look like a change to be sent.
 fn settled_catalog(phone: &Phone) -> Catalog {
     let mut catalog = transfer::catalog(&phone.saves);
-    for version in &mut catalog.versions {
+    for version in catalog.versions.iter_mut().chain(&mut catalog.untouched) {
         if !backup::is_settled(&phone.saves, &phone.store, &version.save.id) {
             version.fingerprint = None;
         }

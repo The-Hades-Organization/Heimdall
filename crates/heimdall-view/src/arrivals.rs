@@ -1,6 +1,6 @@
 //! Versions that the other phone left here, for the person to decide.
 
-use heimdall_types::{Arrival, Conflict, Obstacle, Verdict};
+use heimdall_types::{Arrival, Comparison, Conflict, Details, Obstacle, Save, Verdict};
 
 pub const USE: &str = "Usar esta versão";
 pub const DROP: &str = "Descartar";
@@ -37,6 +37,9 @@ pub fn explain(arrival: &Arrival) -> &'static str {
             "Este save foi apagado neste celular. Se usar, ele volta."
         }
         _ if arrival.comparison.here.is_none() => "Este save ainda não está neste celular.",
+        Verdict::Ask(Conflict::WentBack) if is_other_region(&arrival.comparison) => {
+            "É outra região com o mesmo nome. Se usar, a daqui vira backup."
+        }
         Verdict::Ask(Conflict::WentBack) => {
             "Ela tem menos progresso que a deste celular. Se usar, a daqui vira backup."
         }
@@ -54,6 +57,14 @@ pub fn explain(arrival: &Arrival) -> &'static str {
         }
         _ => "É mais nova que a deste celular. Se usar, a daqui vira backup.",
     }
+}
+
+fn is_other_region(comparison: &Comparison) -> bool {
+    let region = |save: &Option<Save>| match save.as_ref()?.details.as_ref()? {
+        Details::Region { region, .. } => Some(region.clone()),
+        Details::Farm { .. } | Details::Character { .. } | Details::World { .. } => None,
+    };
+    region(&comparison.here) != region(&comparison.there)
 }
 
 /// Why the answer about one version did not work.

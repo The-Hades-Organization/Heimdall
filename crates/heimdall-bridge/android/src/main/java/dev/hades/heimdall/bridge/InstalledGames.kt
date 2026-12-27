@@ -20,6 +20,7 @@ internal object InstalledGames {
     private val PACKAGES = listOf(
         "stardew" to "com.chucklefish.stardewvalley",
         "terraria" to "com.and.games505.TerrariaPaid",
+        "theotown" to "info.flowersoft.theotown.theotown",
     )
 
     private class Icon(val updatedAt: Long, val url: String)

@@ -22,7 +22,7 @@ pub enum Found<'a> {
 
 impl View {
     pub fn new(catalog: Catalog) -> Self {
-        let versions = catalog.versions.iter();
+        let versions = catalog.versions.iter().chain(&catalog.untouched);
         Self {
             positions: versions
                 .clone()
@@ -39,7 +39,20 @@ impl View {
     }
 
     pub fn version(&self, save_id: &str) -> Option<&Version> {
-        Some(&self.catalog.versions[*self.positions.get(save_id)?])
+        let position = *self.positions.get(save_id)?;
+        let Catalog {
+            versions,
+            untouched,
+            ..
+        } = &self.catalog;
+        let after = position.checked_sub(versions.len());
+        Some(after.map_or_else(|| &versions[position], |after| &untouched[after]))
+    }
+
+    /// It is there, with nothing of the person inside.
+    pub fn is_untouched(&self, save_id: &str) -> bool {
+        let position = self.positions.get(save_id);
+        position.is_some_and(|position| *position >= self.catalog.versions.len())
     }
 
     /// The fingerprint in place, as far as this phone can tell.

@@ -92,7 +92,9 @@ impl Manifest {
             || serde_json::to_vec(&manifest.save)?.len() > MAX_SUMMARY
             || manifest.content_size() > MAX_CONTENT
             || !location.exists_with(manifest.files.iter().map(|file| &file.part))
-            || !are_valid(&location, manifest.files.iter().map(|file| &file.part))
+            || !are_valid(manifest.files.iter().map(|file| &file.part), |part| {
+                location.allows(part)
+            })
         {
             return Err(invalid("manifest"));
         }
@@ -225,7 +227,10 @@ impl Journal {
         let journal: Self = read(folder, name)?;
         let location = Location::parse(&journal.save_id).ok_or_else(|| invalid("save id"))?;
         if journal.version != VERSION
-            || !are_valid(&location, journal.changes.iter().map(|change| &change.part))
+            || !are_valid(journal.parts(), |part| {
+                location.allows(part) || location.is_fallback(part)
+            })
+            || !journal.brings_only_the_save(&location)
             || !journal.makes_only_its_folders()
         {
             return Err(invalid("journal"));
@@ -235,6 +240,11 @@ impl Journal {
 
     pub fn parts(&self) -> impl Iterator<Item = &Part> {
         self.changes.iter().map(|change| &change.part)
+    }
+
+    fn brings_only_the_save(&self, location: &Location) -> bool {
+        let mut coming = self.changes.iter().filter(|change| change.new.is_some());
+        coming.all(|change| location.allows(&change.part))
     }
 
     /// Undoing removes these, so they must be of the files of the save.
@@ -256,7 +266,10 @@ impl Journal {
 }
 
 /// The phone's storage ignores case, so names that differ only by it collide.
-pub fn are_valid<'a>(location: &Location, mut parts: impl Iterator<Item = &'a Part>) -> bool {
+pub fn are_valid<'a>(
+    mut parts: impl Iterator<Item = &'a Part>,
+    is_allowed: impl Fn(&Part) -> bool,
+) -> bool {
     let mut seen = BTreeSet::new();
     // Each with the one spelling that it may have.
     let mut folders = BTreeMap::new();
@@ -277,7 +290,7 @@ pub fn are_valid<'a>(location: &Location, mut parts: impl Iterator<Item = &'a Pa
             }
             part => part.clone(),
         };
-        location.allows(part) && seen.insert(key)
+        is_allowed(part) && seen.insert(key)
     }) && !folders.keys().any(|folder| files.contains(folder))
 }
 
@@ -289,6 +302,9 @@ fn is_readable(details: &Details) -> bool {
         } => gold.unsigned_abs().max(*played_ms) <= MAX_DATE,
         Details::Character { played_ms, .. } => *played_ms <= MAX_DATE,
         Details::World { .. } => true,
+        Details::Region { cities, .. } => cities
+            .values()
+            .all(|city| city.inhabitants.max(city.times_saved).max(city.played) <= MAX_DATE),
     }
 }
 

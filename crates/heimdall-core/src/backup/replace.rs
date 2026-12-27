@@ -433,8 +433,12 @@ fn plan(
         changes.entry(file.part.clone()).or_default().0 = Some(file.digest.clone());
     }
     let involved: BTreeSet<&Part> = before.keys().chain(changes.keys()).collect();
-    if !are_valid(&spot.location, involved.into_iter()) {
+    if !are_valid(involved.into_iter(), |part| spot.location.allows(part)) {
         return Err(Failure::NamesCollide);
+    }
+    for part in spot.fallbacks()? {
+        let old = spot.digest(&part)?;
+        changes.insert(part, (old, None));
     }
     let makes_folder = changes.keys().any(|part| spot.lacks_folder_for(part))
         // Where the mark goes.

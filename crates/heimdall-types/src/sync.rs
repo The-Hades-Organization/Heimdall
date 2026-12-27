@@ -24,6 +24,9 @@ pub struct Catalog {
     pub complete: Vec<Game>,
     /// Games with a folder that is there but could not be read whole.
     pub unread: Vec<Game>,
+    /// Never sent nor shown by themselves, but in the way of a version with the same id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub untouched: Vec<Version>,
 }
 
 /// A save copied out of the game's folder, waiting to be sent.

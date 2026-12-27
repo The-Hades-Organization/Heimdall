@@ -160,6 +160,7 @@ async fn a_folder_that_was_not_read_is_never_told_as_sent() {
             interrupted: false,
             interrupted_saves: Vec::new(),
             saves: Vec::new(),
+            untouched: vec![],
         }],
     };
     session.set_shown(true);
@@ -203,6 +204,7 @@ async fn after_playing_nothing_is_told_as_sent_and_the_list_is_made_again() {
         interrupted: false,
         interrupted_saves: Vec::new(),
         saves: Vec::new(),
+        untouched: vec![],
     };
     session.work.keeps.snapshot.lock().unwrap().games = vec![game];
     session.reload(true);

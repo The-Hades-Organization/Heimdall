@@ -46,6 +46,10 @@ pub fn is_plain_name(name: &str) -> bool {
         && !name.contains(['/', '\0'])
 }
 
+fn is_plain_path(path: &str) -> bool {
+    path.split('/').all(is_plain_name) && path.split('/').count() <= MAX_DEPTH
+}
+
 impl Location {
     pub fn parse(id: &str) -> Option<Self> {
         let game = Game::of_save(id)?;
@@ -155,12 +159,20 @@ impl Location {
             Part::Summary => self.summary().is_some(),
             Part::Map(name) => is_plain_name(name) && self.takes(Role::Map, name),
             Part::Inside(path) => {
-                path.split('/').all(is_plain_name)
-                    && path.split('/').count() <= MAX_DEPTH
+                is_plain_path(path)
                     && self.takes(Role::File, path)
                     && !(self.is_folder() && path.eq_ignore_ascii_case(self.path(&Part::Main)))
             }
         }
+    }
+
+    /// A file that is not of the save, and that goes away when another version comes in.
+    pub fn is_fallback(&self, part: &Part) -> bool {
+        let Part::Inside(path) = part else {
+            return false;
+        };
+        let inside = self.saves.inside.as_ref();
+        is_plain_path(path) && inside.is_some_and(|inside| inside.is_fallback(path.as_bytes()))
     }
 
     fn takes(&self, role: Role, path: &str) -> bool {

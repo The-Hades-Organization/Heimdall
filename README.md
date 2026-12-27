@@ -2,7 +2,7 @@
 
 [Português (Brasil)](README.pt-BR.md) · [Website](https://heimdall-hades.vercel.app)
 
-Android app to sync Terraria and Stardew Valley saves between two Android devices, without root.
+Android app to sync Terraria, Stardew Valley and TheoTown saves between two Android devices, without root.
 
 **Status:** in development, with no release yet. The app shows the saves, restores backups and syncs the saves with another phone. Restoring was checked on one device, with both games. Syncing was only tested with simulated phones.
 
@@ -25,6 +25,7 @@ Android app to sync Terraria and Stardew Valley saves between two Android device
 | Game | Folder in `Android/data` | What to sync | Checked on a device |
 |---|---|---|---|
 | Terraria | `com.and.games505.TerrariaPaid/` | `Players/` (including the map folder of each character) and `Worlds/` | Reading and writing, over ADB |
+| TheoTown | `info.flowersoft.theotown.theotown/` | `files/regions/`, one save per region (without loose cities, settings or plugins) | Only reading, over ADB |
 | Stardew Valley | `com.chucklefish.stardewvalley/files/Saves/` | The folder of each farm | Reading and writing, over ADB |
 
 Supported save versions: Terraria 1.4.0.1 to 1.4.6.2 and Stardew Valley 1.6. Only Terraria 1.4.6.2 and Stardew Valley 1.6.15 were checked with real saves.

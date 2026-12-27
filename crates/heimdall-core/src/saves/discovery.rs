@@ -10,7 +10,7 @@ use heimdall_types::{FolderState, Game, GameSaves, Save, SaveKind, Warning};
 
 use super::folder::{EntryKind, Folder, Metadata};
 use super::location::{self, Location, Part};
-use super::{MAX_TEXT, Summary, character, inside, io_warning, stardew, world};
+use super::{MAX_TEXT, Summary, character, inside, io_warning, region, stardew, world};
 
 const FARM_SUMMARY: &[u8] = b"SaveGameInfo";
 
@@ -31,6 +31,7 @@ pub fn read_games(root: &Path) -> Vec<GameSaves> {
                     interrupted: false,
                     interrupted_saves: Vec::new(),
                     saves: Vec::new(),
+                    untouched: Vec::new(),
                 },
             }
         })
@@ -46,6 +47,7 @@ fn read_game(game: Game, package: &Folder) -> GameSaves {
         saves.extend(found);
     }
     saves.sort_by_cached_key(|s| (s.kind == SaveKind::World, Reverse(s.saved_at), s.id.clone()));
+    let (untouched, saves) = saves.into_iter().partition(Save::is_untouched);
     GameSaves {
         game,
         folder: state,
@@ -53,6 +55,7 @@ fn read_game(game: Game, package: &Folder) -> GameSaves {
         interrupted: false,
         interrupted_saves: Vec::new(),
         saves,
+        untouched,
     }
 }
 
@@ -99,6 +102,7 @@ fn read_save(folder: &Folder, game: Game, saves: &'static Saves, name: &[u8]) ->
         SaveKind::Farm => read_farm(folder, id, name),
         SaveKind::Character => read_character(folder, id, name),
         SaveKind::World => read_world(folder, id, name),
+        SaveKind::Region => read_region(folder, id, game, saves, name),
         SaveKind::Plain => read_plain(folder, id, game, saves, name),
     }
 }
@@ -222,6 +226,63 @@ fn read_plain(
         size,
         details: None,
         warning,
+    })
+}
+
+/// The files as those of any other game, and from inside them what tells how far it went.
+fn read_region(
+    folder: &Folder,
+    id: String,
+    game: Game,
+    saves: &'static Saves,
+    name: &[u8],
+) -> Option<Save> {
+    let mut save = read_plain(folder, id, game, saves, name)?;
+    if save.warning.is_some() {
+        return Some(save);
+    }
+    let location = Location::new(game, saves, str::from_utf8(name).ok()?)?;
+    let summary = folder
+        .subfolder(name)
+        .map_err(io_warning)
+        .and_then(|own| summarize_region(&own, &location))
+        .unwrap_or_else(Summary::from);
+    save.name = name_or(summary.name, name);
+    save.details = summary.details;
+    save.warning = summary.warning;
+    Some(save)
+}
+
+fn summarize_region(own: &Folder, location: &Location) -> Result<Summary, Warning> {
+    let main = location.path(&Part::Main).as_bytes();
+    let map = region::read(&mut own.file(main).map_err(io_warning)?)?;
+    let played = inside::fallbacks(own, location.saves()).map_err(io_warning)?;
+    let is_there = |file: &str| {
+        let metadata = own.metadata(file.as_bytes()).map_err(io_warning)?;
+        Ok(metadata.is_some_and(|metadata| metadata.kind == EntryKind::File))
+    };
+    // The game only makes an older copy of a city that the person has saved.
+    let mut created = map.created;
+    for copy in played.keys() {
+        if let Some(file) = copy.strip_suffix(".backup")
+            && is_there(file)?
+        {
+            created.insert(file.to_owned());
+        }
+    }
+    let open = |file: &str| {
+        own.file(file.as_bytes())
+            .map_err(|error| match error.kind() {
+                // The map and the files do not agree, and nobody knows why.
+                io::ErrorKind::NotFound => Warning::UnknownFormat,
+                _ => io_warning(error),
+            })
+    };
+    let details = region::details(map.id, created, open);
+    Ok(Summary {
+        name: map.name,
+        warning: details.as_ref().err().copied(),
+        details: details.ok(),
     })
 }
 

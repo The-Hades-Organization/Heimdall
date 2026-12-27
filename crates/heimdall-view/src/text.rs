@@ -1,7 +1,9 @@
 //! Dates, numbers and save descriptions, in Portuguese.
 
+use std::collections::BTreeMap;
+
 use heimdall_types::{
-    Backup, Details, Difficulty, Game, Save, SaveKind, Season, Warning, WorldMode,
+    Backup, City, Details, Difficulty, Game, Save, SaveKind, Season, Warning, WorldMode,
 };
 
 /// An instant already converted to the device time zone.
@@ -170,7 +172,33 @@ pub fn kind_label(kind: SaveKind) -> &'static str {
         SaveKind::Farm => "fazenda",
         SaveKind::Character => "personagem",
         SaveKind::World => "mundo",
+        SaveKind::Region => "região",
         SaveKind::Plain => "save",
+    }
+}
+
+/// "2 cidades, 1.204 habitantes".
+fn cities(cities: &BTreeMap<String, City>) -> String {
+    let count = match cities.len() {
+        0 => return "Nenhuma cidade criada".into(),
+        1 => "1 cidade".into(),
+        n => format!("{n} cidades"),
+    };
+    format!("{count}, {}", inhabitants(population(cities)))
+}
+
+fn population(cities: &BTreeMap<String, City>) -> u64 {
+    let each = cities.values().map(|city| city.inhabitants);
+    each.fold(0, u64::saturating_add)
+}
+
+fn inhabitants(count: u64) -> String {
+    match count {
+        1 => "1 habitante".into(),
+        n => format!(
+            "{} habitantes",
+            integer(i64::try_from(n).unwrap_or(i64::MAX))
+        ),
     }
 }
 
@@ -183,7 +211,7 @@ pub fn progress(details: &Details, other: Option<&Details>) -> Option<String> {
         } => {
             let (other_season, other_year) = match other {
                 Some(Details::Farm { season, year, .. }) => (season, year),
-                Some(Details::Character { .. } | Details::World { .. }) | None => (season, year),
+                _ => (season, year),
             };
             Some(if year != other_year {
                 format!("Ano {year}, dia {}", season_day(*day, *season))
@@ -199,6 +227,20 @@ pub fn progress(details: &Details, other: Option<&Details>) -> Option<String> {
         Details::World { times_saved, .. } => {
             Some(format!("Salvo {} vezes", integer((*times_saved).into())))
         }
+        Details::Region { cities: own, .. } => {
+            let text = cities(own);
+            match other {
+                Some(Details::Region { cities: other, .. })
+                    if !own.is_empty() && text == cities(other) =>
+                {
+                    let times = own.values().map(|city| city.times_saved);
+                    let times = times.fold(0, u64::saturating_add);
+                    let times = i64::try_from(times).unwrap_or(i64::MAX);
+                    Some(format!("Cidades salvas {} vezes", integer(times)))
+                }
+                _ => Some(text),
+            }
+        }
     }
 }
 
@@ -208,7 +250,7 @@ pub fn support(save: &Save, saved: Moment, now: Moment) -> String {
         Some(Details::Farm { day, season, .. }) => {
             format!("Dia {}", season_day(day, season))
         }
-        Some(Details::Character { .. } | Details::World { .. }) | None => {
+        Some(Details::Character { .. } | Details::World { .. } | Details::Region { .. }) | None => {
             if save.saved_at == 0 {
                 "Sem data".into()
             } else {
@@ -265,6 +307,25 @@ pub fn facts(save: &Save, saved: Moment, now: Moment) -> Vec<(&'static str, Stri
             .into_iter()
             .chain([("Vezes salvo", integer((*times_saved).into()))])
             .collect(),
+        Some(Details::Region { cities, .. }) => {
+            let first = cities
+                .values()
+                .max_by_key(|city| (city.inhabitants, city.times_saved));
+            let first = first.map(|city| {
+                let text = format!("{}, {}", city.name, inhabitants(city.inhabitants));
+                ("Cidade mais avançada", text)
+            });
+            let count = i64::try_from(cities.len()).unwrap_or(i64::MAX);
+            let people = i64::try_from(population(cities)).unwrap_or(i64::MAX);
+            saved
+                .into_iter()
+                .chain([
+                    ("Cidades criadas", integer(count)),
+                    ("Habitantes", integer(people)),
+                ])
+                .chain(first)
+                .collect()
+        }
         None => saved.into_iter().collect(),
     }
 }
@@ -307,10 +368,12 @@ pub fn description(save: &Save) -> String {
             };
             format!("Mundo do Terraria, {mode}, {width} × {height} blocos")
         }
+        Some(Details::Region { .. }) => with_size("Região do TheoTown".into(), save.size),
         None => match save.kind {
             SaveKind::Farm => with_size("Fazenda do Stardew Valley".into(), save.size),
             SaveKind::Character => "Personagem do Terraria".into(),
             SaveKind::World => "Mundo do Terraria".into(),
+            SaveKind::Region => with_size("Região do TheoTown".into(), save.size),
             SaveKind::Plain => with_size(format!("Save de {}", save.game.name()), save.size),
         },
     }
@@ -321,7 +384,7 @@ fn farm_date(details: Option<&Details>) -> Option<String> {
         Some(Details::Farm {
             season, day, year, ..
         }) => Some(format!("dia {}, ano {year}", season_day(*day, *season))),
-        Some(Details::Character { .. } | Details::World { .. }) | None => None,
+        _ => None,
     }
 }
 
@@ -336,6 +399,7 @@ pub fn backup_progress(save: &Save) -> String {
         Some(Details::World { times_saved, .. }) => {
             format!("Salvo {} vezes", integer((*times_saved).into()))
         }
+        Some(Details::Region { cities: own, .. }) => cities(own),
         Some(Details::Farm { .. }) | None if save.size == 0 => "Sem detalhes".into(),
         Some(Details::Farm { .. }) | None => size(save.size),
     }
@@ -672,6 +736,54 @@ mod tests {
         assert_eq!(facts(&s, NOW, NOW).len(), 1);
         assert_eq!(support(&s, NOW, NOW), NOW.short(NOW));
         assert_eq!(backup_progress(&s), size(s.size));
+    }
+
+    #[test]
+    fn a_region_says_how_many_cities_and_which_is_ahead() {
+        let city = |name: &str, inhabitants| City {
+            name: name.into(),
+            inhabitants,
+            times_saved: 20,
+            played: 180,
+        };
+        let details = |cities: &[City]| Details::Region {
+            region: "x".into(),
+            cities: cities.iter().map(|c| (c.name.clone(), c.clone())).collect(),
+        };
+        let s = Save {
+            game: Game::Theotown,
+            ..save(
+                SaveKind::Region,
+                Some(details(&[city("Porto", 1204), city("Vila", 30)])),
+            )
+        };
+        assert_eq!(description(&s), "Região do TheoTown, 3,4 MB");
+        assert_eq!(
+            facts(&s, NOW, NOW)[1..],
+            [
+                ("Cidades criadas", "2".to_owned()),
+                ("Habitantes", "1.234".to_owned()),
+                ("Cidade mais avançada", "Porto, 1.204 habitantes".to_owned()),
+            ]
+        );
+        assert_eq!(backup_progress(&s), "2 cidades, 1.234 habitantes");
+        let own = s.details.as_ref().unwrap();
+        let shown = |other: &Details| progress(own, Some(other));
+        assert_eq!(
+            shown(&details(&[])).as_deref(),
+            Some("2 cidades, 1.234 habitantes")
+        );
+        assert_eq!(shown(own).as_deref(), Some("Cidades salvas 40 vezes"));
+        let one = details(&[city("Vila", 1)]);
+        assert_eq!(
+            progress(&one, None).as_deref(),
+            Some("1 cidade, 1 habitante")
+        );
+        let none = details(&[]);
+        assert_eq!(
+            progress(&none, None).as_deref(),
+            Some("Nenhuma cidade criada")
+        );
     }
 
     #[test]

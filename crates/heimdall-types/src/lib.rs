@@ -31,6 +31,8 @@ pub enum SaveKind {
     Farm,
     Character,
     World,
+    /// Of TheoTown: a folder of cities on one map.
+    Region,
     /// Of a game whose files Heimdall does not read: there is only a name, a date and a size.
     Plain,
 }
@@ -99,6 +101,22 @@ pub enum Details {
         mode: Option<WorldMode>,
         times_saved: u32,
     },
+    Region {
+        /// Made up by the game with the region, so another one is another region.
+        region: String,
+        /// Those that the person created, by the name of their file.
+        cities: BTreeMap<String, City>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct City {
+    pub name: String,
+    pub inhabitants: u64,
+    pub times_saved: u64,
+    /// Only to compare: nobody knows in what unit the game writes it.
+    pub played: u64,
 }
 
 /// Why the details are missing or cannot be trusted.
@@ -122,14 +140,21 @@ pub struct Save {
     pub kind: SaveKind,
     /// Name given by the player; without one, the file or folder name.
     pub name: String,
-    /// Date of the main file, or of the newest one for [`SaveKind::Plain`], in milliseconds
-    /// since 1970.
+    /// Date of the main file, or of the newest one for [`SaveKind::Region`] and
+    /// [`SaveKind::Plain`], in milliseconds since 1970.
     pub saved_at: u64,
     /// Bytes of everything that belongs to the save (no `.bak` or `_old`).
     pub size: u64,
     /// `None` when there is a `warning`, and always for [`SaveKind::Plain`].
     pub details: Option<Details>,
     pub warning: Option<Warning>,
+}
+
+impl Save {
+    /// Made by the game itself, with nothing of the person inside.
+    pub fn is_untouched(&self) -> bool {
+        matches!(&self.details, Some(Details::Region { cities, .. }) if cities.is_empty())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +182,10 @@ pub struct GameSaves {
     pub interrupted_saves: Vec<String>,
     /// Newest first, with characters before worlds.
     pub saves: Vec<Save>,
+    /// Not for any list. They are only here because a version from elsewhere would replace
+    /// them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub untouched: Vec<Save>,
 }
 
 /// One complete read of the saves on this phone.

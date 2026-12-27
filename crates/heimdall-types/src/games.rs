@@ -14,6 +14,7 @@ use crate::SaveKind;
 pub enum Game {
     Stardew,
     Terraria,
+    Theotown,
     /// No real game: tests use it to go through everything that a new game goes through.
     #[cfg(feature = "invented")]
     Invented,
@@ -89,6 +90,10 @@ pub struct Inside {
     pub include: &'static [&'static str],
     /// Wins over `include`. Neither copied nor deleted.
     pub leave_out: &'static [&'static str],
+    /// Older copies that the game keeps next to the files and may open by itself. Never
+    /// copied, and deleted when another version comes in: they are not of that one, and
+    /// the game would mix the two.
+    pub fallbacks: &'static [&'static str],
     pub role: Role,
 }
 
@@ -153,6 +158,7 @@ const TERRARIA: Description = Description {
             inside: Some(Inside {
                 include: &["*"],
                 leave_out: &["*.bak"],
+                fallbacks: &[],
                 role: Role::Map,
             }),
             label: None,
@@ -168,6 +174,30 @@ const TERRARIA: Description = Description {
             limits: Limits::NONE,
         },
     ],
+};
+
+const THEOTOWN: Description = Description {
+    id: "theotown",
+    name: "TheoTown",
+    package: "info.flowersoft.theotown.theotown",
+    saves: &[Saves {
+        kind: SaveKind::Region,
+        id: "regions",
+        roots: &[&["files", "regions"]],
+        unit: Unit::Folder {
+            names: Names::Any,
+            main: Main::Named("region.json"),
+            summary: None,
+        },
+        inside: Some(Inside {
+            include: &["*.city"],
+            leave_out: &[],
+            fallbacks: &["*.city.backup"],
+            role: Role::File,
+        }),
+        label: None,
+        limits: Limits::MOST,
+    }],
 };
 
 #[cfg(feature = "invented")]
@@ -188,6 +218,7 @@ const INVENTED: Description = Description {
             inside: Some(Inside {
                 include: &["**"],
                 leave_out: &["logs/**", "*.tmp"],
+                fallbacks: &[],
                 role: Role::File,
             }),
             label: Some("name.txt"),
@@ -217,6 +248,7 @@ const INVENTED: Description = Description {
             inside: Some(Inside {
                 include: &["slots/*/*.sav"],
                 leave_out: &[],
+                fallbacks: &[],
                 role: Role::File,
             }),
             label: None,
@@ -227,9 +259,10 @@ const INVENTED: Description = Description {
 
 impl Game {
     /// Display order of the list.
-    pub const ALL: [Self; 2 + cfg!(feature = "invented") as usize] = [
+    pub const ALL: [Self; 3 + cfg!(feature = "invented") as usize] = [
         Self::Stardew,
         Self::Terraria,
+        Self::Theotown,
         #[cfg(feature = "invented")]
         Self::Invented,
     ];
@@ -242,6 +275,7 @@ impl Game {
         match self {
             Self::Stardew => &STARDEW,
             Self::Terraria => &TERRARIA,
+            Self::Theotown => &THEOTOWN,
             #[cfg(feature = "invented")]
             Self::Invented => &INVENTED,
         }
@@ -285,11 +319,31 @@ impl Inside {
         is_in(self.include) && !is_in(self.leave_out)
     }
 
+    pub fn is_fallback(&self, path: &[u8]) -> bool {
+        self.fallbacks.iter().any(|pattern| matches(pattern, path)) && !self.takes(path)
+    }
+
     /// Whether nothing in the folder `path` can count, so that it need not be opened.
     pub fn leaves_out_folder(&self, path: &[u8]) -> bool {
         let folders = self.leave_out.iter().filter_map(|p| p.strip_suffix("/**"));
         folders.into_iter().any(|folder| matches(folder, path))
     }
+}
+
+/// Whether any of the patterns can stand for something inside the folder `path`.
+pub fn reach_into(patterns: &[&str], path: &[u8]) -> bool {
+    let path: Vec<_> = path.split(|byte| *byte == b'/').collect();
+    patterns.iter().any(|pattern| {
+        let pattern: Vec<_> = pattern.split('/').map(str::as_bytes).collect();
+        let (last, folders) = pattern.split_last().expect("split gives at least one");
+        let any = folders.iter().chain([last]).position(|name| *name == b"**");
+        let fixed = any.unwrap_or(folders.len());
+        (any.is_some() || path.len() <= fixed)
+            && path
+                .iter()
+                .zip(&pattern[..fixed])
+                .all(|(name, pattern)| matches_name(pattern, name))
+    })
 }
 
 fn matches(pattern: &str, path: &[u8]) -> bool {
@@ -388,6 +442,25 @@ mod tests {
                 let fits = files <= Limits::MOST.files && bytes <= Limits::MOST.bytes;
                 assert!(is_first || (fits && files > 0 && bytes > 0), "{saves:?}");
             }
+        }
+    }
+
+    #[test]
+    fn only_folders_that_a_pattern_gets_to_are_opened() {
+        for (pattern, folder, is_reached) in [
+            ("*.city", "x", false),
+            ("*.city", "x.city", false),
+            ("**", "a/b", true),
+            ("db/**", "db", true),
+            ("db/**", "db/a/b", true),
+            ("db/**", "other", false),
+            ("slots/*/*.sav", "slots", true),
+            ("slots/*/*.sav", "slots/1", true),
+            ("slots/*/*.sav", "slots/1/x", false),
+            ("a/**/x", "a/b/c", true),
+        ] {
+            let reached = reach_into(&[pattern], folder.as_bytes());
+            assert_eq!(reached, is_reached, "{pattern} into {folder}");
         }
     }
 

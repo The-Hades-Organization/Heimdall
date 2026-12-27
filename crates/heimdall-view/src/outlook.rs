@@ -275,22 +275,33 @@ fn spoken_name(plan: &Plan, save: &Save) -> String {
     }
 }
 
-fn are_different_worlds(comparison: &Comparison) -> bool {
-    let seed = |save: &Option<Save>| match save.as_ref()?.details.as_ref()? {
-        Details::World { seed, .. } => Some(seed.clone()),
-        Details::Farm { .. } | Details::Character { .. } => None,
-    };
-    seed(&comparison.here) != seed(&comparison.there)
+/// Two saves that only share the name of the file.
+fn are_different(comparison: &Comparison) -> Option<&'static str> {
+    let (here, there) = (comparison.here.as_ref()?, comparison.there.as_ref()?);
+    match (here.details.as_ref()?, there.details.as_ref()?) {
+        (Details::World { seed: here, .. }, Details::World { seed: there, .. })
+            if here != there =>
+        {
+            Some("As duas versões são mundos diferentes.")
+        }
+        (Details::Region { region: here, .. }, Details::Region { region: there, .. })
+            if here != there =>
+        {
+            Some("As duas versões são regiões diferentes.")
+        }
+        _ => None,
+    }
 }
 
 /// What sets apart the version of a [`Conflict::WentBack`]. Terraria keeps no play time
 /// of a world, and two worlds with the same file name cannot be put in order.
 fn less_progress(comparison: &Comparison) -> &'static str {
-    if are_different_worlds(comparison) {
-        return "As duas versões são mundos diferentes.";
+    if let Some(text) = are_different(comparison) {
+        return text;
     }
     match any_version(comparison).map(|save| save.kind) {
         Some(SaveKind::World) => "A versão que mudou foi salva menos vezes.",
+        Some(SaveKind::Region) => "Na versão que mudou, alguma cidade voltou atrás ou sumiu.",
         Some(SaveKind::Farm | SaveKind::Character | SaveKind::Plain) | None => {
             "A versão que mudou tem menos tempo jogado."
         }
@@ -1032,7 +1043,7 @@ impl Outlook {
                     Conflict::NoProgress => {
                         format!("O Heimdall não lê o progresso de {game}. ")
                     }
-                    Conflict::WentBack if are_different_worlds(comparison) => {
+                    Conflict::WentBack if are_different(comparison).is_some() => {
                         format!("{} ", less_progress(comparison))
                     }
                     Conflict::WentBack => format!(

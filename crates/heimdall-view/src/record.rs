@@ -299,6 +299,7 @@ mod tests {
                 interrupted: false,
                 interrupted_saves: vec![],
                 saves,
+                untouched: vec![],
             }],
         }
     }

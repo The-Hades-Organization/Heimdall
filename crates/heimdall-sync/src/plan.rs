@@ -10,11 +10,15 @@ use crate::view::View;
 
 /// `synced` is what both had in common the last time, by save.
 ///
-/// A save gone from both phones needs no decision and is left out.
+/// A save gone from both phones needs no decision and is left out, as is one that nobody
+/// touched.
 pub fn compare(here: &View, there: &View, synced: &Records) -> Vec<Comparison> {
     let mine = here.catalog().versions.iter();
     let theirs = there.catalog().versions.iter();
-    let only_theirs = theirs.filter(|version| here.version(&version.save.id).is_none());
+    let only_theirs = theirs.filter(|version| {
+        let save_id = &version.save.id;
+        here.version(save_id).is_none() || here.is_untouched(save_id)
+    });
     mine.chain(only_theirs)
         .map(|Version { save, .. }| {
             let base = synced
@@ -57,6 +61,10 @@ fn decide_between(
     if my_print == their_print {
         return Verdict::Same;
     }
+    if here.is_untouched(&mine.save.id) || there.is_untouched(&mine.save.id) {
+        // Even if there is nothing to lose, the file of the same name was never the same.
+        return Verdict::Ask(Conflict::NeverSynced);
+    }
     let game = mine.save.game;
     let changed = match base {
         Some(base) if base == my_print => Some((theirs, mine)),
@@ -97,7 +105,7 @@ fn doubt(new: &Save, old: &Save) -> Option<Conflict> {
 
 /// A save restored, or made again with the same name, has less progress.
 fn went_back(new: &Details, old: &Details) -> bool {
-    use Details::{Character, Farm, World};
+    use Details::{Character, Farm, Region, World};
     match (new, old) {
         (Farm { played_ms: new, .. }, Farm { played_ms: old, .. })
         | (Character { played_ms: new, .. }, Character { played_ms: old, .. }) => new < old,
@@ -114,6 +122,23 @@ fn went_back(new: &Details, old: &Details) -> bool {
                 ..
             },
         ) => new_seed != old_seed || new < old,
+        (
+            Region {
+                region: new_region,
+                cities: new,
+            },
+            Region {
+                region: old_region,
+                cities: old,
+            },
+        ) => {
+            new_region != old_region
+                || old.iter().any(|(file, old)| {
+                    new.get(file).is_none_or(|new| {
+                        new.times_saved < old.times_saved || new.played < old.played
+                    })
+                })
+        }
         // The id settles the kind, so both are of the same.
         _ => false,
     }
@@ -156,7 +181,7 @@ fn decide_alone(
 
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{Catalog, Game, Warning};
+    use heimdall_types::{Catalog, City, Game, Warning};
 
     use super::*;
     use crate::ledger::Record;
@@ -187,6 +212,7 @@ mod tests {
             versions: print.map(|print| version(ID, print)).into_iter().collect(),
             complete: complete.then_some(Game::Terraria).into_iter().collect(),
             unread: vec![],
+            untouched: vec![],
         })
     }
 
@@ -323,6 +349,7 @@ mod tests {
             versions: vec![version("terraria/Players/bob.plr", "b")],
             complete: vec![],
             unread: vec![],
+            untouched: vec![],
         });
         let plan = compare(&here, &there, &Records::new());
         assert_eq!(plan[0].verdict, Verdict::Blocked(Obstacle::UnreadableThere));
@@ -349,6 +376,7 @@ mod tests {
                 versions: vec![version],
                 complete: vec![Game::Terraria],
                 unread: vec![],
+                untouched: vec![],
             })
         };
         let odd = Some(Warning::UnknownFormat);
@@ -395,6 +423,7 @@ mod tests {
                     versions: vec![version],
                     complete: vec![Game::Terraria],
                     unread: vec![],
+                    untouched: vec![],
                 })
             };
             let (mine, theirs) = (side("a", &old), side("b", &new));
@@ -405,6 +434,99 @@ mod tests {
             let both = Verdict::Ask(Conflict::BothChanged);
             assert_eq!(of(&mine, &theirs, Some("older")), both);
         }
+    }
+
+    #[test]
+    fn a_region_goes_ahead_only_if_no_city_went_back() {
+        let id = "theotown/regions/default";
+        let region = |print: &str, region: &str, cities: &[(&str, u64, u64)]| {
+            let mut version = version(id, print);
+            let cities = cities.iter().map(|(file, times_saved, played)| {
+                let city = City {
+                    name: "City".into(),
+                    inhabitants: 1,
+                    times_saved: *times_saved,
+                    played: *played,
+                };
+                ((*file).to_owned(), city)
+            });
+            version.save.details = Some(Details::Region {
+                region: region.into(),
+                cities: cities.collect(),
+            });
+            version
+        };
+        let side = |version: Option<Version>| {
+            let (untouched, versions) = version
+                .into_iter()
+                .partition(|version| version.save.is_untouched());
+            View::new(Catalog {
+                versions,
+                untouched,
+                complete: vec![Game::Theotown],
+                unread: vec![],
+            })
+        };
+        let of = |mine: Option<Version>, theirs: Option<Version>, base: Option<&str>| {
+            let record = base.map(|base| Record {
+                fingerprint: base.into(),
+                round: 1,
+            });
+            let base = record.map(|record| (id.to_owned(), record));
+            let found = compare(&side(mine), &side(theirs), &base.into_iter().collect());
+            assert!(found.len() < 2, "{found:?}");
+            found.first().map(|comparison| comparison.verdict)
+        };
+        use {Conflict as C, Direction as D, Verdict as V};
+        let old = || Some(region("old", "a", &[("1", 5, 50), ("2", 3, 30)]));
+        let ahead = [
+            region("new", "a", &[("1", 6, 60), ("2", 3, 30)]),
+            region("new", "a", &[("1", 5, 50), ("2", 3, 30), ("3", 1, 1)]),
+        ];
+        for new in ahead {
+            assert_eq!(
+                of(Some(new.clone()), old(), Some("old")),
+                Some(V::Go(D::Send))
+            );
+            assert_eq!(
+                of(old(), Some(new.clone()), Some("old")),
+                Some(V::Go(D::Receive))
+            );
+            assert_eq!(of(Some(new), old(), None), Some(V::Ask(C::NeverSynced)));
+        }
+        for back in [
+            region("new", "a", &[("1", 4, 60), ("2", 3, 30)]),
+            region("new", "a", &[("1", 6, 49), ("2", 3, 30)]),
+            region("new", "a", &[("1", 9, 90)]),
+            region("new", "b", &[("1", 6, 60), ("2", 3, 30)]),
+        ] {
+            assert_eq!(
+                of(Some(back.clone()), old(), Some("old")),
+                Some(V::Ask(C::WentBack))
+            );
+            assert_eq!(
+                of(old(), Some(back), Some("old")),
+                Some(V::Ask(C::WentBack))
+            );
+        }
+
+        // Nobody touched the one of the other phone, or did not after a sync.
+        let untouched = |print: &str| Some(region(print, "b", &[]));
+        for base in [None, Some("old"), Some("wild")] {
+            assert_eq!(
+                of(old(), untouched("wild"), base),
+                Some(V::Ask(C::NeverSynced))
+            );
+            assert_eq!(
+                of(untouched("wild"), old(), base),
+                Some(V::Ask(C::NeverSynced))
+            );
+        }
+        // Never a question by themselves.
+        assert_eq!(of(untouched("wild"), untouched("other"), None), None);
+        assert_eq!(of(untouched("wild"), None, None), None);
+        assert_eq!(of(None, untouched("wild"), None), None);
+        assert_eq!(of(old(), None, None), Some(V::Go(D::Send)));
     }
 
     #[test]
@@ -423,6 +545,7 @@ mod tests {
                     .collect(),
                 complete: vec![Game::Invented],
                 unread: vec![],
+                untouched: vec![],
             })
         };
         let of = |here, there, base: Option<&str>| {
