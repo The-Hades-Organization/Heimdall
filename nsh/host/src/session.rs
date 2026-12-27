@@ -12,7 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use heimdall_engine::{Engine, Event, Host};
 use heimdall_types::{Choice, Colors, LinkState, Peer, Plan, Report, Snapshot, Status, Verdict};
-use heimdall_view::outlook::{CopyStep, Copying, Decision, Outlook, Phase, Queue, peer_name};
+use heimdall_view::outlook::{
+    COPY_CONTINUES, CopyStep, Copying, Decision, Outlook, Phase, Queue, WAIT_FOR_COPY, peer_name,
+};
 use heimdall_view::panel::Failure;
 use heimdall_view::text;
 use tokio::runtime::Handle;
@@ -20,10 +22,11 @@ use tokio::sync::{broadcast, watch};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::Reading;
+use crate::screens::{ScreenWork, Screens};
 
 /// Longer than the limits of the engine (120 s for the program, plus connecting), so its own
 /// message arrives first.
-const ANSWER: Duration = Duration::from_secs(150);
+pub(crate) const ANSWER: Duration = Duration::from_secs(150);
 /// A comparison reads the saves of both phones.
 const COMPARISON: Duration = Duration::from_secs(300);
 const TOOK_TOO_LONG: &str = "A resposta demorou demais.";
@@ -42,7 +45,7 @@ const ECHO: Duration = Duration::from_secs(2);
 const UNSEEN_RESULT_MS: u64 = 60_000;
 
 /// What the session asks of the engine.
-pub trait Work: Send + Sync + 'static {
+pub trait Work: ScreenWork {
     fn status(&self) -> impl Future<Output = Result<Status, String>> + Send;
     fn read_saves(&self) -> impl Future<Output = Result<Snapshot, String>> + Send;
     fn peer(&self) -> impl Future<Output = Result<Option<Peer>, String>> + Send;
@@ -106,7 +109,8 @@ pub enum Note {
     Spoken(&'static str),
 }
 
-struct State {
+pub(crate) struct State {
+    pub(crate) screens: Screens,
     status: Option<Status>,
     snapshot: Option<Snapshot>,
     failure: Option<Failure>,
@@ -115,9 +119,9 @@ struct State {
     /// Only the latest read changes the screen.
     request: u32,
 
-    peer: Option<Peer>,
+    pub(crate) peer: Option<Peer>,
     is_peer_known: bool,
-    peer_failure: Option<String>,
+    pub(crate) peer_failure: Option<String>,
     phase: Phase,
     decisions: BTreeMap<String, Decision>,
     copying: Copying,
@@ -130,7 +134,7 @@ struct State {
     /// The last comparison answered, for the answers that still hold in the next one.
     answered: Option<(Plan, BTreeMap<String, Decision>)>,
 
-    is_shown: bool,
+    pub(crate) is_shown: bool,
     has_left: bool,
     /// When a copy ended with nobody looking, by the clock that also counts a phone asleep.
     unseen_result: Option<u64>,
@@ -139,6 +143,7 @@ struct State {
 impl State {
     fn new() -> Self {
         Self {
+            screens: Screens::default(),
             status: None,
             snapshot: None,
             failure: None,
@@ -180,6 +185,7 @@ impl State {
             is_unpaired: self.is_peer_known && self.peer.is_none(),
             peer_failure: self.peer_failure.clone(),
             is_busy: self.is_busy,
+            screens: self.screens.clone(),
         }
     }
 
@@ -188,21 +194,21 @@ impl State {
     }
 
     fn can_compare(&self) -> bool {
-        self.peer.is_some() && !self.is_copying()
+        self.peer.is_some() && !self.is_copying() && !self.screens.holds_link
     }
 
-    fn next_attempt(&mut self) -> u32 {
+    pub(crate) fn next_attempt(&mut self) -> u32 {
         self.attempt = self.attempt.wrapping_add(1);
         self.attempt
     }
 
-    fn know_peer(&mut self, peer: Option<Peer>) {
+    pub(crate) fn know_peer(&mut self, peer: Option<Peer>) {
         self.peer_failure = None;
         self.peer = peer;
         self.is_peer_known = true;
     }
 
-    fn forget_plan(&mut self, phase: Phase) {
+    pub(crate) fn forget_plan(&mut self, phase: Phase) {
         let decisions = std::mem::take(&mut self.decisions);
         self.copying = Copying::default();
         if let Phase::Planned(plan) = std::mem::replace(&mut self.phase, phase)
@@ -213,7 +219,7 @@ impl State {
     }
 
     /// Without the saves of this phone there is nothing to compare.
-    fn give_up_comparison(&mut self) {
+    pub(crate) fn give_up_comparison(&mut self) {
         if self.phase == Phase::Searching {
             self.phase = Phase::Resting;
         }
@@ -268,7 +274,7 @@ fn still_valid(
     decisions
 }
 
-fn wall_clock() -> u64 {
+pub(crate) fn wall_clock() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| since.as_millis() as u64)
 }
@@ -280,7 +286,7 @@ fn is_recent(ended: u64, now: u64) -> bool {
 }
 
 /// Never for a sync: it may still be copying.
-async fn within<T>(
+pub(crate) async fn within<T>(
     limit: Duration,
     answer: impl Future<Output = Result<T, String>>,
 ) -> Result<T, String> {
@@ -290,8 +296,8 @@ async fn within<T>(
 
 /// One per process. A screen that comes later finds what is going on.
 pub struct Session<W> {
-    work: W,
-    runtime: Handle,
+    pub(crate) work: W,
+    pub(crate) runtime: Handle,
     state: Mutex<State>,
     shown: watch::Sender<Reading>,
     notes: broadcast::Sender<Note>,
@@ -321,7 +327,7 @@ impl<W: Work> Session<W> {
     }
 
     /// The only way to the state, so the screen never misses a change.
-    fn change<R>(&self, change: impl FnOnce(&mut State) -> R) -> R {
+    pub(crate) fn change<R>(&self, change: impl FnOnce(&mut State) -> R) -> R {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let result = change(&mut state);
         let reading = state.reading();
@@ -338,16 +344,38 @@ impl<W: Work> Session<W> {
         self.notes.send(note).ok();
     }
 
-    fn notify(&self, text: impl Into<String>) {
+    pub(crate) fn notify(&self, text: impl Into<String>) {
         self.tell(Note::Notice(text.into()));
     }
 
-    fn after(self: &Arc<Self>, wait: Duration, then: impl FnOnce(&Arc<Self>) + Send + 'static) {
+    pub(crate) fn after(
+        self: &Arc<Self>,
+        wait: Duration,
+        then: impl FnOnce(&Arc<Self>) + Send + 'static,
+    ) {
         let session = self.clone();
         self.runtime.spawn(async move {
             sleep(wait).await;
             then(&session);
         });
+    }
+
+    /// Whether something that needs the connection, or the saves, has to wait.
+    pub(crate) fn is_blocked_by_copy(&self) -> bool {
+        let is_copying = self.change(|state| state.is_copying());
+        if is_copying {
+            self.notify(WAIT_FOR_COPY);
+        }
+        is_copying
+    }
+
+    /// Whether going back may close the app. Tells why not.
+    pub fn may_leave(&self) -> bool {
+        let is_copying = self.change(|state| state.is_copying());
+        if is_copying {
+            self.notify(COPY_CONTINUES);
+        }
+        !is_copying
     }
 
     // Reading and comparing.
@@ -397,6 +425,9 @@ impl<W: Work> Session<W> {
         else {
             return;
         };
+        if self.change(|state| state.screens.setup.is_root && !is_ready) {
+            self.leave_pairing();
+        }
         if is_ready {
             let snapshot = within(ANSWER, self.work.read_saves()).await;
             let is_latest = self.change(|state| {
@@ -425,6 +456,10 @@ impl<W: Work> Session<W> {
             }
             is_read
         });
+        if is_read {
+            // What is here may have changed.
+            self.load_arrivals();
+        }
         if is_read && by_user {
             self.tell(Note::Spoken("Lista atualizada"));
         }
@@ -692,8 +727,7 @@ impl<W: Work> Session<W> {
     pub fn on_event(self: &Arc<Self>, event: Event) {
         match event {
             Event::Link(state) => self.on_link_state(state),
-            // They have no screen here yet.
-            Event::Arrival => {}
+            Event::Arrival => self.load_arrivals(),
             Event::Shortcut => {
                 let session = self.clone();
                 self.runtime.spawn(async move {
@@ -756,8 +790,11 @@ impl<W: Work> Session<W> {
 
 /// Returns whether the saves can be read.
 fn receive_status(state: &mut State, status: Result<Status, String>) -> bool {
+    state.screens.status_answered();
     match status {
         Ok(status) => {
+            let before = state.status.as_ref();
+            state.screens.receive_status(before, &status);
             if matches!(state.failure, Some(Failure::Status(_))) {
                 state.failure = None;
             }

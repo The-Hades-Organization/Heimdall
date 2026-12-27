@@ -4,6 +4,8 @@ use heimdall_types::{Save, Snapshot, Status};
 use heimdall_view::outlook::{Outlook, any_version};
 use heimdall_view::panel::{self, Failure, Panel};
 
+use crate::screens::Screens;
+
 /// All that is known of this phone and of the other one.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Reading {
@@ -18,6 +20,7 @@ pub struct Reading {
     pub peer_failure: Option<String>,
     /// The person waits for the saves to be read again.
     pub is_busy: bool,
+    pub screens: Screens,
 }
 
 impl Reading {
