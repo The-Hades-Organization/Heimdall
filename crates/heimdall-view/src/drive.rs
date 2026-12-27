@@ -17,7 +17,11 @@ pub const SIGN_IN: &str = "Entrar com o Google";
 pub const SIGN_OUT: &str = "Sair da conta";
 pub const SIGN_OUT_NOTE: &str = "Sair vale só para este celular. As cópias continuam no Drive.";
 pub const SEND: &str = "Enviar agora";
+pub const SENDING: &str = "Enviando";
 pub const SENT: &str = "Já está no Drive";
+pub const NOTHING_TO_SEND: &str = "Nenhum save encontrado neste celular.";
+/// After [`not_all_sent`].
+pub const NOT_READ: &str = "Atualize a lista de saves e envie de novo.";
 pub const BRING: &str = "Trazer";
 pub const LIST: &str = "No Drive";
 pub const EMPTY: &str = "Nenhum save no Drive ainda.";
@@ -25,14 +29,6 @@ pub const RETRY: &str = "Tentar de novo";
 /// The question itself is on the main screen, as with any version that arrives.
 pub const BROUGHT: &str = "Versão recebida. Escolha se quer usar.";
 pub const SAME: &str = "Este celular já tem essa versão.";
-
-/// `None` until it is known how many there are.
-pub fn sending(progress: Option<(usize, usize)>) -> String {
-    match progress {
-        Some((done, all)) if all > 0 => format!("Enviando {} de {all}", (done + 1).min(all)),
-        _ => "Enviando".into(),
-    }
-}
 
 /// Which phone sent it, and when.
 pub fn support(version: &CloudVersion, sent: Moment, now: Moment) -> String {
@@ -173,13 +169,6 @@ mod tests {
         assert!(can_bring(&version));
         version.standing = Standing::Same;
         assert!(!can_bring(&version));
-    }
-
-    #[test]
-    fn sending_counts_the_save_under_way() {
-        assert_eq!(sending(None), "Enviando");
-        assert_eq!(sending(Some((0, 3))), "Enviando 1 de 3");
-        assert_eq!(sending(Some((3, 3))), "Enviando 3 de 3");
     }
 
     #[test]

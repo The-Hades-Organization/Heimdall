@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use heimdall_cloud::AccountState;
 use heimdall_engine::{Engine, Host};
-use heimdall_types::{Arrival, CloudList, CloudSent, CloudState, DriveTrouble, Snapshot};
-use heimdall_view::drive::{BROUGHT, not_all_sent};
+use heimdall_types::{Arrival, CloudList, CloudSent, CloudState, DriveTrouble};
+use heimdall_view::drive::{BROUGHT, NOT_READ, NOTHING_TO_SEND, not_all_sent};
 
 use crate::google::GoogleAccount;
 use crate::session::{BROKE, Note, Session, Work, caught};
@@ -23,11 +23,8 @@ pub trait DriveWork: Send + Sync + 'static {
     fn drive_sign_in(&self) -> impl Future<Output = Answer<()>> + Send;
     fn drive_sign_out(&self) -> impl Future<Output = Answer<()>> + Send;
     fn drive_list(&self) -> impl Future<Output = Result<CloudList, String>> + Send;
-    /// Only this save, or every one.
-    fn drive_send(
-        &self,
-        save_id: Option<String>,
-    ) -> impl Future<Output = Result<CloudSent, String>> + Send;
+    /// Every save. One that fails does not stop the others.
+    fn drive_send(&self) -> impl Future<Output = Result<CloudSent, String>> + Send;
     /// Leaves it with the arrivals.
     fn drive_fetch(&self, id: String) -> impl Future<Output = Result<Arrival, String>> + Send;
 }
@@ -75,8 +72,8 @@ impl<H: Host> DriveWork for WithDrive<H> {
         self.engine.cloud_list().await
     }
 
-    async fn drive_send(&self, save_id: Option<String>) -> Result<CloudSent, String> {
-        self.engine.cloud_send(save_id).await
+    async fn drive_send(&self) -> Result<CloudSent, String> {
+        self.engine.cloud_send(None).await
     }
 
     async fn drive_fetch(&self, id: String) -> Result<Arrival, String> {
@@ -101,8 +98,6 @@ pub struct Drive {
     /// `None` until Android says it.
     pub state: Option<CloudState>,
     pub task: Option<Task>,
-    /// How many saves were sent, and of how many.
-    pub progress: Option<(usize, usize)>,
     /// `None` until the first list.
     pub list: Option<CloudList>,
     /// Everything was sent since the screen opened.
@@ -142,7 +137,6 @@ impl<W: Work> Session<W> {
             if begins {
                 drive.task = Some(task.clone());
                 drive.trouble = None;
-                drive.progress = None;
             }
             begins
         });
@@ -158,7 +152,6 @@ impl<W: Work> Session<W> {
             session.change(|state| {
                 let drive = &mut state.screens.drive;
                 drive.task = None;
-                drive.progress = None;
                 drive.trouble = done.err().map(|trouble| (task, trouble));
             });
         });
@@ -206,22 +199,23 @@ impl<W: Work> Session<W> {
         Ok(())
     }
 
-    /// One save at a time, so that the person sees it move.
-    async fn send_drive(self: &Arc<Self>) -> Answer<()> {
-        let ids = self.change(|state| state.snapshot().map(save_ids).unwrap_or_default());
-        if ids.is_empty() {
-            let sent = self.work.drive_send(None).await;
-            return check(&[self.understand(sent).await?]);
+    async fn send_drive(&self) -> Answer<()> {
+        let sent = self.work.drive_send().await;
+        let sent = self.understand(sent).await?;
+        if let Some(first) = sent.failures.first() {
+            let reason = not_all_sent(sent.failures.len(), &first.reason);
+            return self.understand(Err(reason)).await;
         }
-        let mut answers = Vec::new();
-        for (done, id) in ids.iter().enumerate() {
-            let progress = Some((done, ids.len()));
-            self.change(|state| state.screens.drive.progress = progress);
-            let sent = self.work.drive_send(Some(id.clone())).await;
-            // What stops one stops the rest: the account, the network or the connection.
-            answers.push(self.understand(sent).await?);
+        if sent.sent.is_empty() && sent.already.is_empty() {
+            return Err(DriveTrouble::Told(NOTHING_TO_SEND.into()));
         }
-        check(&answers)
+        // The engine only tells of what it could read now.
+        let is_there = |id: &String| sent.sent.contains(id) || sent.already.contains(id);
+        let on_screen = self.change(|state| state.save_ids());
+        match on_screen.iter().filter(|id| !is_there(id)).count() {
+            0 => Ok(()),
+            missing => Err(DriveTrouble::Told(not_all_sent(missing, NOT_READ))),
+        }
     }
 
     /// The reason may be that only the person can go on, which has a way out of its own.
@@ -252,21 +246,5 @@ impl<W: Work> Session<W> {
         let list = self.understand(list).await?;
         self.change(|state| state.screens.drive.list = Some(list));
         Ok(())
-    }
-}
-
-fn save_ids(snapshot: &Snapshot) -> Vec<String> {
-    let saves = snapshot.games.iter().flat_map(|game| &game.saves);
-    saves.map(|save| save.id.clone()).collect()
-}
-
-fn check(answers: &[CloudSent]) -> Answer<()> {
-    let failures: Vec<_> = answers.iter().flat_map(|sent| &sent.failures).collect();
-    match failures.first() {
-        None => Ok(()),
-        Some(first) => Err(DriveTrouble::Told(not_all_sent(
-            failures.len(),
-            &first.reason,
-        ))),
     }
 }

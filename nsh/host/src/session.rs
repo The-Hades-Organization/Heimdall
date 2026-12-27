@@ -216,8 +216,10 @@ impl State {
         }
     }
 
-    pub(crate) fn snapshot(&self) -> Option<&Snapshot> {
-        self.snapshot.as_ref()
+    pub(crate) fn save_ids(&self) -> Vec<String> {
+        let games = self.snapshot.iter().flat_map(|snapshot| &snapshot.games);
+        let saves = games.flat_map(|game| &game.saves);
+        saves.map(|save| save.id.clone()).collect()
     }
 
     fn is_copying(&self) -> bool {

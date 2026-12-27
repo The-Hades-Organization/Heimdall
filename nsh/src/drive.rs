@@ -4,8 +4,8 @@
 use heimdall_host::{Drive, Task};
 use heimdall_types::{CloudState, CloudVersion, Game};
 use heimdall_view::drive::{
-    self as view_of, BRING, EMPTY, FACTS, INTRO, LIST, RETRY, SEND, SENT, SIGN_IN, SIGN_OUT,
-    SIGN_OUT_NOTE, TITLE,
+    self as view_of, BRING, EMPTY, FACTS, INTRO, LIST, RETRY, SEND, SENDING, SENT, SIGN_IN,
+    SIGN_OUT, SIGN_OUT_NOTE, TITLE,
 };
 use heimdall_view::icons::Icon;
 use heimdall_view::panel::Tone;
@@ -159,7 +159,6 @@ fn signed_in(ui: Ui) -> impl IntoElement {
     let theme = ui.theme;
     let quiet = theme.color(|p| p.on_surface_variant);
     let task = of(ui, |drive| drive.task.clone());
-    let progress = of(ui, |drive| drive.progress);
     let is_sent = of(ui, |drive| drive.is_sent && drive.task.is_none());
     let groups = of(ui, |drive| {
         let list = drive.list.as_ref()?;
@@ -175,11 +174,7 @@ fn signed_in(ui: Ui) -> impl IntoElement {
             theme,
             move || {
                 let is_sending = task.with(|task| *task == Some(Task::Send));
-                let label = if is_sending {
-                    view_of::sending(progress.get())
-                } else {
-                    SEND.into()
-                };
+                let label = if is_sending { SENDING } else { SEND };
                 let mut face = Face::new(Look::Filled(Tone::Action), Icon::Upload, label);
                 face.busy = is_sending;
                 face.disabled = task.with(Option::is_some);

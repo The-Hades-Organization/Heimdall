@@ -32,19 +32,17 @@ impl DriveWork for FakeWork {
         Ok(CloudList::default())
     }
 
-    async fn drive_send(&self, save_id: Option<String>) -> Result<CloudSent, String> {
-        let id = save_id.unwrap_or_else(|| "all".into());
-        self.drive.calls.lock().unwrap().push(id.clone());
-        let mut sent = CloudSent::default();
-        if self.drive.failing.lock().unwrap().contains(&id) {
-            sent.failures.push(CloudFailure {
-                save_id: id,
-                reason: "Motivo.".into(),
-            });
-        } else {
-            sent.sent.push(id);
-        }
-        Ok(sent)
+    async fn drive_send(&self) -> Result<CloudSent, String> {
+        let failing = self.drive.failing.lock().unwrap().clone();
+        let failure = |save_id| CloudFailure {
+            save_id,
+            reason: "Motivo.".into(),
+        };
+        Ok(CloudSent {
+            sent: vec!["other".into()],
+            already: Vec::new(),
+            failures: failing.into_iter().map(failure).collect(),
+        })
     }
 
     async fn drive_fetch(&self, _id: String) -> Result<Arrival, String> {
@@ -94,8 +92,7 @@ async fn a_save_that_did_not_go_is_never_told_as_sent() {
     let drive = rest(&session).await;
     assert!(drive.is_sent && drive.trouble.is_none());
 
-    let last = session.work.drive.calls.lock().unwrap().last().cloned();
-    session.work.drive.failing.lock().unwrap().extend(last);
+    session.work.drive.failing.lock().unwrap().push("a".into());
     session.run_drive(Task::Send);
     let drive = rest(&session).await;
     assert!(!drive.is_sent);

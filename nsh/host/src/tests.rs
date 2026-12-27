@@ -190,7 +190,6 @@ pub struct FakeDrive {
     pub state: Mutex<Option<heimdall_types::CloudState>>,
     pub sign_in: Mutex<Option<heimdall_types::DriveTrouble>>,
     pub failing: Mutex<Vec<String>>,
-    pub calls: Mutex<Vec<String>>,
 }
 
 /// An engine that does what the test says.
