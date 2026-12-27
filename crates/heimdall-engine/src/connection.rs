@@ -40,6 +40,8 @@ pub struct Connection<H: Host> {
     plan: Mutex<Option<Plan>>,
     /// Changes when the person leaves the pairing.
     given_up: watch::Sender<u32>,
+    /// One restore at a time, up to the look at what it left.
+    restoring: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl<H: Host> Default for Connection<H> {
@@ -51,6 +53,7 @@ impl<H: Host> Default for Connection<H> {
             copies: Copies::default(),
             plan: Mutex::default(),
             given_up: watch::Sender::default(),
+            restoring: Arc::default(),
         }
     }
 }
@@ -264,6 +267,12 @@ impl<H: Host> Engine<H> {
         result
     }
 
+    /// To be held until after [`Self::after_restoring`], which would otherwise speak of the
+    /// next restore too.
+    pub(crate) async fn restore_turn(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.connection.restoring.clone().lock_owned().await
+    }
+
     /// For the restored version not to pass for one that came after the one it replaces.
     /// If that cannot be written, or this phone cannot even connect, what is known is
     /// forgotten. Without one of the two, nothing is restored.
@@ -276,13 +285,24 @@ impl<H: Host> Engine<H> {
             return Ok(());
         };
         eprintln!("history: {message}");
-        heimdall_sync::forget_past(&self.host.private_folder()?.join(LINK_FOLDER))
+        let private = self.host.private_folder()?.join(LINK_FOLDER);
+        let forgotten = heimdall_sync::forget_past(&private);
+        if forgotten.is_err() {
+            // Nothing will be restored.
+            heimdall_sync::restore_ended(&private);
+        }
+        forgotten
     }
 
     pub(crate) async fn after_restoring(self: &Arc<Self>) {
         let noted = match self.link().await {
             Ok(link) => link.after_replacing().await,
-            Err(message) => Err(message),
+            Err(message) => {
+                if let Ok(private) = self.host.private_folder() {
+                    heimdall_sync::restore_ended(&private.join(LINK_FOLDER));
+                }
+                Err(message)
+            }
         };
         if let Err(message) = noted {
             eprintln!("history: {message}");

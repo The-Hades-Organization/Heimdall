@@ -282,6 +282,8 @@ impl<W: Work> Session<W> {
                     // A save that changed on the way may have gone as it was before.
                     drive.is_sent = sent.is_ok() && !drive.is_old;
                 });
+                // What it said of the last automatic one may no longer hold.
+                self.know_auto().await.ok();
                 // Some may be there even so.
                 let listed = self.list_drive().await;
                 sent.and(listed)?;

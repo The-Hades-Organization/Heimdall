@@ -69,6 +69,7 @@ impl<H: Host> Engine<H> {
         let engine = self.clone();
         let request = Request::Restore { backup_id: id };
         let work = async move {
+            let turn = engine.restore_turn().await;
             if let Err(reason) = engine.before_restoring().await {
                 eprintln!("history: {reason}");
                 return Err(Failure::NotStarted(format!("{NOT_NOTED} {reason}")));
@@ -84,7 +85,10 @@ impl<H: Host> Engine<H> {
                 let engine = engine.clone();
                 let runtime = engine.host.runtime();
                 // The person does not wait for it.
-                runtime.spawn(async move { engine.after_restoring().await });
+                runtime.spawn(async move {
+                    engine.after_restoring().await;
+                    drop(turn);
+                });
             }
             answer
         };

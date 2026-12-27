@@ -317,3 +317,15 @@ async fn sending_by_itself_is_off_until_the_person_turns_it_on() {
     session.run_drive(Task::Auto(false));
     assert_eq!(is_on(rest(&session).await), Some(false));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_send_by_hand_looks_again_at_the_automatic_one() {
+    let session = session([]);
+    *session.work.drive.state.lock().unwrap() = Some(CloudState::SignedIn);
+    session.work.drive.auto.lock().unwrap().failure = Some("why".into());
+    session.open_drive();
+    assert!(rest(&session).await.auto.unwrap().failure.is_some());
+    session.work.drive.auto.lock().unwrap().failure = None;
+    session.run_drive(Task::Send);
+    assert_eq!(rest(&session).await.auto.unwrap().failure, None);
+}

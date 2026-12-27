@@ -2,13 +2,15 @@
 //! them: which version each save came after. They wait among the arrivals, and go into
 //! place the same way.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 
 use heimdall_cloud::{File, Histories, History, MAX_CONTENT, Package, Relation};
-use heimdall_types::{Arrival, Catalog, Conflict, Copied, Direction, Peer, Verdict, Version};
+use heimdall_types::{
+    Arrival, Catalog, Conflict, Copied, Direction, Game, Peer, Survey, Verdict, Version,
+};
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
@@ -16,7 +18,7 @@ use crate::inner::{Inner, Install, lock};
 use crate::ledger::{Record, Records, next_round};
 use crate::parcel::{Incoming, Stored, in_background};
 use crate::store::{Store, id_of};
-use crate::view::{Found, View};
+use crate::view::{Found, View, game_of};
 use crate::wire::clean_name;
 use crate::{MAX_KEPT, Phone, Result, messages, plan};
 
@@ -40,11 +42,28 @@ struct Fetched {
 /// Those in use, by folder.
 static OPEN: Mutex<BTreeMap<PathBuf, Weak<Mutex<Past>>>> = Mutex::new(BTreeMap::new());
 
+/// Folders of the phones where a save is being replaced by a backup.
+static RESTORING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// The end of what [`forget_past`] or [`crate::Link::before_replacing`] began, for whoever
+/// has no [`crate::Link`] to tell it to.
+pub fn restore_ended(private: &Path) {
+    let past = lock(&OPEN).get(private).and_then(Weak::upgrade);
+    match past {
+        Some(past) => lock(&past).stop_doubting(private),
+        None => {
+            lock(&RESTORING).remove(private);
+        }
+    }
+}
+
 /// Forgets what every save came after. For whoever is about to replace one and cannot write
 /// that down, not even open the connection: less is known then, and the person is asked
 /// more. `private` is the folder of [`crate::Folders`]. An error is ready for the person.
 pub fn forget_past(private: &Path) -> Result<()> {
     let store = Store::at(private.to_owned());
+    // Before anything is forgotten, so that no look in between counts as a certain one.
+    lock(&RESTORING).insert(private.to_owned());
     let open = lock(&OPEN);
     let past = open.get(private).and_then(Weak::upgrade);
     let forgotten = match past {
@@ -62,6 +81,8 @@ pub struct Past {
     histories: Histories,
     changes: u64,
     changed: HashMap<String, u64>,
+    /// A reading from before this says nothing: a save was being replaced.
+    since: u64,
 }
 
 impl Past {
@@ -71,6 +92,7 @@ impl Past {
             histories: store.read_or_default(HISTORY)?,
             changes: 0,
             changed: HashMap::new(),
+            since: 0,
         })
     }
 
@@ -87,7 +109,19 @@ impl Past {
         Ok(past)
     }
 
-    fn observe(&mut self, store: &Store, catalog: &Catalog, mark: u64) -> Result<()> {
+    /// `open` are the games that are open.
+    fn observe(
+        &mut self,
+        store: &Store,
+        catalog: &Catalog,
+        open: &[Game],
+        mark: u64,
+    ) -> Result<()> {
+        if mark < self.since {
+            return Ok(());
+        }
+        // What is seen now may be replaced in a moment, also when nothing was known of it.
+        let is_restoring = lock(&RESTORING).contains(store.folder());
         let view = View::new(catalog.clone());
         let known = self.histories.keys().cloned();
         let listed = catalog.versions.iter();
@@ -98,10 +132,18 @@ impl Past {
                 && self.changed.get(save_id).is_none_or(|at| *at <= mark)
         });
         self.change(store, &save_ids, |save_id, history| {
-            match view.look_up(save_id) {
-                Found::Exactly(now) => history.observe(Some(now)),
-                Found::Nothing => history.observe(None),
-                Found::Unknown => {}
+            let now = match view.look_up(save_id) {
+                Found::Exactly(now) => Some(now),
+                Found::Nothing => None,
+                Found::Unknown => return,
+            };
+            if game_of(save_id).is_some_and(|game| open.contains(&game)) {
+                history.observe_open(now);
+            } else {
+                history.observe(now);
+            }
+            if is_restoring {
+                history.doubt();
             }
         })
     }
@@ -109,9 +151,17 @@ impl Past {
     /// What is in place may be replaced now by something that came after nothing. If that
     /// cannot be written, everything known is forgotten, which says less and never lies.
     fn doubt(&mut self, store: &Store) -> Result<()> {
+        lock(&RESTORING).insert(store.folder().to_owned());
         let save_ids: Vec<_> = self.histories.keys().cloned().collect();
         let noted = self.change(store, &save_ids, |_, history| history.doubt());
         noted.or_else(|message| self.forget(store).map_err(|_| message))
+    }
+
+    /// Whatever was being replaced surely no longer is.
+    fn stop_doubting(&mut self, private: &Path) {
+        lock(&RESTORING).remove(private);
+        self.changes += 1;
+        self.since = self.changes;
     }
 
     fn forget(&mut self, store: &Store) -> io::Result<()> {
@@ -189,9 +239,9 @@ impl Lineage {
     }
 
     /// Unlike for a connection, an error matters: whoever sends would say too little.
-    pub fn observe(&self, catalog: &Catalog, mark: u64) -> Result<Histories> {
+    pub fn observe(&self, survey: &Survey, mark: u64) -> Result<Histories> {
         let mut past = lock(&self.past);
-        past.observe(&self.store, catalog, mark)?;
+        past.observe(&self.store, &survey.catalog, &survey.busy, mark)?;
         Ok(past.histories.clone())
     }
 }
@@ -207,7 +257,7 @@ impl<P: Phone> Inner<P> {
     /// Writes down which versions are in place. What changed after `mark` was already
     /// newer than this reading.
     pub fn observe(&self, catalog: &Catalog, mark: u64) {
-        let observed = lock(&self.past).observe(&self.store, catalog, mark);
+        let observed = lock(&self.past).observe(&self.store, catalog, &[], mark);
         if let Err(message) = observed {
             // The next reading finds the same, or asks more.
             eprintln!("history: {message}");
@@ -232,8 +282,10 @@ impl<P: Phone> Inner<P> {
 
     pub async fn trust(&self) -> Result<()> {
         // What is in place now, first.
-        let view = View::new(self.catalog().await?);
+        let catalog = self.catalog().await;
         let mut past = lock(&self.past);
+        past.stop_doubting(self.store.folder());
+        let view = View::new(catalog?);
         let mut save_ids: Vec<_> = past.histories.keys().cloned().collect();
         // What could not be read may be the one that was replaced.
         save_ids.retain(|save_id| view.look_up(save_id) != Found::Unknown);

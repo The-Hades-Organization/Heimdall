@@ -80,6 +80,25 @@ fn state(private: &Path) -> State {
     state.unwrap_or_default()
 }
 
+/// The person sent what is in `went` by hand, and `is_all` says that nothing failed.
+pub fn went_by_hand(private: &Path, went: &[String], is_all: bool) {
+    let mut state = state(private);
+    let Some(failure) = &state.failure else {
+        return;
+    };
+    let is_of_a_save = failure.starts_with(NOT_COPIED);
+    state.not_taken.retain(|save_id, _| !went.contains(save_id));
+    let is_solved = if is_of_a_save {
+        state.not_taken.values().all(|not| not.times < TOLD_AFTER)
+    } else {
+        is_all && !went.is_empty()
+    };
+    if is_solved {
+        state.failure = None;
+    }
+    keep(private, &state);
+}
+
 /// Whoever turns it on later starts over, with everything that is not there yet.
 pub fn forget(private: &Path) {
     let folder = private.join(FOLDER);
@@ -178,7 +197,7 @@ impl Work {
         let (survey, histories) = loop {
             let mark = self.lineage.mark();
             let survey = saves.survey().await?;
-            let histories = self.lineage.observe(&survey.catalog, mark)?;
+            let histories = self.lineage.observe(&survey, mark)?;
             // Drive says which are there: it may be another account now.
             let may_settle = queue.look(now(), &survey, |_, _| true);
             queue.save(&folder)?;
@@ -508,6 +527,24 @@ mod tests {
         assert_eq!(fake.takes.get(), 0);
     }
 
+    /// What a long session goes through is never sent, and does not hold the cleanup.
+    #[tokio::test(start_paused = true)]
+    async fn looks_with_the_game_open_leave_no_gap() {
+        let fake = Fake::new("session");
+        for closed in [10, 20, 30, 40, 50] {
+            fake.is_open.set(true);
+            for content in [closed - 2, closed - 1] {
+                fake.play(&content.to_string());
+                assert_eq!(fake.run().await, Done::default());
+            }
+            fake.is_open.set(false);
+            assert_eq!(play_and_run(&fake, &closed.to_string()).await.sent, 1);
+        }
+        let versions = fake.listing().await.versions;
+        let prints: Vec<_> = versions.iter().map(|v| v.fingerprint.as_str()).collect();
+        assert_eq!(prints, ["30", "40", "50"]);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_failure_waits_longer_and_is_told_until_one_goes() {
         let fake = Fake::new("failure");
@@ -560,6 +597,12 @@ mod tests {
         }
         let told = failure(&fake.root).unwrap();
         assert!(told.starts_with(NOT_COPIED) && told.ends_with("Falta espaço."));
+
+        // By hand, it went; another one did not.
+        went_by_hand(&fake.root, &["other".into()], false);
+        assert_eq!(failure(&fake.root), Some(told));
+        went_by_hand(&fake.root, &[WORLD.into()], false);
+        assert_eq!(failure(&fake.root), None);
 
         // Another version counts from the start.
         refuse(Refusal::Unexplained("changing".into()));

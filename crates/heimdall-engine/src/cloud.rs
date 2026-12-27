@@ -182,6 +182,9 @@ impl<H: Host> Engine<H> {
         if !told.sent.is_empty() {
             clean(self.mailbox().await?, &shelf, &told.sent).await;
         }
+        let went = [&told.sent[..], &told.already].concat();
+        let is_all = told.failures.is_empty() && told.unread.is_empty();
+        auto::went_by_hand(&self.host.private_folder()?, &went, is_all);
         Ok(told)
     }
 
