@@ -16,6 +16,10 @@ on:
         description: The prototype, beside Heimdall on the same phone
         type: boolean
         default: false
+      fast:
+        description: Without optimizing across libraries, for a first look
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -31,6 +35,7 @@ env:
   GRADLE_SHA256: 971fcd7150ca4ba04852c0b2ca0d2d0ab9468e14b03473eab19528809914c76b
   CARGO_INCREMENTAL: 0
   NDK: 29.0.14206865
+  FAST: ${{ inputs.fast || inputs.prototype || contains(github.event.head_commit.message, '[prototype]') }}
   PROTOTYPE: ${{ inputs.prototype || contains(github.event.head_commit.message, '[prototype]') }}
   # Of the certificate of 1.5.0. Android refuses an update signed with another one.
   CERTIFICATE: 6977b1449acaed8f8fc2925326fd8d47bb05a30ce3957c5d52b6bb1154ba2ffd
@@ -58,14 +63,13 @@ jobs:
           if [ "$PROTOTYPE" = true ]; then
             nsh/prototype.sh
             id=$id.nsh
-            {
-              echo "FEATURES=--features heimdall-core/prototype"
-              # Fast build: only for a first look.
-              for profile in RUNNER RELEASE; do
-                echo "CARGO_PROFILE_${profile}_LTO=off"
-                echo "CARGO_PROFILE_${profile}_CODEGEN_UNITS=16"
-              done
-            } >> "$GITHUB_ENV"
+            echo "FEATURES=--features heimdall-core/prototype" >> "$GITHUB_ENV"
+          fi
+          if [ "$FAST" = true ]; then
+            for profile in RUNNER RELEASE; do
+              echo "CARGO_PROFILE_${profile}_LTO=off"
+              echo "CARGO_PROFILE_${profile}_CODEGEN_UNITS=16"
+            done >> "$GITHUB_ENV"
           fi
           test "$(jq -r .id nsh/nsh.json)" = "$id"
           {
@@ -209,6 +213,7 @@ jobs:
           # Kotlin finds the commands by their names.
           unzip -p out/heimdall.apk 'classes*.dex' > "$RUNNER_TEMP/dex"
           grep -aqF awaitPairingCode "$RUNNER_TEMP/dex"
+          grep -aqF driveSignIn "$RUNNER_TEMP/dex"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
