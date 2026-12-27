@@ -2,11 +2,11 @@
 //! failure.
 
 use heimdall_types::{Game, RestoreFailure, Save};
+use heimdall_view::text::close_label;
 use leptos::html;
 use leptos::prelude::*;
 
 use crate::app::{App, hold_focus};
-use crate::closing::close_label;
 use crate::icons::{Icon, draw};
 
 /// The same words in the notice and in the dialog it opens.

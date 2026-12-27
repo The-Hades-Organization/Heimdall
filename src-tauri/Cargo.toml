@@ -11,22 +11,11 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 heimdall-types.workspace = true
-heimdall-adb.workspace = true
-heimdall-core.workspace = true
-heimdall-sync.workspace = true
+heimdall-engine.workspace = true
 heimdall-bridge = { path = "../crates/heimdall-bridge" }
-heimdall-privileged = { path = "../crates/heimdall-privileged" }
 serde.workspace = true
-serde_json.workspace = true
 tauri = "2.13"
-tokio = { version = "1.55", features = ["macros", "rt", "sync", "time"] }
-
-# The version that Tauri uses.
-[target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
-
-[dev-dependencies]
-tokio = { version = "1.55", features = ["macros", "rt", "test-util"] }
+tokio = { version = "1.55", features = ["rt"] }
 
 [build-dependencies]
 tauri-build = "2.8"

@@ -8,6 +8,7 @@ use leptos::task::spawn_local;
 use crate::app::{App, Layer, hold_focus};
 use crate::bridge;
 use crate::icons::{Icon, draw};
+use crate::text::close_label;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Closing {
@@ -29,10 +30,6 @@ impl Closing {
             Self::Failed(reason) => (format!("O {name} não fechou"), reason.clone()),
         }
     }
-}
-
-pub fn close_label(game: Game) -> String {
-    format!("Fechar o {}", game.name())
 }
 
 impl App {

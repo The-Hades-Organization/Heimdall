@@ -1,6 +1,8 @@
 //! Modal sheets: a save's details, with the comparison if there is one, and the help texts.
 
 use heimdall_types::{Comparison, SETUP_STEPS, Save};
+use heimdall_view::backups::find_save;
+use heimdall_view::compare::file_note;
 use leptos::html;
 use leptos::prelude::*;
 
@@ -10,7 +12,7 @@ use crate::compare::{Decisions, FailureNote, Sides, UndoButton};
 use crate::icons::{Icon, draw};
 use crate::outlook::{Body, Decision, Story};
 use crate::shortcuts::ShortcutsSheet;
-use crate::{backups, clock, compare, outlook, panel, text};
+use crate::{clock, outlook, panel, text};
 
 #[component]
 pub fn Sheets() -> impl IntoView {
@@ -67,9 +69,7 @@ fn Details(id: String) -> impl IntoView {
     });
     let save = Memo::new(move |_| {
         app.snapshot
-            .with(|snapshot| {
-                id.with_value(|id| backups::find_save(snapshot.as_ref()?, id).cloned())
-            })
+            .with(|snapshot| id.with_value(|id| find_save(snapshot.as_ref()?, id).cloned()))
             // A save that only the other phone has.
             .or_else(|| compared.with(|c| outlook::any_version(&c.as_ref()?.comparison).cloned()))
     });
@@ -139,8 +139,7 @@ fn Details(id: String) -> impl IntoView {
                 .flat_map(|g| g.saves.clone())
                 .collect()
         });
-        app.outlook
-            .with(|o| compare::file_note(o.as_ref(), &save, &own))
+        app.outlook.with(|o| file_note(o.as_ref(), &save, &own))
     };
     let body = move || {
         let save = save.get()?;

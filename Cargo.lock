@@ -1894,15 +1894,10 @@ dependencies = [
 name = "heimdall-app"
 version = "1.5.0"
 dependencies = [
- "heimdall-adb",
  "heimdall-bridge",
- "heimdall-core",
- "heimdall-privileged",
- "heimdall-sync",
+ "heimdall-engine",
  "heimdall-types",
- "jni",
  "serde",
- "serde_json",
  "tauri",
  "tauri-build",
  "tokio",
@@ -1932,10 +1927,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "heimdall-engine"
+version = "1.5.0"
+dependencies = [
+ "heimdall-adb",
+ "heimdall-core",
+ "heimdall-privileged",
+ "heimdall-sync",
+ "heimdall-types",
+ "jni",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "heimdall-frontend"
 version = "1.5.0"
 dependencies = [
  "heimdall-types",
+ "heimdall-view",
  "js-sys",
  "leptos",
  "serde",
@@ -1977,6 +1988,14 @@ version = "1.5.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "heimdall-view"
+version = "1.5.0"
+dependencies = [
+ "heimdall-types",
+ "serde",
 ]
 
 [[package]]

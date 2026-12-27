@@ -1,0 +1,231 @@
+//! What an interface can ask of the connection with the other phone, and its life on the
+//! screen.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use heimdall_core::transfer::{AHEAD, INBOX, OUTBOX};
+use heimdall_sync::{Folders, Link};
+use heimdall_types::{Arrival, Choice, Copied, Invitation, LinkState, Peer, Plan, Report};
+use serde::Deserialize;
+use tokio::sync::{OnceCell, watch};
+
+use crate::copies::Copies;
+use crate::phone::AndroidPhone;
+use crate::presence::{self, Presence, Reception};
+use crate::sentences::Queue;
+use crate::{Engine, Host, background, shortcuts};
+
+type Result<T> = std::result::Result<T, String>;
+
+/// In the private folder.
+pub const LINK_FOLDER: &str = "link";
+pub const READY_FOLDER: &str = "ready";
+
+pub struct Connection<H: Host> {
+    /// Opened on first use, so that a failure can be tried again.
+    link: OnceCell<Link<AndroidPhone<H>>>,
+    presence: Presence,
+    state: watch::Sender<LinkState>,
+    copies: Copies,
+    /// The last comparison, to say what a sync copies when no one is on the screen.
+    plan: Mutex<Option<Plan>>,
+}
+
+impl<H: Host> Default for Connection<H> {
+    fn default() -> Self {
+        Self {
+            link: OnceCell::new(),
+            presence: Presence::default(),
+            state: watch::Sender::default(),
+            copies: Copies::default(),
+            plan: Mutex::default(),
+        }
+    }
+}
+
+impl<H: Host> Connection<H> {
+    /// For whoever changes the state or wants to follow it.
+    pub fn state(&self) -> &watch::Sender<LinkState> {
+        &self.state
+    }
+
+    pub fn copies(&self) -> &Copies {
+        &self.copies
+    }
+
+    pub fn presence(&self) -> &Presence {
+        &self.presence
+    }
+
+    fn keep_plan(&self, plan: Plan) {
+        *self.plan.lock().unwrap_or_else(PoisonError::into_inner) = Some(plan);
+    }
+
+    /// Empty for a plan that is no longer the last one, which the connection refuses.
+    fn queue(&self, plan_id: &str, choices: &[Choice]) -> Queue {
+        let plan = self.plan.lock().unwrap_or_else(PoisonError::into_inner);
+        plan.as_ref()
+            .filter(|plan| plan.id == plan_id)
+            .map_or_else(Queue::default, |plan| Queue::new(plan, choices))
+    }
+}
+
+async fn open<H: Host>(engine: &Arc<Engine<H>>) -> Result<Link<AndroidPhone<H>>> {
+    let private = engine.host.private_folder()?;
+    engine.host.call::<()>("createBoxes", ()).await?;
+    // Of a run cut short: the app on the screen ended it.
+    heimdall_sync::clear(Path::new(AHEAD));
+    let folders = Folders {
+        ready: private.join(READY_FOLDER),
+        arrived: private.join("arrived"),
+        private: private.join(LINK_FOLDER),
+        outbox: PathBuf::from(OUTBOX),
+        inbox: PathBuf::from(INBOX),
+    };
+    Link::open(AndroidPhone::new(engine.clone()).await?, folders)
+}
+
+struct OnTheNetwork<'a, H: Host>(&'a Arc<Engine<H>>);
+
+impl<H: Host> Reception for OnTheNetwork<'_, H> {
+    async fn open(&self) -> Result<()> {
+        self.0.link().await?.resume().await
+    }
+
+    async fn close(&self) {
+        if let Some(link) = self.0.connection.link.get() {
+            // A copy under way ends by itself, with no one waiting for it.
+            drop(link.pause().await);
+        }
+        if let Err(error) = self.0.host.call::<()>("stopNetwork", ()).await {
+            eprintln!("link: stop: {error:?}");
+        }
+    }
+}
+
+/// Listens for the other phone as the app enters and leaves the screen.
+pub async fn follow_the_screen<H: Host>(engine: Arc<Engine<H>>) {
+    presence::follow(&engine.connection.presence, OnTheNetwork(&engine)).await;
+}
+
+#[derive(Deserialize)]
+struct Scanned {
+    text: Option<String>,
+}
+
+impl<H: Host> Engine<H> {
+    async fn link(self: &Arc<Self>) -> Result<&Link<AndroidPhone<H>>> {
+        self.connection.link.get_or_try_init(|| open(self)).await
+    }
+
+    /// From Android 17 on, the person has to allow it. Asked only when they want to
+    /// reach the other phone, never on opening the app.
+    ///
+    /// Unless `may_ask`, it only checks. Asking takes the app off the screen for a
+    /// moment, and coming back compares again, so that comparison must not ask.
+    async fn allow_local_network(&self, may_ask: bool) -> Result<()> {
+        let payload = serde_json::json!({ "ask": may_ask });
+        self.host.call("allowLocalNetwork", payload).await
+    }
+
+    /// The last state emitted, for an interface that was not there to hear it.
+    pub fn link_state(&self) -> LinkState {
+        self.connection.state.borrow().clone()
+    }
+
+    pub async fn peer(self: &Arc<Self>) -> Result<Option<Peer>> {
+        Ok(self.link().await?.peer())
+    }
+
+    pub async fn invite(self: &Arc<Self>) -> Result<Invitation> {
+        let _cover = self.connection.presence.cover();
+        self.allow_local_network(true).await?;
+        self.link().await?.invite().await
+    }
+
+    pub async fn wait_for_peer(self: &Arc<Self>) -> Result<Peer> {
+        let peer = self.link().await?.wait_for_peer().await?;
+        // Only a paired phone is announced, and this one already was on the screen.
+        self.connection.presence.paired();
+        Ok(peer)
+    }
+
+    /// `None` when the person closed the camera without reading a code.
+    pub async fn scan_invitation(self: &Arc<Self>) -> Result<Option<Peer>> {
+        let _cover = self.connection.presence.cover();
+        self.allow_local_network(true).await?;
+        let scanned: Scanned = self.host.call("scan", ()).await?;
+        match scanned.text {
+            Some(text) => self.link().await?.accept(&text).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub async fn cancel_link(self: &Arc<Self>) -> Result<()> {
+        self.link().await?.cancel();
+        Ok(())
+    }
+
+    pub async fn forget_peer(self: &Arc<Self>) -> Result<()> {
+        self.link().await?.forget()?;
+        // They were for that phone.
+        background::forget(&self.host.private_folder()?, Path::new(AHEAD));
+        Ok(())
+    }
+
+    pub async fn compare(self: &Arc<Self>, may_ask: bool) -> Result<Plan> {
+        let _cover = self.connection.presence.cover();
+        self.allow_local_network(may_ask).await?;
+        let plan = self.link().await?.compare().await?;
+        self.connection.keep_plan(plan.clone());
+        Ok(plan)
+    }
+
+    pub async fn sync(self: &Arc<Self>, plan_id: String, choices: Vec<Choice>) -> Result<Report> {
+        let queue = self.connection.queue(&plan_id, &choices);
+        if queue.is_empty() {
+            return self.link().await?.sync(&plan_id, &choices).await;
+        }
+        let lead = self
+            .connection
+            .copies
+            .lead(queue, self.connection.presence.cover());
+        shortcuts::ask_for_notifications(self);
+        let result = match self.link().await {
+            Ok(link) => {
+                let open_here = &self.open_here;
+                // What was noted before belongs to a copy that the other phone asked for.
+                open_here.take();
+                let result = link.sync(&plan_id, &choices).await;
+                result.map(|report| Report {
+                    open_here: open_here.take(),
+                    ..report
+                })
+            }
+            Err(reason) => Err(reason),
+        };
+        lead.finish(&result);
+        result
+    }
+
+    /// What the other phone left here while its app was closed.
+    pub async fn arrivals(self: &Arc<Self>) -> Result<Vec<Arrival>> {
+        self.link().await?.arrivals().await
+    }
+
+    pub async fn use_arrival(self: &Arc<Self>, arrival: Arrival) -> Result<Copied> {
+        // Leaving the screen does not stop the app from listening halfway.
+        let _cover = self.connection.presence.cover();
+        self.link().await?.use_arrival(&arrival).await
+    }
+
+    pub async fn drop_arrival(
+        self: &Arc<Self>,
+        save_id: String,
+        fingerprint: String,
+    ) -> Result<()> {
+        let link = self.link().await?;
+        link.drop_arrival(&save_id, &fingerprint)
+    }
+}

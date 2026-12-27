@@ -1,6 +1,6 @@
 //! What the tile, the widget and the notifications say when the interface may not be
 //! running: the copy under way and its result, in the same words as the panel, which are
-//! in `frontend/src/outlook.rs`.
+//! in `heimdall-view/src/outlook.rs`.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 

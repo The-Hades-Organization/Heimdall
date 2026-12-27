@@ -24,24 +24,25 @@ macro_rules! kotlin {
 const PLUGIN: &str = kotlin!("BridgePlugin.kt");
 const SHARED_FOLDERS: &str = kotlin!("PrivilegedSide.kt");
 const WORKFLOW: &str = include_str!("../../../.github/workflows/apk.yml");
-const ADB: &str = include_str!("../../../src-tauri/src/android.rs");
-const APP: &str = include_str!("../../../src-tauri/src/lib.rs");
-const PHONE: &str = include_str!("../../../src-tauri/src/phone.rs");
-const CONNECTION: &str = include_str!("../../../src-tauri/src/connection.rs");
-const SHORTCUTS: &str = include_str!("../../../src-tauri/src/shortcuts.rs");
+const ADB: &str = include_str!("../../heimdall-engine/src/android.rs");
+const APP: &str = include_str!("../../heimdall-engine/src/commands.rs");
+const ENGINE: &str = include_str!("../../heimdall-engine/src/lib.rs");
+const PHONE: &str = include_str!("../../heimdall-engine/src/phone.rs");
+const CONNECTION: &str = include_str!("../../heimdall-engine/src/connection.rs");
+const SHORTCUTS: &str = include_str!("../../heimdall-engine/src/shortcuts.rs");
 const CAPABILITY: &str = include_str!("../../../src-tauri/capabilities/main.json");
 const APP_CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
 const BACKUP: &str = include_str!("../../heimdall-core/src/backup.rs");
 const TRANSFER: &str = include_str!("../../heimdall-core/src/transfer.rs");
 const JOB: &str = kotlin!("Background.kt");
-const WORK_AHEAD: &str = include_str!("../../../src-tauri/src/background.rs");
+const WORK_AHEAD: &str = include_str!("../../heimdall-engine/src/background.rs");
 const APP_PACKAGE: &str = include_str!("../../../src-tauri/Cargo.toml");
 const SCAN: &str = kotlin!("ScanActivity.kt");
 const GLANCE: &str = kotlin!("Glance.kt");
 const WIDGETS: &str = kotlin!("Widgets.kt");
 const SCENE: &str = kotlin!("Scene.kt");
-const OUTLOOK: &str = include_str!("../../../frontend/src/outlook.rs");
-const SENTENCES: &str = include_str!("../../../src-tauri/src/sentences.rs");
+const OUTLOOK: &str = include_str!("../../heimdall-view/src/outlook.rs");
+const SENTENCES: &str = include_str!("../../heimdall-engine/src/sentences.rs");
 const GAMES: &str = kotlin!("InstalledGames.kt");
 const COLORS: &str = kotlin!("SystemColors.kt");
 
@@ -83,6 +84,8 @@ fn every_command_exists_in_the_plugin() {
     for command in commands.iter().chain(&others) {
         let signature = format!("@Command\n    fun {command}(invoke: Invoke)");
         assert!(PLUGIN.contains(&signature), "missing {command}");
+        let listed = format!("`{command}`");
+        assert!(ENGINE.contains(&listed), "not in the contract: {command}");
     }
     let app = [APP, PHONE, CONNECTION, SHORTCUTS, ADB].concat();
     for command in others {

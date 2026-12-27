@@ -1,19 +1,16 @@
 //! The tile, the widget and the notifications: what they say and what they ask for.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use heimdall_bridge::Bridge;
 use heimdall_types::{CopyGlance, Glance, GlanceList, Outcome, Shortcuts, WidgetKind};
 use serde::Deserialize;
 use serde_json::json;
-use tauri::{AppHandle, Manager, State, Wry};
 use tokio::time::timeout;
 
-use crate::connection::Connection;
 use crate::copies::{self, Outside};
-use crate::sentences;
+use crate::{Engine, Event, Host, sentences};
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -59,43 +56,42 @@ impl LastList {
     }
 }
 
-struct Android(AppHandle);
+struct Android<H: Host>(Arc<Engine<H>>);
 
-impl Android {
+impl<H: Host> Android<H> {
     async fn call(&self, command: &str, payload: serde_json::Value) {
-        let bridge = self.0.state::<Bridge<Wry>>();
-        if let Err(error) = bridge.call::<()>(command, payload).await {
+        if let Err(error) = self.0.host.call::<()>(command, payload).await {
             eprintln!("shortcuts: {command}: {error:?}");
         }
     }
 }
 
-impl Outside for Android {
+impl<H: Host> Outside for Android<H> {
     async fn show(&self, copy: CopyGlance, reached: Vec<String>) {
-        let (shown, kept) = self.0.state::<LastList>().during_copy(&reached);
+        let (shown, kept) = self.0.last_list.during_copy(&reached);
         let payload = json!({ "copy": copy, "shown": shown, "kept": kept, "reached": reached });
         self.call("showCopy", payload).await;
     }
 
     async fn end(&self, result: Option<Glance>, outcomes: Vec<Outcome>) {
-        let list = self.0.state::<LastList>().settle(&outcomes);
+        let list = self.0.last_list.settle(&outcomes);
         let result = result.map(|result| result.with_list(list));
         self.call("endCopy", json!({ "glance": result })).await;
     }
 }
 
-pub async fn follow_the_copies(app: AppHandle) {
-    let connection = app.state::<Connection>();
-    copies::follow(connection.copies(), Android(app.clone())).await;
+pub async fn follow_the_copies<H: Host>(engine: Arc<Engine<H>>) {
+    copies::follow(engine.connection.copies(), Android(engine.clone())).await;
 }
 
 /// Asked beside the copy, which waits for no answer. The prompt takes the app off the
 /// screen, and that is not leaving it.
-pub fn ask_for_notifications(app: &AppHandle) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _cover = app.state::<Connection>().presence().cover();
-        let android = Android(app.clone());
+pub fn ask_for_notifications<H: Host>(engine: &Arc<Engine<H>>) {
+    let runtime = engine.host.runtime();
+    let engine = engine.clone();
+    runtime.spawn(async move {
+        let _cover = engine.connection.presence().cover();
+        let android = Android(engine.clone());
         let asked = android.call("allowNotifications", json!({}));
         if timeout(PROMPT_LIMIT, asked).await.is_err() {
             eprintln!("shortcuts: no answer about the notifications");
@@ -103,31 +99,9 @@ pub fn ask_for_notifications(app: &AppHandle) {
     });
 }
 
-#[tauri::command]
-pub async fn show_glance(bridge: State<'_, Bridge<Wry>>, glance: Glance) -> Result<()> {
-    let payload = json!({ "glance": glance });
-    Ok(bridge.call("showGlance", payload).await?)
-}
-
-#[tauri::command]
-pub fn keep_list(last: State<'_, LastList>, list: GlanceList) {
-    last.keep(list);
-}
-
-#[tauri::command]
-pub async fn shortcuts(bridge: State<'_, Bridge<Wry>>) -> Result<Shortcuts> {
-    Ok(bridge.call("shortcuts", ()).await?)
-}
-
 #[derive(Deserialize)]
 struct Tile {
     added: bool,
-}
-
-#[tauri::command]
-pub async fn add_tile(bridge: State<'_, Bridge<Wry>>) -> Result<bool> {
-    let tile: Tile = bridge.call("addTile", ()).await?;
-    Ok(tile.added)
 }
 
 #[derive(Deserialize)]
@@ -135,46 +109,59 @@ struct Widget {
     asked: bool,
 }
 
-#[tauri::command]
-pub async fn add_widget(bridge: State<'_, Bridge<Wry>>, kind: WidgetKind) -> Result<bool> {
-    let widget: Widget = bridge.call("addWidget", json!({ "kind": kind })).await?;
-    Ok(widget.asked)
-}
-
 #[derive(Deserialize)]
 struct Shortcut {
     pressed: bool,
 }
 
-async fn take_from_android(app: &AppHandle) -> Result<bool> {
-    let shortcut: Shortcut = app.state::<Bridge<Wry>>().call("takeShortcut", ()).await?;
-    Ok(shortcut.pressed)
-}
-
-#[tauri::command]
-pub async fn take_shortcut(app: AppHandle, press: State<'_, Press>) -> Result<bool> {
-    if press.0.swap(false, Ordering::SeqCst) {
-        return Ok(true);
+impl<H: Host> Engine<H> {
+    pub async fn show_glance(&self, glance: Glance) -> Result<()> {
+        let payload = json!({ "glance": glance });
+        self.host.call("showGlance", payload).await
     }
-    take_from_android(&app).await
+
+    pub fn keep_list(&self, list: GlanceList) {
+        self.last_list.keep(list);
+    }
+
+    pub async fn shortcuts(&self) -> Result<Shortcuts> {
+        self.host.call("shortcuts", ()).await
+    }
+
+    pub async fn add_tile(&self) -> Result<bool> {
+        let tile: Tile = self.host.call("addTile", ()).await?;
+        Ok(tile.added)
+    }
+
+    pub async fn add_widget(&self, kind: WidgetKind) -> Result<bool> {
+        let widget: Widget = self.host.call("addWidget", json!({ "kind": kind })).await?;
+        Ok(widget.asked)
+    }
+
+    async fn take_from_android(&self) -> Result<bool> {
+        let shortcut: Shortcut = self.host.call("takeShortcut", ()).await?;
+        Ok(shortcut.pressed)
+    }
+
+    pub async fn take_shortcut(&self) -> Result<bool> {
+        if self.press.0.swap(false, Ordering::SeqCst) {
+            return Ok(true);
+        }
+        self.take_from_android().await
+    }
 }
 
 /// The press always brings the app back to the screen, so this is when to look for it.
-#[cfg(mobile)]
-pub fn on_resumed(app: &AppHandle) {
-    use heimdall_types::SHORTCUT_EVENT;
-    use tauri::Emitter;
-
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        match take_from_android(&app).await {
+pub fn on_resumed<H: Host>(engine: &Arc<Engine<H>>) {
+    let runtime = engine.host.runtime();
+    let engine = engine.clone();
+    runtime.spawn(async move {
+        match engine.take_from_android().await {
             Ok(false) => {}
             Ok(true) => {
                 // Kept for an interface that is not listening yet.
-                app.state::<Press>().0.store(true, Ordering::SeqCst);
-                if let Err(error) = app.emit(SHORTCUT_EVENT, ()) {
-                    eprintln!("shortcuts: the interface missed a press: {error}");
-                }
+                engine.press.0.store(true, Ordering::SeqCst);
+                engine.host.tell(Event::Shortcut);
             }
             Err(error) => eprintln!("shortcuts: {error}"),
         }

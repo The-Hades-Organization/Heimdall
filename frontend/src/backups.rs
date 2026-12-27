@@ -1,8 +1,7 @@
 //! Backups screen: the copies kept on this phone, by game and by day.
 
-mod groups;
-
-use heimdall_types::{FolderState, Save, Snapshot, Status};
+use heimdall_types::Status;
+use heimdall_view::backups::{Day, GameGroup, Row, current, groups, newest_of};
 use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -16,35 +15,7 @@ use crate::panel::{self, Failure, PanelAction};
 use crate::problem::{Problem, ProblemCard, warning_badge};
 use crate::restore::{Errand, Request};
 use crate::storage::GameList;
-use crate::text::{self, Current};
-use groups::{Day, GameGroup, Row, groups, newest_of};
-
-pub fn find_save<'a>(snapshot: &'a Snapshot, id: &str) -> Option<&'a Save> {
-    snapshot
-        .games
-        .iter()
-        .flat_map(|game| &game.saves)
-        .find(|save| save.id == id)
-}
-
-/// Whether there is a version on the phone for the restore to replace.
-fn current(save: &Save, snapshot: Option<&Snapshot>, up_to_date: bool) -> Current {
-    let Some(snapshot) = snapshot else {
-        return Current::Unknown;
-    };
-    if find_save(snapshot, &save.id).is_some() {
-        return Current::Present;
-    }
-    let folder_failed = snapshot
-        .games
-        .iter()
-        .any(|game| game.game == save.game && game.folder == FolderState::Failed);
-    if up_to_date && !folder_failed {
-        Current::Gone
-    } else {
-        Current::Unknown
-    }
-}
+use crate::text;
 
 fn problem(
     status: Option<&Status>,
@@ -381,52 +352,9 @@ fn BackupRow(initial: Row, day: Memo<Day>, landing: StoredValue<Option<String>>)
 
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{Access, Game, GameSaves, SaveKind};
+    use heimdall_types::Access;
 
     use super::*;
-
-    fn save(id: &str, name: &str) -> Save {
-        Save {
-            id: id.into(),
-            game: Game::Terraria,
-            kind: if id.starts_with('w') {
-                SaveKind::World
-            } else {
-                SaveKind::Character
-            },
-            name: name.into(),
-            saved_at: 1,
-            size: 1,
-            details: None,
-            warning: None,
-        }
-    }
-
-    fn snapshot(folder: FolderState, saves: Vec<Save>) -> Snapshot {
-        Snapshot {
-            taken_at: 1,
-            games: vec![GameSaves {
-                game: Game::Terraria,
-                folder,
-                interrupted: false,
-                interrupted_saves: Vec::new(),
-                saves,
-            }],
-        }
-    }
-
-    #[test]
-    fn a_save_counts_as_gone_only_after_a_good_read() {
-        let missing = save("c1", "Ana");
-        let read = snapshot(FolderState::Read, vec![]);
-        let failed = snapshot(FolderState::Failed, vec![]);
-        let present = snapshot(FolderState::Read, vec![missing.clone()]);
-        assert_eq!(current(&missing, Some(&read), true), Current::Gone);
-        assert_eq!(current(&missing, Some(&read), false), Current::Unknown);
-        assert_eq!(current(&missing, Some(&failed), true), Current::Unknown);
-        assert_eq!(current(&missing, None, true), Current::Unknown);
-        assert_eq!(current(&missing, Some(&present), false), Current::Present);
-    }
 
     #[test]
     fn a_silent_phone_explains_more_than_the_failed_read() {

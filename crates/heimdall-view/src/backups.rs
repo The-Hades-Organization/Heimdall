@@ -2,10 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use heimdall_types::{Backup, Game, Save, Snapshot};
+use heimdall_types::{Backup, FolderState, Game, Save, Snapshot};
 
-use super::find_save;
-use crate::text::{self, Moment};
+use crate::text::{self, Current, Moment};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameGroup {
@@ -137,9 +136,36 @@ pub fn newest_of<'a>(backups: &'a [Backup], save_id: &str) -> Option<&'a Backup>
         .max_by_key(|backup| backup.created_at)
 }
 
+pub fn find_save<'a>(snapshot: &'a Snapshot, id: &str) -> Option<&'a Save> {
+    snapshot
+        .games
+        .iter()
+        .flat_map(|game| &game.saves)
+        .find(|save| save.id == id)
+}
+
+/// Whether there is a version on the phone for the restore to replace.
+pub fn current(save: &Save, snapshot: Option<&Snapshot>, up_to_date: bool) -> Current {
+    let Some(snapshot) = snapshot else {
+        return Current::Unknown;
+    };
+    if find_save(snapshot, &save.id).is_some() {
+        return Current::Present;
+    }
+    let folder_failed = snapshot
+        .games
+        .iter()
+        .any(|game| game.game == save.game && game.folder == FolderState::Failed);
+    if up_to_date && !folder_failed {
+        Current::Gone
+    } else {
+        Current::Unknown
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use heimdall_types::{FolderState, GameSaves, SaveKind};
+    use heimdall_types::{GameSaves, SaveKind};
 
     use super::*;
 
@@ -418,5 +444,55 @@ mod tests {
         ];
         assert_eq!(newest_of(&backups, "c1").unwrap().id, "new");
         assert_eq!(newest_of(&backups, "gone"), None);
+    }
+}
+
+#[cfg(test)]
+mod current_tests {
+    use heimdall_types::{GameSaves, SaveKind};
+
+    use super::*;
+
+    fn save(id: &str, name: &str) -> Save {
+        Save {
+            id: id.into(),
+            game: Game::Terraria,
+            kind: if id.starts_with('w') {
+                SaveKind::World
+            } else {
+                SaveKind::Character
+            },
+            name: name.into(),
+            saved_at: 1,
+            size: 1,
+            details: None,
+            warning: None,
+        }
+    }
+
+    fn snapshot(folder: FolderState, saves: Vec<Save>) -> Snapshot {
+        Snapshot {
+            taken_at: 1,
+            games: vec![GameSaves {
+                game: Game::Terraria,
+                folder,
+                interrupted: false,
+                interrupted_saves: Vec::new(),
+                saves,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_save_counts_as_gone_only_after_a_good_read() {
+        let missing = save("c1", "Ana");
+        let read = snapshot(FolderState::Read, vec![]);
+        let failed = snapshot(FolderState::Failed, vec![]);
+        let present = snapshot(FolderState::Read, vec![missing.clone()]);
+        assert_eq!(current(&missing, Some(&read), true), Current::Gone);
+        assert_eq!(current(&missing, Some(&read), false), Current::Unknown);
+        assert_eq!(current(&missing, Some(&failed), true), Current::Unknown);
+        assert_eq!(current(&missing, None, true), Current::Unknown);
+        assert_eq!(current(&missing, Some(&present), false), Current::Present);
     }
 }

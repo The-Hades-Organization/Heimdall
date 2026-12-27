@@ -1,16 +1,15 @@
 //! This phone as the ADB server that Heimdall connects to, and the pairing with it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use heimdall_adb::{Doubt, Key, KeyError, KeyStore, PairError, RunError};
-use heimdall_bridge::Bridge;
 use serde::Deserialize;
 use serde_json::json;
-use tauri::{AppHandle, Manager, State, Wry};
 use tokio::time::{sleep, timeout};
 
-use crate::access::{Access, Door, Errand};
-use crate::connection::private_folder;
+use crate::access::{Door, Errand};
+use crate::{Engine, Host};
 
 pub const KEY_FOLDER: &str = "adb";
 
@@ -40,12 +39,12 @@ fn explain(error: &KeyError) -> String {
     }
 }
 
-fn key_store(app: &AppHandle) -> Result<KeyStore, String> {
-    Ok(KeyStore::new(private_folder(app)?.join(KEY_FOLDER)))
+fn key_store(host: &impl Host) -> Result<KeyStore, String> {
+    Ok(KeyStore::new(host.private_folder()?.join(KEY_FOLDER)))
 }
 
-pub struct ThisPhone {
-    app: AppHandle,
+pub struct ThisPhone<H: Host> {
+    engine: Arc<Engine<H>>,
     key: Key,
 }
 
@@ -64,38 +63,35 @@ struct Switch {
     on: bool,
 }
 
-impl ThisPhone {
+impl<H: Host> ThisPhone<H> {
     /// Fails before the first pairing. The error is ready for the person to read.
-    pub fn new(app: &AppHandle) -> Result<Self, String> {
-        let key = key_store(app)?.paired().map_err(|error| explain(&error))?;
+    pub fn new(engine: &Arc<Engine<H>>) -> Result<Self, String> {
+        let store = key_store(&engine.host)?;
+        let key = store.paired().map_err(|error| explain(&error))?;
         Ok(Self {
-            app: app.clone(),
+            engine: engine.clone(),
             key: key.ok_or(NOT_PAIRED)?,
         })
     }
-
-    fn bridge(&self) -> State<'_, Bridge<Wry>> {
-        self.app.state()
-    }
 }
 
-impl Door for ThisPhone {
+impl<H: Host> Door for ThisPhone<H> {
     async fn program(&self) -> Result<String, String> {
-        let program: Program = self.bridge().call("privilegedProgram", ()).await?;
+        let program: Program = self.engine.host.call("privilegedProgram", ()).await?;
         Ok(program.path)
     }
 
     async fn make_boxes(&self) -> Result<(), String> {
-        Ok(self.bridge().call("createBoxes", ()).await?)
+        self.engine.host.call("createBoxes", ()).await
     }
 
     async fn find_port(&self) -> Result<Option<u16>, String> {
-        let found: Found = self.bridge().call("findAdb", ()).await?;
+        let found: Found = self.engine.host.call("findAdb", ()).await?;
         Ok(found.port)
     }
 
     async fn turn_on(&self) -> bool {
-        match self.bridge().call("turnOnWirelessDebugging", ()).await {
+        match self.engine.host.call("turnOnWirelessDebugging", ()).await {
             Ok(Switch { on }) => on,
             Err(error) => {
                 eprintln!("adb: turn on: {error:?}");
@@ -112,7 +108,7 @@ impl Door for ThisPhone {
                 .map(nothing)
                 .map_err(RunError::NotStarted),
             Errand::Grant => {
-                let package = &self.app.config().identifier;
+                let package = &self.engine.host.package();
                 heimdall_adb::grant_secure_settings(port, &self.key, package)
                     .await
                     .map(nothing)
@@ -145,15 +141,15 @@ trait Desk {
     async fn pair(&self, port: u16, code: &str) -> Result<(), PairError>;
 }
 
-struct Window<'a> {
-    bridge: &'a Bridge<Wry>,
+struct Window<'a, H: Host> {
+    host: &'a H,
     key: &'a Key,
 }
 
-impl Desk for Window<'_> {
+impl<H: Host> Desk for Window<'_, H> {
     async fn ask(&self, problem: Option<&str>) -> Result<Typed, String> {
         let payload = json!({ "problem": problem });
-        Ok(self.bridge.call("awaitPairingCode", payload).await?)
+        self.host.call("awaitPairingCode", payload).await
     }
 
     async fn pair(&self, port: u16, code: &str) -> Result<(), PairError> {
@@ -185,78 +181,77 @@ async fn conduct(desk: &impl Desk) -> Result<bool, String> {
     }
 }
 
-/// Makes the key, which takes a while. Until [`pair`] is waiting for the code the person
-/// must stay in the app, or Android refuses the notification that takes it.
-#[tauri::command]
-pub async fn prepare_pairing(app: AppHandle) -> Result<(), String> {
-    pairing_key(&app).await.map(drop)
-}
-
-/// `false` when the person gave up.
-#[tauri::command]
-pub async fn pair(
-    app: AppHandle,
-    access: State<'_, Access>,
-    pairing: State<'_, Pairing>,
-) -> Result<bool, String> {
-    let _turn = pairing.0.try_lock().map_err(|_| ALREADY_PAIRING)?;
-    let bridge = app.state::<Bridge<Wry>>();
-    let result = pair_with_a_key(&app, &bridge).await;
-    let is_paired = result == Ok(true);
-    // Before the end of the pairing, whose service keeps Android from freezing the app.
-    if is_paired {
-        grant(&app, &access).await;
+impl<H: Host> Engine<H> {
+    /// Makes the key, which takes a while. Until [`Self::pair`] is waiting for the code the person
+    /// must stay in the app, or Android refuses the notification that takes it.
+    pub async fn prepare_pairing(&self) -> Result<(), String> {
+        self.pairing_key().await.map(drop)
     }
-    let payload = json!({ "paired": is_paired });
-    if let Err(error) = bridge.call::<()>("endPairing", payload).await {
-        eprintln!("adb: end of the pairing: {error:?}");
-    }
-    result
-}
 
-async fn pairing_key(app: &AppHandle) -> Result<(KeyStore, Key), String> {
-    let store = key_store(app)?;
-    // Making a key would hold back everything else on this thread.
-    let making = tauri::async_runtime::spawn_blocking(move || {
-        let key = store.for_pairing();
-        (store, key)
-    });
-    let (store, key) = making.await.map_err(|error| {
-        eprintln!("adb: key: {error}");
-        NO_KEY
-    })?;
-    let key = key.map_err(|error| explain(&error))?;
-    Ok((store, key))
-}
-
-async fn pair_with_a_key(app: &AppHandle, bridge: &Bridge<Wry>) -> Result<bool, String> {
-    let (store, key) = pairing_key(app).await?;
-    let is_paired = conduct(&Window { bridge, key: &key }).await?;
-    if is_paired {
-        store.confirm(&key).map_err(|error| explain(&error))?;
-    }
-    Ok(is_paired)
-}
-
-/// Without this permission the person turns on Wireless debugging by hand, so failing
-/// does not undo the pairing.
-async fn grant(app: &AppHandle, access: &Access) {
-    let granting = async {
-        let phone = ThisPhone::new(app)?;
-        let mut granted = access.grant(&phone).await;
-        for _ in 1..GRANT_TRIES {
-            if granted.is_ok() {
-                break;
-            }
-            sleep(GRANT_PAUSE).await;
-            granted = access.grant(&phone).await;
+    /// `false` when the person gave up.
+    pub async fn pair(self: &Arc<Self>) -> Result<bool, String> {
+        let _turn = self.pairing.0.try_lock().map_err(|_| ALREADY_PAIRING)?;
+        let result = self.pair_with_a_key().await;
+        let is_paired = result == Ok(true);
+        // Before the end of the pairing, whose service keeps Android from freezing the app.
+        if is_paired {
+            self.grant().await;
         }
-        granted
-    };
-    match timeout(GRANT_LIMIT, granting).await {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => eprintln!("adb: grant: {error}"),
-        Err(_) => eprintln!("adb: grant: no answer in time"),
+        let payload = json!({ "paired": is_paired });
+        if let Err(error) = self.host.call::<()>("endPairing", payload).await {
+            eprintln!("adb: end of the pairing: {error:?}");
+        }
+        result
+    }
+
+    async fn pairing_key(&self) -> Result<(KeyStore, Key), String> {
+        let store = key_store(&self.host)?;
+        // Making a key would hold back everything else on this thread.
+        let making = self.host.runtime().spawn_blocking(move || {
+            let key = store.for_pairing();
+            (store, key)
+        });
+        let (store, key) = making.await.map_err(|error| {
+            eprintln!("adb: key: {error}");
+            NO_KEY
+        })?;
+        let key = key.map_err(|error| explain(&error))?;
+        Ok((store, key))
+    }
+
+    async fn pair_with_a_key(&self) -> Result<bool, String> {
+        let (store, key) = self.pairing_key().await?;
+        let is_paired = conduct(&Window {
+            host: &self.host,
+            key: &key,
+        })
+        .await?;
+        if is_paired {
+            store.confirm(&key).map_err(|error| explain(&error))?;
+        }
+        Ok(is_paired)
+    }
+
+    /// Without this permission the person turns on Wireless debugging by hand, so failing
+    /// does not undo the pairing.
+    async fn grant(self: &Arc<Self>) {
+        let granting = async {
+            let phone = ThisPhone::new(self)?;
+            let mut granted = self.access.grant(&phone).await;
+            for _ in 1..GRANT_TRIES {
+                if granted.is_ok() {
+                    break;
+                }
+                sleep(GRANT_PAUSE).await;
+                granted = self.access.grant(&phone).await;
+            }
+            granted
+        };
+        match timeout(GRANT_LIMIT, granting).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => eprintln!("adb: grant: {error}"),
+            Err(_) => eprintln!("adb: grant: no answer in time"),
+        }
     }
 }
 

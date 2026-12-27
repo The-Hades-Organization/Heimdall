@@ -15,6 +15,7 @@ on:
       - crates/heimdall-types/**
       - crates/heimdall-privileged/**
       - crates/heimdall-sync/**
+      - crates/heimdall-engine/**
       - crates/heimdall-bridge/**
       - src-tauri/**
       - assets/icon/**

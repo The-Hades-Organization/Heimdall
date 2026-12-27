@@ -2,22 +2,18 @@
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use heimdall_bridge::Bridge;
 use heimdall_core::transfer::{self, INBOX};
 use heimdall_sync::{Phone, Result};
-use heimdall_types::{
-    ARRIVAL_EVENT, Catalog, Game, LINK_EVENT, LinkState, Parcel, Reply, Request, Restored,
-};
+use heimdall_types::{Catalog, Game, LinkState, Parcel, Reply, Request, Restored};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::json;
-use tauri::{AppHandle, Emitter, Manager, State, Wry};
 
 use crate::access::Failure;
-use crate::connection::Connection;
-use crate::{ask, parse_list, parse_or};
+use crate::commands::{parse_list, parse_or};
+use crate::{Engine, Event, Host};
 
 const UNREADABLE_PARCEL: &str = "O Heimdall não entendeu a resposta ao preparar o save para envio. \
      Nada foi alterado. Atualize o app e tente de novo.";
@@ -54,43 +50,39 @@ impl OpenHere {
     }
 }
 
-pub struct AndroidPhone {
-    app: AppHandle,
+pub struct AndroidPhone<H: Host> {
+    engine: Arc<Engine<H>>,
     name: String,
 }
 
-impl AndroidPhone {
-    pub async fn new(app: AppHandle) -> Result<Self> {
-        let about: About = app.state::<Bridge<Wry>>().call("phone", ()).await?;
+impl<H: Host> AndroidPhone<H> {
+    pub async fn new(engine: Arc<Engine<H>>) -> Result<Self> {
+        let about: About = engine.host.call("phone", ()).await?;
         Ok(Self {
-            app,
+            engine,
             name: about.name,
         })
     }
-
-    fn bridge(&self) -> State<'_, Bridge<Wry>> {
-        self.app.state()
-    }
 }
 
-impl Phone for AndroidPhone {
+impl<H: Host> Phone for AndroidPhone<H> {
     fn name(&self) -> String {
         self.name.clone()
     }
 
     async fn catalog(&self) -> Result<Catalog> {
-        parse_list(&ask(&self.app, &Request::Catalog).await?)
+        parse_list(&self.engine.ask(&Request::Catalog).await?)
     }
 
     async fn stage(&self, save_id: &str, known: Option<&str>) -> Result<Option<Parcel>> {
-        let json = ask(&self.app, &stage(save_id, known)).await?;
-        self.app.state::<OpenHere>().note(&json);
+        let json = self.engine.ask(&stage(save_id, known)).await?;
+        self.engine.open_here.note(&json);
         parse_staged(&json, known)
     }
 
     /// Without noting an open game: if it still is open later, the install says so.
     async fn stage_base(&self, save_id: &str, known: Option<&str>) -> Result<Option<Parcel>> {
-        parse_staged(&ask(&self.app, &stage(save_id, known)).await?, known)
+        parse_staged(&self.engine.ask(&stage(save_id, known)).await?, known)
     }
 
     /// In the app itself, which owns the inbox: another trip to the privileged process
@@ -98,7 +90,7 @@ impl Phone for AndroidPhone {
     async fn check(&self, save_id: &str, parcel_id: &str) -> Result<()> {
         let (save_id, parcel_id) = (save_id.to_owned(), parcel_id.to_owned());
         let check = move || transfer::check(Path::new(INBOX), &save_id, &parcel_id);
-        let checked = tauri::async_runtime::spawn_blocking(check).await;
+        let checked = self.engine.host.runtime().spawn_blocking(check).await;
         checked.unwrap_or_else(|error| {
             eprintln!("check of a received save: {error}");
             Err(UNCHECKED_PARCEL.into())
@@ -116,45 +108,40 @@ impl Phone for AndroidPhone {
             parcel_id: parcel_id.into(),
             expected: expected.map(Into::into),
         };
-        let json = ask(&self.app, &request).await;
+        let json = self.engine.ask(&request).await;
         if let Ok(json) = &json {
-            self.app.state::<OpenHere>().note(json);
+            self.engine.open_here.note(json);
         }
         parse_installed(json)
     }
 
     async fn announce(&self, id: &str, port: u16) -> Result<()> {
         let payload = json!({ "id": id, "port": port });
-        Ok(self.bridge().call("announce", payload).await?)
+        self.engine.host.call("announce", payload).await
     }
 
     async fn find(&self, id: &str) -> Result<Vec<SocketAddr>> {
-        let found: Found = self.bridge().call("find", json!({ "id": id })).await?;
+        let found: Found = self.engine.host.call("find", json!({ "id": id })).await?;
         Ok(found.addresses)
     }
 
     async fn addresses(&self) -> Result<Vec<IpAddr>> {
-        let about: About = self.bridge().call("phone", ()).await?;
+        let about: About = self.engine.host.call("phone", ()).await?;
         Ok(about.addresses)
     }
 
     fn arrived(&self) {
-        // Without it, the next reading of the saves shows what came.
-        if let Err(error) = self.app.emit(ARRIVAL_EVENT, ()) {
-            eprintln!("link: the interface missed an arrival: {error}");
-        }
+        self.engine.host.tell(Event::Arrival);
     }
 
     fn show(&self, state: LinkState) {
-        let connection = self.app.state::<Connection>();
+        let connection = &self.engine.connection;
         connection
             .copies()
             .observe(&state, || connection.presence().cover());
         // Before the event, so that whoever asks after hearing it gets no older one.
         connection.state().send_replace(state.clone());
-        if let Err(error) = self.app.emit(LINK_EVENT, state) {
-            eprintln!("link: the interface missed a state: {error}");
-        }
+        self.engine.host.tell(Event::Link(state));
     }
 }
 
@@ -181,8 +168,8 @@ fn parse_installed(json: std::result::Result<String, Failure>) -> Result<Restore
 }
 
 /// One task applies every change, so that they reach Android in order.
-pub async fn keep_screen_on_while_copying(app: AppHandle) {
-    let mut states = app.state::<Connection>().state().subscribe();
+pub async fn keep_screen_on_while_copying<H: Host>(engine: Arc<Engine<H>>) {
+    let mut states = engine.connection.state().subscribe();
     let mut is_on = false;
     while states.changed().await.is_ok() {
         let on = matches!(*states.borrow_and_update(), LinkState::Copying { .. });
@@ -190,8 +177,8 @@ pub async fn keep_screen_on_while_copying(app: AppHandle) {
             continue;
         }
         is_on = on;
-        let bridge = app.state::<Bridge<Wry>>();
-        if let Err(error) = bridge.call::<()>("keepScreenOn", json!({ "on": on })).await {
+        let payload = json!({ "on": on });
+        if let Err(error) = engine.host.call::<()>("keepScreenOn", payload).await {
             eprintln!("link: screen: {error:?}");
         }
     }
