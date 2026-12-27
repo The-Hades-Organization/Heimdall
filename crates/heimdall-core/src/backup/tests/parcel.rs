@@ -214,6 +214,16 @@ fn entries(folder: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Also before it is in place, for whoever got it from someone else than its sender.
+#[test]
+fn the_check_says_which_version_the_parcel_carries() {
+    for scenario in scenarios() {
+        let (phone, sender, _) = scenario.received("identify");
+        let found = transfer::identify(&phone.inbox(), scenario.save_id, NAME).unwrap();
+        assert_eq!(Some(found), sender.fingerprint(scenario.save_id));
+    }
+}
+
 #[test]
 fn a_parcel_replaces_the_save_on_the_other_phone() {
     for scenario in scenarios() {
