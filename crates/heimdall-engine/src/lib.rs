@@ -64,6 +64,7 @@ mod access;
 mod android;
 #[cfg_attr(not(target_os = "android"), allow(dead_code))] // Called from Kotlin.
 mod background;
+mod cloud;
 mod commands;
 mod connection;
 mod copies;
@@ -80,6 +81,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use heimdall_cloud::Account;
 use heimdall_types::LinkState;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -136,11 +138,18 @@ pub struct Engine<H: Host> {
     press: Press,
     last_list: LastList,
     has_started: AtomicBool,
+    cloud: cloud::Cloud,
 }
 
 impl<H: Host> Engine<H> {
     pub fn new(host: H) -> Arc<Self> {
+        Self::with_account(host, None)
+    }
+
+    /// With a place to leave saves away from the phones. `account` brings the way to it.
+    pub fn with_account(host: H, account: Option<Arc<dyn Account>>) -> Arc<Self> {
         Arc::new(Self {
+            cloud: cloud::Cloud::new(account),
             host,
             access: Access::default(),
             connection: Connection::default(),

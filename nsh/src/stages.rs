@@ -69,6 +69,7 @@ fn arrivals(reading: &Reading) -> Vec<Arrival> {
     let arrival = |id: &str, verdict| {
         let save = reading.save(id)?;
         Some(Arrival {
+            from: None,
             comparison: heimdall_types::Comparison {
                 save_id: id.into(),
                 here: Some(save.clone()),

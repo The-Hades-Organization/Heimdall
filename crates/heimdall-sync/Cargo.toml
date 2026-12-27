@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 heimdall-types.workspace = true
+heimdall-cloud.workspace = true
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
 getrandom = "0.4"
 qrcode = { version = "0.15", default-features = false, features = ["std"] }

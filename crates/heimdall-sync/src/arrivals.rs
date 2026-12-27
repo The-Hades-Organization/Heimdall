@@ -310,6 +310,7 @@ impl<P: Phone> Inner<P> {
             }
             let version = here.version(&comparison.save_id);
             arrivals.push(Arrival {
+                from: None,
                 fingerprint: left.fingerprint.clone(),
                 expected: version.and_then(|version| version.fingerprint.clone()),
                 comparison,
