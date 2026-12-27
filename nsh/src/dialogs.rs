@@ -107,7 +107,7 @@ fn staged_dialog(
             .animation(ModalAnimation::Fade)
             .role(AccessibilityRole::AlertDialog)
             .label(move || title.get())
-            .on_cancel(move || cancel())
+            .on_cancel(cancel)
             .flex_1()
             .child(
                 view()
@@ -115,7 +115,7 @@ fn staged_dialog(
                     .inset_0()
                     .bg(rgba(0x0000_0066))
                     .accessibility_elements_hidden(true)
-                    .on_press(move || cancel()),
+                    .on_press(cancel),
             )
             .child(
                 view()

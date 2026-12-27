@@ -22,12 +22,13 @@ pub enum Place {
 
 /// What a button asks for, whoever answers: the session or the made-up saves.
 #[derive(Clone)]
+#[allow(clippy::large_enum_variant)] // One for each press, and never kept in a list.
 pub enum Ask {
     OpenPairing,
     LeavePairing,
     ShowCode,
     Scan,
-    AskUnpair,
+    OpenUnpair,
     CloseUnpair,
     Unpair,
     OpenSetup,
@@ -36,8 +37,9 @@ pub enum Ask {
     ConfirmWifi,
     PairWithCode,
     PairThisPhone,
+    #[cfg_attr(feature = "samples", allow(dead_code))]
     Perform(Action),
-    AskCloseGame(Game),
+    OpenCloseGame(Game),
     CancelCloseGame,
     GoOnClosing,
     /// `true` to use it, `false` to throw it away.
@@ -69,7 +71,7 @@ impl Ui {
             PanelAction::OpenDebugging => self.ask(Ask::Perform(Action::OpenWirelessDebugging)),
             PanelAction::PairThisPhone => self.ask(Ask::PairThisPhone),
             PanelAction::Pair => self.ask(Ask::OpenPairing),
-            PanelAction::CloseGame(game) => self.ask(Ask::AskCloseGame(game)),
+            PanelAction::CloseGame(game) => self.ask(Ask::OpenCloseGame(game)),
             PanelAction::HowToFix => self.help.open(Help::Fix),
             PanelAction::HowToConnect => {
                 // Fixed when it opens, so that a new search does not empty it.

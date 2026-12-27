@@ -49,7 +49,7 @@ fn lines(ui: Ui) -> Vec<AnyElement> {
     if let Some(name) = peer {
         let label = pairing::unpair_label(&name);
         lines.push(line(ui, Icon::Unlink, label, move || {
-            ui.ask(Ask::AskUnpair);
+            ui.ask(Ask::OpenUnpair);
         }));
     }
     #[cfg(feature = "samples")]

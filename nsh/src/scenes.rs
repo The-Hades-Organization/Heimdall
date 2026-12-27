@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use heimdall_types::{Copied, Direction, Report, Verdict};
+use heimdall_types::{Copied, Report, Verdict};
 use heimdall_view::icons::Icon;
 use heimdall_view::outlook::{CopyStep, Decision, Phase};
 use heimdall_view::panel::PanelAction;

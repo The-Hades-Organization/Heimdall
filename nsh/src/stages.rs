@@ -286,7 +286,7 @@ impl Ui {
                         pairing.scan = Scan::Running;
                     }
                 }
-                Ask::AskUnpair => screens.unpairing = Some(Unpairing::Asking),
+                Ask::OpenUnpair => screens.unpairing = Some(Unpairing::Asking),
                 Ask::CloseUnpair => screens.unpairing = None,
                 Ask::Unpair => {
                     screens.unpairing = None;
@@ -306,7 +306,7 @@ impl Ui {
                     screens.setup.code = CodePairing::Waiting;
                 }
                 Ask::Perform(_) => told = Some("O exemplo não abre outras telas".into()),
-                Ask::AskCloseGame(game) => screens.closing = Some((game, Closing::Asking)),
+                Ask::OpenCloseGame(game) => screens.closing = Some((game, Closing::Asking)),
                 Ask::CancelCloseGame => screens.closing = None,
                 Ask::GoOnClosing => {
                     told = screens.closing.take().map(|(game, _)| closed(game));
