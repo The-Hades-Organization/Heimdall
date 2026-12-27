@@ -133,6 +133,11 @@ impl<H: Host> Engine<H> {
         runtime.spawn(phone::keep_screen_on_while_copying(self.clone()));
     }
 
+    /// Where an interface may also keep what is its own, in a folder of its own.
+    pub fn private_folder(&self) -> Result<PathBuf, String> {
+        self.host.private_folder()
+    }
+
     pub fn set_on_screen(self: &Arc<Self>, on_screen: bool) {
         self.connection.presence().set_on_screen(on_screen);
         if on_screen {

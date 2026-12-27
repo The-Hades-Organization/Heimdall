@@ -5,6 +5,9 @@
 //! It only asks. Every check that protects a save is in the engine and in the program with
 //! the shell uid: a plan that is no longer the last one is refused there.
 
+mod outside;
+mod shelf;
+
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -14,12 +17,18 @@ use heimdall_engine::{Engine, Event, Host};
 use heimdall_types::{Choice, Colors, LinkState, Peer, Plan, Report, Snapshot, Status, Verdict};
 use heimdall_view::outlook::{CopyStep, Copying, Decision, Outlook, Phase, Queue, peer_name};
 use heimdall_view::panel::Failure;
+use heimdall_view::record::Record;
+use heimdall_view::restore::Request;
 use heimdall_view::text;
 use tokio::runtime::Handle;
 use tokio::sync::{broadcast, watch};
 use tokio::time::{Instant, sleep, timeout};
 
 use crate::Reading;
+use crate::store::Store;
+pub use outside::{Cover, Keeper};
+use outside::{Outside, Outward, Tap};
+pub use shelf::Shelf;
 
 /// Longer than the limits of the engine (120 s for the program, plus connecting), so its own
 /// message arrives first.
@@ -42,7 +51,7 @@ const ECHO: Duration = Duration::from_secs(2);
 const UNSEEN_RESULT_MS: u64 = 60_000;
 
 /// What the session asks of the engine.
-pub trait Work: Send + Sync + 'static {
+pub trait Work: Keeper {
     fn status(&self) -> impl Future<Output = Result<Status, String>> + Send;
     fn read_saves(&self) -> impl Future<Output = Result<Snapshot, String>> + Send;
     fn peer(&self) -> impl Future<Output = Result<Option<Peer>, String>> + Send;
@@ -104,6 +113,10 @@ pub enum Note {
     Notice(String),
     /// Only for a screen reader.
     Spoken(&'static str),
+    /// A restore ended well, and may be undone.
+    Done { text: String, undo: Option<Request> },
+    /// A shortcut asks for the main screen, without what covers it.
+    GoHome,
 }
 
 struct State {
@@ -134,13 +147,16 @@ struct State {
     has_left: bool,
     /// When a copy ended with nobody looking, by the clock that also counts a phone asleep.
     unseen_result: Option<u64>,
+
+    shelf: Shelf,
+    outside: Outside,
 }
 
 impl State {
-    fn new() -> Self {
+    fn new(store: &Store) -> Self {
         Self {
             status: None,
-            snapshot: None,
+            snapshot: store.snapshot(),
             failure: None,
             is_busy: false,
             is_reading: false,
@@ -159,6 +175,8 @@ impl State {
             is_shown: false,
             has_left: false,
             unseen_result: None,
+            shelf: Shelf::default(),
+            outside: Outside::new(store.record()),
         }
     }
 
@@ -180,6 +198,7 @@ impl State {
             is_unpaired: self.is_peer_known && self.peer.is_none(),
             peer_failure: self.peer_failure.clone(),
             is_busy: self.is_busy,
+            shelf: self.shelf.clone(),
         }
     }
 
@@ -198,6 +217,7 @@ impl State {
 
     fn know_peer(&mut self, peer: Option<Peer>) {
         self.peer_failure = None;
+        self.outside.know_peer(peer.as_ref());
         self.peer = peer;
         self.is_peer_known = true;
     }
@@ -226,6 +246,7 @@ impl State {
                 if let Some((before, decisions)) = self.answered.take() {
                     self.decisions = still_valid(&before, decisions, &plan);
                 }
+                self.outside.record = Some(Record::new(&plan, wall_clock()));
                 Phase::Planned(plan)
             }
             Err(reason) => Phase::NotCompared {
@@ -295,17 +316,28 @@ pub struct Session<W> {
     state: Mutex<State>,
     shown: watch::Sender<Reading>,
     notes: broadcast::Sender<Note>,
+    outward: watch::Sender<Outward>,
+    store: Store,
+    /// The comparison that the store has.
+    kept: Mutex<Option<Record>>,
 }
 
 impl<W: Work> Session<W> {
     pub fn new(work: W, runtime: Handle) -> Arc<Self> {
-        Arc::new(Self {
+        let store = Store::new(work.folder());
+        let state = State::new(&store);
+        let session = Arc::new(Self {
             work,
             runtime,
-            state: Mutex::new(State::new()),
-            shown: watch::Sender::default(),
+            shown: watch::Sender::new(state.reading()),
             notes: broadcast::Sender::new(16),
-        })
+            outward: watch::Sender::new(state.outward()),
+            kept: Mutex::new(state.outside.record.clone()),
+            state: Mutex::new(state),
+            store,
+        });
+        session.runtime.spawn(session.clone().show_outside());
+        session
     }
 
     pub fn work(&self) -> &W {
@@ -328,6 +360,12 @@ impl<W: Work> Session<W> {
         self.shown.send_if_modified(|shown| {
             let is_new = *shown != reading;
             *shown = reading;
+            is_new
+        });
+        let outward = state.outward();
+        self.outward.send_if_modified(|told| {
+            let is_new = *told != outward;
+            *told = outward;
             is_new
         });
         result
@@ -356,6 +394,7 @@ impl<W: Work> Session<W> {
     /// counting right away. `by_user` allows asking the person for a permission.
     pub fn reload(self: &Arc<Self>, by_user: bool) {
         self.change(|state| {
+            state.outside.tap = Tap::None;
             state.unseen_result = None;
             if state.can_compare() {
                 state.next_attempt();
@@ -376,6 +415,8 @@ impl<W: Work> Session<W> {
             state.request = state.request.wrapping_add(1);
             state.is_reading = true;
             state.is_busy |= by_user;
+            state.shelf.is_busy |= by_user;
+            state.outside.leads_to_comparison = compare;
             state.request
         });
         if !by_user {
@@ -404,6 +445,8 @@ impl<W: Work> Session<W> {
                 if is_latest {
                     match snapshot {
                         Ok(snapshot) => {
+                            self.store.keep_snapshot(&snapshot);
+                            state.outside.read(&snapshot);
                             state.snapshot = Some(snapshot);
                             state.failure = None;
                         }
@@ -415,21 +458,25 @@ impl<W: Work> Session<W> {
             if !is_latest {
                 return;
             }
+            self.runtime
+                .spawn(self.clone().read_backups(request, by_user));
         }
         let is_read = self.change(|state| {
             state.is_reading = false;
             state.is_busy = false;
+            state.shelf.is_busy &= is_ready;
             let is_read = is_ready && state.failure.is_none();
             if compare && !is_read {
                 state.give_up_comparison();
             }
             is_read
         });
-        if is_read && by_user {
+        let is_in_backups = self.change(|state| state.outside.cover == Cover::Backups);
+        if is_read && by_user && !is_in_backups {
             self.tell(Note::Spoken("Lista atualizada"));
         }
-        if is_read && compare {
-            self.compare(by_user).await;
+        if compare && (!is_read || self.compare(by_user).await) {
+            self.end_shortcut();
         }
     }
 
@@ -446,7 +493,8 @@ impl<W: Work> Session<W> {
         });
     }
 
-    async fn compare(&self, may_ask: bool) {
+    /// Returns false when another call is the one that ends the comparison.
+    async fn compare(&self, may_ask: bool) -> bool {
         self.load_peer().await;
         let Some(attempt) = self.change(|state| {
             if !state.can_compare() {
@@ -458,14 +506,16 @@ impl<W: Work> Session<W> {
             }
             Some(state.next_attempt())
         }) else {
-            return;
+            return true;
         };
         let plan = within(COMPARISON, self.work.compare(may_ask)).await;
         self.change(|state| {
-            if state.attempt == attempt {
+            let is_latest = state.attempt == attempt;
+            if is_latest {
                 state.receive_plan(plan);
             }
-        });
+            is_latest
+        })
     }
 
     // Copying.
@@ -487,12 +537,16 @@ impl<W: Work> Session<W> {
             };
             let plan = plan.clone();
             let queue = state.outlook()?.queue();
-            if queue.is_empty() {
+            // A restore changes the same saves.
+            if queue.is_empty() || state.shelf.is_running() {
                 return None;
             }
             let choices = state.choices(&plan);
             let attempt = state.next_attempt();
             state.answered = None;
+            if let Some(record) = &mut state.outside.record {
+                record.start_copy(&queue);
+            }
             state.copying = Copying::default();
             state.last_sign = Instant::now();
             state.phase = Phase::Syncing {
@@ -504,6 +558,7 @@ impl<W: Work> Session<W> {
         let Some((plan, queue, choices, attempt)) = begun else {
             return;
         };
+        self.keep_now();
         self.watch_silence(attempt);
         let session = self.clone();
         let working = self.runtime.spawn({
@@ -531,6 +586,13 @@ impl<W: Work> Session<W> {
                 return None;
             }
             state.synced_at = Some(Instant::now());
+            if let Some(record) = &mut state.outside.record {
+                match &result {
+                    Some(Ok(report)) => record.finish_copy(&queue, report),
+                    Some(Err(_)) => record.cancel_copy(),
+                    None => record.lose_copy(),
+                }
+            }
             state.phase = match result {
                 Some(Ok(report)) => Phase::Finished {
                     plan,
@@ -585,6 +647,9 @@ impl<W: Work> Session<W> {
                 return Next::Wait;
             }
             if let Phase::Syncing { plan, queue } = state.phase.clone() {
+                if let Some(record) = &mut state.outside.record {
+                    record.lose_copy();
+                }
                 state.phase = Phase::Stopped {
                     plan,
                     queue,
@@ -613,6 +678,7 @@ impl<W: Work> Session<W> {
             state.has_reached |=
                 matches!(now, LinkState::Connected { .. } | LinkState::Copying { .. });
             let is_idle = matches!(now, LinkState::Idle | LinkState::Searching);
+            state.outside.is_link_idle = is_idle;
             let is_serving = state.phase == Phase::Serving;
             let LinkState::Copying {
                 leads,
@@ -643,7 +709,19 @@ impl<W: Work> Session<W> {
                     return Next::Nothing;
                 }
                 next = Next::Watch(state.next_attempt());
+                state.outside.tap = Tap::None;
                 state.forget_plan(Phase::Serving);
+            }
+            if !(is_ours && leads) {
+                let before = if is_ours {
+                    &state.copying.theirs
+                } else {
+                    &state.copying.current
+                };
+                let is_new = before.as_ref().is_none_or(|step| step.save_id != save_id);
+                if let (true, Some(record)) = (is_new, &mut state.outside.record) {
+                    record.touch(&save_id);
+                }
             }
             let step = CopyStep {
                 save_id,
@@ -695,15 +773,7 @@ impl<W: Work> Session<W> {
             // They have no screen here yet.
             Event::Arrival => {}
             Event::Shortcut => {
-                let session = self.clone();
-                self.runtime.spawn(async move {
-                    // Today's app may also copy by itself. Here the person still presses.
-                    if session.work.take_shortcut().await == Ok(true)
-                        && !session.change(|state| state.is_copying())
-                    {
-                        session.reload(false);
-                    }
-                });
+                self.runtime.spawn(self.clone().follow_shortcut());
             }
         }
     }
@@ -719,19 +789,30 @@ impl<W: Work> Session<W> {
             Nothing,
             Refresh,
             Compare,
+            CompareForTap,
         }
         let look = self.change(|state| {
             state.is_shown = is_shown;
             if !is_shown {
                 state.has_left = true;
+                if state.outside.tap == Tap::Comparing {
+                    state.outside.tap = Tap::None;
+                }
                 return Look::Nothing;
             }
             let is_first = state.request == 0;
             let had_left = std::mem::take(&mut state.has_left);
-            // A copy reads everything again when it ends.
-            if state.is_copying() || !(had_left || is_first) {
+            // A copy and a restore read everything again when they end.
+            if state.is_copying() || state.shelf.is_running() {
                 return Look::Nothing;
             }
+            if state.outside.tap == Tap::Waiting {
+                return Look::CompareForTap;
+            }
+            if !(had_left || is_first) {
+                return Look::Nothing;
+            }
+            state.outside.returned_at = Some(Instant::now());
             let ended = state.unseen_result.take();
             if state.outlook().as_ref().is_some_and(Outlook::is_unresolved) {
                 // Under the same result, which may be hours old.
@@ -745,6 +826,7 @@ impl<W: Work> Session<W> {
         match look {
             Look::Nothing => {}
             Look::Refresh => self.reload_without_comparing(),
+            Look::CompareForTap => self.compare_for_shortcut(),
             Look::Compare => {
                 // A copy may already be going on.
                 self.on_link_state(self.work.link_state());
@@ -762,10 +844,12 @@ fn receive_status(state: &mut State, status: Result<Status, String>) -> bool {
                 state.failure = None;
             }
             let is_ready = status.is_ready();
+            state.outside.seen_at = wall_clock();
             state.status = Some(status);
             is_ready
         }
         Err(reason) => {
+            state.outside.seen_at = wall_clock();
             state.failure = Some(Failure::Status(reason));
             false
         }

@@ -1,5 +1,7 @@
 //! With a Kotlin side, an engine and another phone that are not there.
 
+mod keeper;
+
 use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
@@ -180,6 +182,7 @@ struct FakeWork {
     /// A sync waits for it.
     may_end: Notify,
     breaks: Mutex<Option<&'static str>>,
+    keeps: keeper::Keeps,
 }
 
 impl Work for FakeWork {
@@ -197,7 +200,7 @@ impl Work for FakeWork {
     }
 
     async fn read_saves(&self) -> Result<Snapshot, String> {
-        Ok(Snapshot::default())
+        Ok(self.keeps.snapshot.lock().unwrap().clone())
     }
 
     async fn peer(&self) -> Result<Option<Peer>, String> {
@@ -241,7 +244,7 @@ impl Work for FakeWork {
     }
 
     async fn take_shortcut(&self) -> Result<bool, String> {
-        Ok(false)
+        Ok(std::mem::take(&mut *self.keeps.is_pressed.lock().unwrap()))
     }
 
     fn set_on_screen(&self, _on_screen: bool) {}

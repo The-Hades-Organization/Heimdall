@@ -9,9 +9,11 @@
 mod phone;
 mod reading;
 mod session;
+mod store;
 #[cfg(test)]
 mod tests;
 
 pub use phone::{Kotlin, Phone, Waiting};
 pub use reading::Reading;
-pub use session::{Note, Session, Work};
+pub use session::{Cover, Keeper, Note, Session, Shelf, Work};
+pub use store::Closed;

@@ -1,8 +1,12 @@
 //! What the main screen shows.
 
 use heimdall_types::{Save, Snapshot, Status};
+use heimdall_view::backups;
 use heimdall_view::outlook::{Outlook, any_version};
 use heimdall_view::panel::{self, Failure, Panel};
+use heimdall_view::problem::Problem;
+
+use crate::Shelf;
 
 /// All that is known of this phone and of the other one.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -18,12 +22,22 @@ pub struct Reading {
     pub peer_failure: Option<String>,
     /// The person waits for the saves to be read again.
     pub is_busy: bool,
+    pub shelf: Shelf,
 }
 
 impl Reading {
     /// The saves of this phone could be read the last time.
     pub fn is_readable(&self) -> bool {
         self.failure.is_none() && self.status.as_ref().is_none_or(Status::is_ready)
+    }
+
+    /// What keeps the list of backups from being true.
+    pub fn backups_problem(&self) -> Option<Problem> {
+        backups::problem(
+            self.status.as_ref(),
+            self.failure.as_ref(),
+            self.shelf.failure.as_deref(),
+        )
     }
 
     pub fn panel(&self) -> Panel {
