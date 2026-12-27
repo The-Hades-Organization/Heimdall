@@ -141,7 +141,7 @@ impl Ready {
         match files.collect::<io::Result<_>>() {
             Ok(files) => Some(files),
             Err(error) => {
-                eprintln!("{save_id}: the copy made ahead is no good: {error}");
+                eprintln!("the copy made ahead is no good: {error}");
                 // Or it would never be made again while the save stays the same.
                 self.forget(save_id);
                 None
@@ -169,7 +169,7 @@ impl Ready {
 
     pub(crate) fn forget(&self, save_id: &str) {
         if let Err(error) = remove(&self.folder_of(save_id)) {
-            eprintln!("{save_id}: the old copy made ahead stays: {error}");
+            eprintln!("the old copy made ahead stays: {error}");
         }
     }
 }
@@ -225,7 +225,7 @@ fn open(folder: &Path, index: usize, noted: NotedFile) -> io::Result<Stored> {
         digest,
         packed,
     } = noted;
-    let differs = || io::Error::other(format!("{name} is not as it was kept"));
+    let differs = || io::Error::other(format!("file {index} is not as it was kept"));
     let file = File::open(folder.join(whole_name(index)))?;
     if file.metadata()?.len() != size || Stored::digest(&file, size)? != digest {
         return Err(differs());

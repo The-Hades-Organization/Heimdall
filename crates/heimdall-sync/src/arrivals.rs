@@ -374,7 +374,7 @@ impl<P: Phone> Inner<P> {
             Incoming::copy_of(&inbox, &files)
         });
         let incoming = put.await.map_err(|error| {
-            eprintln!("{save_id}: arrived: {error}");
+            eprintln!("arrived: copy: {error}");
             if error.kind() == io::ErrorKind::NotFound {
                 messages::NO_LONGER_HERE
             } else {
@@ -411,7 +411,7 @@ impl<P: Phone> Inner<P> {
             && let Err(message) = self.drop_arrival(save_id, &arrival.fingerprint)
         {
             // The next look finds that it is already in place.
-            eprintln!("{save_id}: {message}");
+            eprintln!("arrived: used, but still listed: {message}");
         }
         Ok(Copied {
             save_id: save_id.into(),

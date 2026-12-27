@@ -261,7 +261,7 @@ impl<P: Phone> Inner<P> {
         if let Err(error) =
             self.with_ledger(peer, |ledger, store| ledger.record(store, peer, &synced))
         {
-            eprintln!("{save_id} was synced but not recorded: {error}");
+            eprintln!("a save was synced but not recorded: {error}");
         }
     }
 
@@ -289,7 +289,7 @@ impl<P: Phone> Inner<P> {
             Err(message) => Err(message),
         };
         bases.unwrap_or_else(|message| {
-            eprintln!("{save_id}: no base for a delta: {message}");
+            eprintln!("no base for a delta: {message}");
             Bases::default()
         })
     }
@@ -464,7 +464,7 @@ impl<P: Phone> Inner<P> {
             // Every file is the one announced, so most likely it is like this on the other
             // phone too. The save is worth being sure of it.
             if may_ask_again {
-                eprintln!("{save_id} does not look whole, asking for all of it: {message}");
+                eprintln!("a save does not look whole, asking for all of it: {message}");
                 Unreceived::Unverified
             } else {
                 Unreceived::Failed(message)

@@ -659,7 +659,7 @@ impl Incoming {
                 return if hex::encode(&digest.finalize()) == info.digest {
                     Ok(())
                 } else {
-                    Err(unverified(info, way))
+                    Err(unverified(way))
                 };
             }
             Arriving::Packed(packed) => packed,
@@ -681,7 +681,7 @@ impl Incoming {
             eprintln!("base of a delta: {error}");
             None
         });
-        let content = content.ok_or_else(|| unverified(info, way))?;
+        let content = content.ok_or_else(|| unverified(way))?;
         let mut file = self.create_file(&info.name).await.map_err(failed)?;
         file.write_all(&content).await.map_err(failed)?;
         file.flush().await.map_err(failed)
@@ -703,11 +703,8 @@ impl Incoming {
     }
 }
 
-fn unverified(info: &FileInfo, way: Way) -> Unreceived {
-    eprintln!(
-        "received parcel: {} came as {way:?} and does not match",
-        info.name
-    );
+fn unverified(way: Way) -> Unreceived {
+    eprintln!("received parcel: a file came as {way:?} and does not match");
     Unreceived::Unverified
 }
 

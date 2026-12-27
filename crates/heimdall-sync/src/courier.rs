@@ -145,7 +145,7 @@ impl Visit<'_> {
             answer = connection.receive_within(patience).await?;
         }
         if let Err(message) = sent {
-            eprintln!("{}: {message}", version.save.id);
+            eprintln!("save made ready: {message}");
             return Ok(Delivered::NotReady);
         }
         ended(answer)

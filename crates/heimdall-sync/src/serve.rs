@@ -397,7 +397,7 @@ impl<P: Phone> Session<P> {
         }
         // The other phone hears about a failure and tells the person.
         if let Err(message) = sent {
-            eprintln!("{save_id}: {message}");
+            eprintln!("save asked for: {message}");
         }
         match ask {
             Ask::Received { installed } => {

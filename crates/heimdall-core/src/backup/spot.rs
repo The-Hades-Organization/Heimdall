@@ -379,7 +379,7 @@ fn find_remains(root: &Path, kind: SaveKind, found: &mut Vec<Remains>) -> io::Re
         };
         match remains_of(root, &location) {
             Ok(remains) => found.extend(remains),
-            Err(error) => log(&format!("leftovers of {}: {error}", location.id())),
+            Err(error) => log(&format!("leftovers of one {kind:?}: {error}")),
         }
     }
     Ok(())

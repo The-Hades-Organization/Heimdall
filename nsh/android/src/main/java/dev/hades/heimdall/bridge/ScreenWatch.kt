@@ -10,7 +10,9 @@ import android.os.Bundle
 
 /** Follows the activity of the interface, which is not ours to change. */
 class ScreenWatch : ContentProvider(), Application.ActivityLifecycleCallbacks {
+    /** Runs before anything else of the app, whatever Android started it for. */
     override fun onCreate(): Boolean {
+        StandardError.toLog()
         (context?.applicationContext as? Application)?.registerActivityLifecycleCallbacks(this)
         return true
     }
