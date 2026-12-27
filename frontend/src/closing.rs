@@ -1,36 +1,14 @@
 //! The dialog that closes a game still running on this phone, only when the person asks.
 
 use heimdall_types::{Action, Game};
+use heimdall_view::closing::{Closing, closed};
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::app::{App, Layer, hold_focus};
 use crate::bridge;
-use crate::icons::{Icon, draw};
-use crate::text::close_label;
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Closing {
-    #[default]
-    Asking,
-    Running,
-    Failed(String),
-}
-
-impl Closing {
-    fn text(&self, game: Game) -> (String, String) {
-        let name = game.name();
-        match self {
-            Self::Asking => (
-                format!("Fechar o {name}?"),
-                "O que não foi salvo no jogo se perde.".into(),
-            ),
-            Self::Running => (format!("Fechando o {name}"), String::new()),
-            Self::Failed(reason) => (format!("O {name} não fechou"), reason.clone()),
-        }
-    }
-}
+use crate::icons::draw;
 
 impl App {
     /// `over_dialog` takes the place of the dialog that told about the open game.
@@ -61,7 +39,7 @@ impl App {
                     if is_open {
                         self.close();
                     }
-                    self.notify(format!("{} fechado", game.name()));
+                    self.notify(closed(game));
                 }
                 Err(reason) => {
                     if !is_open {
@@ -88,6 +66,7 @@ pub fn CloseGameDialog(game: Game) -> impl IntoView {
     let dialog = NodeRef::<html::Div>::new();
     hold_focus(dialog);
     let text = Memo::new(move |_| app.closing.with(|closing| closing.text(game)));
+    let answer = move || app.closing.with(|closing| closing.answer(game));
     let running = Memo::new(move |_| app.closing.with(|c| *c == Closing::Running));
     let failed = Memo::new(move |_| app.closing.with(|c| matches!(c, Closing::Failed(_))));
     // The pressed button may be gone in the next stage.
@@ -141,37 +120,13 @@ pub fn CloseGameDialog(game: Game) -> impl IntoView {
                     {move || {
                         if running.get() {
                             view! { <i class="spinner"></i> }.into_any()
-                        } else if failed.get() {
-                            draw(Icon::Open).into_any()
                         } else {
-                            draw(Icon::Stop).into_any()
+                            draw(answer().0).into_any()
                         }
                     }}
-                    <span>
-                        {move || {
-                            if failed.get() {
-                                "Abrir informações do jogo".into()
-                            } else {
-                                close_label(game)
-                            }
-                        }}
-                    </span>
+                    <span>{move || answer().1}</span>
                 </button>
             </div>
         </div>
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn closing_warns_about_what_is_lost_and_a_failure_says_why() {
-        let (title, text) = Closing::Asking.text(Game::Terraria);
-        assert_eq!(title, "Fechar o Terraria?");
-        assert_eq!(text, "O que não foi salvo no jogo se perde.");
-        let failed = Closing::Failed("Motivo.".into()).text(Game::Terraria);
-        assert_eq!(failed, ("O Terraria não fechou".into(), "Motivo.".into()));
     }
 }

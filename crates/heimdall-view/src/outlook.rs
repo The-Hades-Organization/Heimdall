@@ -189,6 +189,11 @@ pub enum Body {
     BringBack(Direction),
 }
 
+/// On trying to leave the app halfway.
+pub const COPY_CONTINUES: &str = "A cópia continua. Deixe o Heimdall aberto nos dois celulares.";
+/// On asking for something that needs the connection, or the saves.
+pub const WAIT_FOR_COPY: &str = "Espere a cópia terminar.";
+
 /// "o Moto da sala", but never "o ".
 pub fn peer_name(name: &str) -> String {
     match name.trim() {

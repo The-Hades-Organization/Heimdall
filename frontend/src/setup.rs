@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use heimdall_types::{Action, SETUP_STEPS, Status};
+use heimdall_view::setup::{self as view, CodePairing, PAIRING_STEP};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -13,70 +14,23 @@ use crate::problem::{Problem, ProblemCard};
 
 /// The opening step stays hidden, and refuses focus, until its transition starts.
 const STEP_VISIBLE: Duration = Duration::from_millis(60);
-const PAIRING_STEP: usize = SETUP_STEPS - 1;
-
-/// Pairing with the Android of this phone, by the code it shows.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum CodePairing {
-    #[default]
-    Idle,
-    /// Not yet the time to leave the app.
-    Preparing,
-    /// The person is after the code, probably outside the app.
-    Waiting,
-    /// Paired; the next status tells whether the phone answers.
-    Checking,
-    /// With the message for the person.
-    Failed(String),
-}
-
-impl CodePairing {
-    pub fn is_running(&self) -> bool {
-        matches!(self, Self::Preparing | Self::Waiting | Self::Checking)
-    }
-}
-
 #[component]
 pub fn Setup() -> impl IntoView {
     let app = expect_context::<App>();
     let steps = Memo::new(move |_| app.steps());
-    let done_count = move || steps.get().into_iter().filter(|ok| *ok).count();
-    let gap = Memo::new(move |_| {
-        app.status.with(|status| {
-            status
-                .as_ref()
-                .map_or(Some(AccessGap::Unprepared), panel::access_gap)
-        })
-    });
+    let done_count = move || view::count(steps.get());
+    let gap = Memo::new(move |_| app.status.with(|status| view::gap(status.as_ref())));
     let finished = move || gap.get().is_none();
     let current = Memo::new(move |_| {
-        if finished() {
-            None
-        } else if app.code_pairing.with(CodePairing::is_running) {
-            // A status read halfway through must not take the instructions away.
-            Some(PAIRING_STEP)
-        } else {
-            steps.get().iter().position(|done| !done)
-        }
+        app.code_pairing
+            .with(|pairing| view::current_step(gap.get(), pairing, steps.get()))
     });
-    let title = move || match gap.get() {
-        None => "Celular pronto",
-        Some(AccessGap::Unprepared) => AccessGap::Unprepared.title(),
-        Some(AccessGap::NoWifi | AccessGap::DebuggingOff | AccessGap::NoAnswer) => {
-            "Recuperar o acesso"
-        }
-    };
-    let progress = move || {
-        if finished() {
-            format!("Todas as {SETUP_STEPS} etapas concluídas")
-        } else {
-            format!("{} de {SETUP_STEPS} etapas concluídas", done_count())
-        }
-    };
+    let title = move || view::title(gap.get());
+    let progress = move || view::spoken_progress(gap.get(), steps.get());
     let undone_label = move || {
-        app.undone.get().map_or(String::new(), |n| {
-            format!("Etapa desfeita: {}. ", step(app, n).title)
-        })
+        app.undone
+            .get()
+            .map_or(String::new(), |n| view::undone_label(&step(app, n)))
     };
 
     Effect::new(move |before: Option<(Option<usize>, CodePairing)>| {
@@ -137,7 +91,7 @@ pub fn Setup() -> impl IntoView {
                                     on:click=move |_| app.open(Layer::Sheet(Sheet::HowTo))
                                 >
                                     {draw(Icon::Help)}
-                                    <span>"Como fazer"</span>
+                                    <span>{view::HOW_TO.title}</span>
                                 </button>
                             </div>
                         }
@@ -163,7 +117,7 @@ pub fn Setup() -> impl IntoView {
                             class:text-button=move || app.link.is_unpaired()
                             on:click=move |_| app.show_saves()
                         >
-                            <span>"Ver os saves"</span>
+                            <span>{view::SEE_SAVES}</span>
                         </button>
                     </div>
                 </Show>
@@ -247,7 +201,7 @@ fn SystemStep(step: Memo<Step>, is_open: Memo<bool>) -> impl IntoView {
                 on:click=move |_| app.confirmed_wifi.set(true)
             >
                 {draw(Icon::Check)}
-                <span>"Já liguei"</span>
+                <span>{view::CONFIRM}</span>
             </button>
         </Show>
     }
@@ -278,7 +232,7 @@ fn OpenButton(
                     draw(Icon::Open).into_any()
                 }
             }}
-            <span>{move || if waiting() { "Esperando você voltar" } else { label }}</span>
+            <span>{move || if waiting() { view::AWAY } else { label }}</span>
         </button>
     }
 }
@@ -310,13 +264,13 @@ fn PairingStep(step: Memo<Step>) -> impl IntoView {
             <Show when=move || app.code_pairing.with(|p| *p == CodePairing::Preparing)>
                 <p class="under-way title-medium">
                     <i class="spinner"></i>
-                    "Preparando o pareamento"
+                    {view::PREPARING}
                 </p>
             </Show>
             <Show when=move || app.code_pairing.with(|p| *p == CodePairing::Checking)>
                 <p class="under-way title-medium">
                     <i class="spinner"></i>
-                    "Conferindo o acesso"
+                    {view::CHECKING}
                 </p>
             </Show>
         </div>
@@ -367,13 +321,11 @@ fn CodeGuide() -> impl IntoView {
         <div class="code-guide" tabindex="-1" role="group" aria-labelledby="code-guide-title">
             <p id="code-guide-title" class="under-way title-medium">
                 <i class="spinner"></i>
-                "Esperando o código"
+                {view::CODE_GUIDE.0}
             </p>
             <CodePicture />
             <ol class="body-medium">
-                <li>"Na Depuração por Wi-Fi, toque na opção de parear com código."</li>
-                <li>"Deixe a janela do código aberta e puxe as notificações."</li>
-                <li>"Digite o código na notificação do Heimdall."</li>
+                {view::CODE_GUIDE.1.map(|line| view! { <li>{line}</li> }).collect_view()}
             </ol>
         </div>
     }

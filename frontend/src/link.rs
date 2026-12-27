@@ -9,7 +9,9 @@ use leptos::task::spawn_local;
 
 use crate::app::{App, Layer, Sheet, instant};
 use crate::bridge::link::{self as bridge, SyncFailure};
-use crate::outlook::{CopyStep, Copying, Decision, Outlook, Phase, Queue, peer_name};
+use crate::outlook::{
+    CopyStep, Copying, Decision, Outlook, Phase, Queue, WAIT_FOR_COPY, peer_name,
+};
 use crate::record::Record;
 use crate::shortcuts::Tap;
 use crate::{clock, storage, text};
@@ -21,8 +23,6 @@ const SILENCE_CHECK: Duration = Duration::from_secs(20);
 const SERVED_AFTER: Duration = Duration::from_secs(4);
 /// An event of this phone's own sync may arrive after its report.
 const ECHO_MS: f64 = 2_000.0;
-pub const COPY_CONTINUES: &str = "A cópia continua. Deixe o Heimdall aberto nos dois celulares.";
-pub const WAIT_FOR_COPY: &str = "Espere a cópia terminar.";
 
 #[derive(Clone, Copy)]
 pub struct Link {

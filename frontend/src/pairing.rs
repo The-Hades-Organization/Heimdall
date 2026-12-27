@@ -1,6 +1,7 @@
 //! Pairing with the other phone, and the menu and dialog around it.
 
 use heimdall_types::{Invitation, Peer};
+use heimdall_view::pairing::{self as view, Scan, Tab, Unpairing, Waited};
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -12,28 +13,12 @@ use crate::clock;
 use crate::icons::{Icon, draw};
 use crate::outlook::peer_name;
 
-/// A shorter validity than this is a mistake, and renewing it would never end.
-const SHORTEST_INVITATION_MS: u64 = 1_000;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tab {
-    Show,
-    Scan,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Code {
     Making,
     /// As a `data:` address of an image.
     Ready(String),
     Expired,
-    Failed(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Scan {
-    Idle,
-    Running,
     Failed(String),
 }
 
@@ -87,17 +72,12 @@ impl Screen {
                 if !self.is_current(turn) {
                     return;
                 }
-                match answer {
-                    Ok(Some(peer)) => return self.finish(peer),
-                    // Nobody is looking at a code that would be renewed in the background.
-                    _ if clock::now() >= expires_at
-                        && (document().hidden() || valid_ms < SHORTEST_INVITATION_MS) =>
-                    {
-                        return self.code.set(Code::Expired);
-                    }
-                    _ if clock::now() >= expires_at => {}
-                    Ok(None) => return self.code.set(Code::Expired),
-                    Err(reason) => return self.code.set(Code::Failed(reason)),
+                let has_expired = clock::now() >= expires_at;
+                match view::after_waiting(answer, has_expired, valid_ms, !document().hidden()) {
+                    Waited::Paired(peer) => return self.finish(peer),
+                    Waited::Again => {}
+                    Waited::Expired => return self.code.set(Code::Expired),
+                    Waited::Failed(reason) => return self.code.set(Code::Failed(reason)),
                 }
             }
         });
@@ -130,7 +110,7 @@ impl Screen {
         let Err(reason) = answer else { return answer };
         let before = self.app.link.peer.get_untracked();
         match bridge::peer().await {
-            Ok(Some(peer)) if before.is_none_or(|before| before.id != peer.id) => Ok(Some(peer)),
+            Ok(Some(peer)) if view::has_worked(before.as_ref(), &peer) => Ok(Some(peer)),
             Ok(_) | Err(_) => Err(reason),
         }
     }
@@ -142,7 +122,7 @@ impl Screen {
         let name = peer_name(&peer.name);
         app.link.paired_with(peer);
         app.close();
-        app.notify(format!("Pareado com o {name}"));
+        app.notify(view::paired_with(&name));
         app.reload(false);
     }
 }
@@ -200,7 +180,7 @@ pub fn Pairing() -> impl IntoView {
                 </button>
                 <div class="heading">
                     <h1 class="title-large" tabindex="-1">
-                        "Parear os celulares"
+                        {view::TITLE}
                     </h1>
                 </div>
             </header>
@@ -218,7 +198,7 @@ pub fn Pairing() -> impl IntoView {
                         }
                     >
                         {draw(Icon::QrCode)}
-                        <span>"Mostrar QR"</span>
+                        <span>{Tab::Show.label()}</span>
                     </button>
                     <button
                         class="label-large pressable"
@@ -228,7 +208,7 @@ pub fn Pairing() -> impl IntoView {
                         on:click=move |_| screen.scan()
                     >
                         {draw(Icon::Camera)}
-                        <span>"Ler QR"</span>
+                        <span>{Tab::Scan.label()}</span>
                     </button>
                 </div>
                 <div role="status">
@@ -241,7 +221,7 @@ pub fn Pairing() -> impl IntoView {
                     .map(|name| {
                         view! {
                             <p class="pairing-note body-medium">
-                                {format!("O Heimdall pareia com um celular por vez. O {name} deixa de estar pareado.")}
+                                {view::replaces(&name)}
                             </p>
                         }
                     })}
@@ -282,22 +262,22 @@ fn CodePane(screen: Screen) -> impl IntoView {
         Code::Making => view! {
             <div class="qr waiting">
                 <i class="spinner"></i>
-                <span class="sr-only">"Preparando o código"</span>
+                <span class="sr-only">{view::MAKING}</span>
             </div>
         }
         .into_any(),
         Code::Ready(image) => view! {
             <div class="qr">
-                <img src=image alt="QR code deste celular" />
+                <img src=image alt=view::PICTURE />
             </div>
-            <p class="instruction title-medium">"No outro celular, toque em Ler QR"</p>
+            <p class="instruction title-medium">{view::SHOW_HINT}</p>
         }
         .into_any(),
         Code::Expired => view! {
             <Trouble
-                title="O código expirou"
-                reason="Cada código vale por pouco tempo.".into()
-                button="Mostrar outro código"
+                title=view::EXPIRED.0
+                reason=view::EXPIRED.1.into()
+                button=view::ANOTHER_CODE
                 icon=Icon::Refresh
                 run=Callback::new(move |()| screen.show_code())
             />
@@ -305,9 +285,9 @@ fn CodePane(screen: Screen) -> impl IntoView {
         .into_any(),
         Code::Failed(reason) => view! {
             <Trouble
-                title="O pareamento não terminou"
+                title=view::NOT_PAIRED
                 reason
-                button="Mostrar outro código"
+                button=view::ANOTHER_CODE
                 icon=Icon::Refresh
                 run=Callback::new(move |()| screen.show_code())
             />
@@ -325,7 +305,7 @@ fn ScanPane(screen: Screen) -> impl IntoView {
                 <div class="viewfinder" aria-hidden="true">
                     <span>{draw(Icon::QrCode)}</span>
                 </div>
-                <p class="instruction title-medium">"Aponte para o QR do outro celular"</p>
+                <p class="instruction title-medium">{view::SCAN_HINT}</p>
                 <button
                     class="button title-medium pressable filled"
                     aria-disabled=move || running().then_some("true")
@@ -338,16 +318,16 @@ fn ScanPane(screen: Screen) -> impl IntoView {
                             draw(Icon::Camera).into_any()
                         }
                     }}
-                    <span>{move || if running() { "Pareando" } else { "Abrir a câmera" }}</span>
+                    <span>{move || if running() { view::PAIRING } else { view::OPEN_CAMERA }}</span>
                 </button>
             }
             .into_any()
         }
         Scan::Failed(reason) => view! {
             <Trouble
-                title="O pareamento não terminou"
+                title=view::NOT_PAIRED
                 reason
-                button="Abrir a câmera"
+                button=view::OPEN_CAMERA
                 icon=Icon::Camera
                 run=Callback::new(move |()| screen.scan())
             />
@@ -386,11 +366,7 @@ pub fn MenuPopup() -> impl IntoView {
         .peer
         .get_untracked()
         .map(|peer| peer_name(&peer.name));
-    let pair_label = if peer.is_some() {
-        "Parear outro celular"
-    } else {
-        "Parear com o outro celular"
-    };
+    let pair_label = view::menu_label(peer.is_some());
     view! {
         <button class="scrim clear" aria-label="Fechar o menu" tabindex="-1" on:click=move |_| app.close()></button>
         <div
@@ -442,7 +418,7 @@ pub fn MenuPopup() -> impl IntoView {
                             }
                         >
                             {draw(Icon::Unlink)}
-                            <span>{format!("Desemparelhar o {name}")}</span>
+                            <span>{view::unpair_label(&name)}</span>
                         </button>
                     }
                 })}
@@ -462,13 +438,6 @@ fn focus_first_item() {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Unpairing {
-    Asking,
-    Running,
-    Failed(String),
-}
-
 #[component]
 pub fn UnpairDialog() -> impl IntoView {
     let app = expect_context::<App>();
@@ -479,7 +448,7 @@ pub fn UnpairDialog() -> impl IntoView {
         .peer
         .get_untracked()
         .map_or_else(|| peer_name(""), |peer| peer_name(&peer.name));
-    let title = format!("Desemparelhar o {name}?");
+    let title = view::unpair_question(&name);
     let stage = RwSignal::new(Unpairing::Asking);
     let running = move || stage.with(|s| *s == Unpairing::Running);
     let unpair = move |_| {
@@ -497,7 +466,7 @@ pub fn UnpairDialog() -> impl IntoView {
                 Ok(()) => {
                     app.link.unpaired();
                     app.close();
-                    app.notify(format!("{name} desemparelhado"));
+                    app.notify(view::unpaired(&name));
                 }
                 // The dialog may have been closed meanwhile.
                 Err(reason) => {
@@ -521,13 +490,7 @@ pub fn UnpairDialog() -> impl IntoView {
                 {title}
             </h2>
             <p id="unpair-text" class="body-medium" aria-live="polite">
-                {move || match stage.get() {
-                    Unpairing::Failed(reason) => reason,
-                    Unpairing::Asking | Unpairing::Running => {
-                        "Os saves e os backups ficam nos dois. Para sincronizar de novo, será preciso parear."
-                            .into()
-                    }
-                }}
+                {move || stage.with(|stage| stage.text().to_owned())}
             </p>
             <div class="choices">
                 <button class="text-button label-large pressable" on:click=move |_| app.close()>
@@ -539,7 +502,7 @@ pub fn UnpairDialog() -> impl IntoView {
                     on:click=unpair
                 >
                     {draw(Icon::Unlink)}
-                    <span>"Desemparelhar"</span>
+                    <span>{view::UNPAIR}</span>
                 </button>
             </div>
         </div>

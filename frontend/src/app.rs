@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use heimdall_types::{Action, Backup, Backups, Game, Glance, SETUP_STEPS, Snapshot, Status};
+use heimdall_view::closing::Closing;
+use heimdall_view::setup::CodePairing;
 use leptos::ev;
 use leptos::html;
 use leptos::prelude::*;
@@ -12,14 +14,14 @@ use wasm_bindgen::prelude::*;
 
 use crate::arrivals::Arrivals;
 use crate::backups::BackupsScreen;
-use crate::closing::{CloseGameDialog, Closing};
+use crate::closing::CloseGameDialog;
 use crate::home::Home;
-use crate::link::{COPY_CONTINUES, Link};
-use crate::outlook::{Outlook, Phase};
+use crate::link::Link;
+use crate::outlook::{COPY_CONTINUES, Outlook, Phase};
 use crate::pairing::{MenuPopup, Pairing, UnpairDialog};
 use crate::panel::{self, Failure, Panel, PanelAction};
 use crate::restore::{Errand, Request, RestoreDialog, Stage};
-use crate::setup::{CodePairing, Setup};
+use crate::setup::Setup;
 use crate::sheet::Sheets;
 use crate::shortcuts::Tap;
 use crate::storage::GameList;
