@@ -26,20 +26,21 @@ class ScreenWatch : ContentProvider(), Application.ActivityLifecycleCallbacks {
         onInterface(activity) { NshBridge.onCreated(activity) }
 
     override fun onActivityStarted(activity: Activity) =
-        onInterface(activity) { NshBridge.onScreen(NshBridge.STARTED) }
+        onInterface(activity) { NshBridge.onStarted(activity) }
 
     override fun onActivityResumed(activity: Activity) =
         onInterface(activity) { NshBridge.onResumed(activity) }
 
     override fun onActivityPaused(activity: Activity) =
-        onInterface(activity) { NshBridge.onScreen(NshBridge.PAUSED) }
+        onInterface(activity) { NshBridge.onPaused(activity) }
 
     override fun onActivityStopped(activity: Activity) =
         onInterface(activity) { NshBridge.onStopped(activity) }
 
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 
-    override fun onActivityDestroyed(activity: Activity) = Unit
+    override fun onActivityDestroyed(activity: Activity) =
+        onInterface(activity) { NshBridge.onDestroyed(activity) }
 
     override fun query(
         uri: Uri,

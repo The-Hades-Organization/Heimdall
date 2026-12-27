@@ -38,6 +38,9 @@ internal object NshBridge {
     private var isListening = false
     private var last = STOPPED
 
+    /** The interface that came to the screen last. There may be two for a moment. */
+    private var shown: Activity? = null
+
     /** In Rust. Exactly one of the two texts is not null. */
     @JvmStatic
     external fun answer(id: Long, value: String?, error: String?)
@@ -84,18 +87,34 @@ internal object NshBridge {
         if (plugin == null) plugin = BridgePlugin(activity)
     }
 
+    fun onStarted(activity: Activity) {
+        shown = activity
+        onScreen(STARTED)
+    }
+
     fun onResumed(activity: Activity) {
+        shown = activity
         plugin?.onShown(activity)
         onScreen(RESUMED)
     }
 
+    fun onPaused(activity: Activity) {
+        if (activity === shown) onScreen(PAUSED)
+    }
+
     fun onStopped(activity: Activity) {
         plugin?.onHidden(activity)
+        // Android may stop an old one after the next is already on the screen.
+        if (activity !== shown) return
         // A new font size or theme recreates it at once: no one left.
         if (!activity.isChangingConfigurations) onScreen(STOPPED)
     }
 
-    fun onScreen(state: Int) {
+    fun onDestroyed(activity: Activity) {
+        if (activity === shown) shown = null
+    }
+
+    private fun onScreen(state: Int) {
         last = state
         if (isListening) screen(state)
     }
