@@ -43,6 +43,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 pub use courier::{Courier, Delivered, Visit};
+pub use fetched::Lineage;
 pub use parcel::clear;
 pub use queue::{Queue, SETTLE};
 pub use ready::Ready;
@@ -229,7 +230,8 @@ impl<P: Phone> Link<P> {
     }
 
     /// To be called before anything but this connection replaces a save, such as a restored
-    /// backup. An error is no reason to stop it.
+    /// backup. After an error it must not happen: nobody would know that the version put in
+    /// place did not come after the other.
     pub fn before_replacing(&self) -> Result<()> {
         self.inner.doubt()
     }

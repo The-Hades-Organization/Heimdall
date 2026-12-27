@@ -4,7 +4,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, Weak};
 
 use heimdall_cloud::{File, Histories, History, MAX_CONTENT, Package, Relation};
 use heimdall_types::{Arrival, Catalog, Conflict, Copied, Direction, Peer, Verdict, Version};
@@ -45,12 +46,61 @@ pub struct Past {
 
 impl Past {
     /// A damaged file starts over: the person is asked more, and nothing is lost.
-    pub fn open(store: &Store) -> Result<Self> {
+    fn open(store: &Store) -> Result<Self> {
         Ok(Self {
             histories: store.read_or_default(HISTORY)?,
             changes: 0,
             changed: HashMap::new(),
         })
+    }
+
+    /// The same one for all in this process that use the folder: the work with the app
+    /// closed may run while a connection is alive, and neither may undo what the other wrote.
+    pub fn shared(store: &Store) -> Result<Arc<Mutex<Self>>> {
+        static OPEN: Mutex<BTreeMap<PathBuf, Weak<Mutex<Past>>>> = Mutex::new(BTreeMap::new());
+        let mut open = lock(&OPEN);
+        open.retain(|_, past| past.strong_count() > 0);
+        if let Some(past) = open.get(store.folder()).and_then(Weak::upgrade) {
+            return Ok(past);
+        }
+        let past = Arc::new(Mutex::new(Self::open(store)?));
+        open.insert(store.folder().to_owned(), Arc::downgrade(&past));
+        Ok(past)
+    }
+
+    fn observe(&mut self, store: &Store, catalog: &Catalog, mark: u64) -> Result<()> {
+        let view = View::new(catalog.clone());
+        let known = self.histories.keys().cloned();
+        let listed = catalog.versions.iter();
+        let mut save_ids: Vec<_> = listed.map(|version| version.save.id.clone()).collect();
+        save_ids.extend(known.filter(|save_id| view.version(save_id).is_none()));
+        save_ids.retain(|save_id| {
+            view.look_up(save_id) != Found::Unknown
+                && self.changed.get(save_id).is_none_or(|at| *at <= mark)
+        });
+        self.change(store, &save_ids, |save_id, history| {
+            match view.look_up(save_id) {
+                Found::Exactly(now) => history.observe(Some(now)),
+                Found::Nothing => history.observe(None),
+                Found::Unknown => {}
+            }
+        })
+    }
+
+    /// What is in place may be replaced now by something that came after nothing. If that
+    /// cannot be written, everything known is forgotten, which says less and never lies.
+    fn doubt(&mut self, store: &Store) -> Result<()> {
+        let save_ids: Vec<_> = self.histories.keys().cloned().collect();
+        let noted = self.change(store, &save_ids, |_, history| history.doubt());
+        if noted.is_err() {
+            store.remove(HISTORY)?;
+            self.histories.clear();
+            self.changes += 1;
+            for save_id in save_ids {
+                self.changed.insert(save_id, self.changes);
+            }
+        }
+        Ok(())
     }
 
     /// To be taken before reading the saves.
@@ -86,6 +136,46 @@ impl Past {
     }
 }
 
+/// What the versions in place came after, for the work with the app closed. It has nothing
+/// of [`crate::Link`], which may be alive in the same process.
+pub struct Lineage {
+    store: Store,
+    past: Arc<Mutex<Past>>,
+    id: String,
+}
+
+impl Lineage {
+    /// `private` is the folder of [`crate::Folders`].
+    pub fn open(private: &Path) -> Result<Self> {
+        let store = Store::open(private.to_owned())?;
+        Ok(Self {
+            past: Past::shared(&store)?,
+            id: id_of(&store.identity()?.public),
+            store,
+        })
+    }
+
+    /// This phone, as the other ones know it.
+    pub fn me(&self, name: &str) -> Peer {
+        Peer {
+            id: self.id.clone(),
+            name: clean_name(name),
+        }
+    }
+
+    /// To be taken before reading the saves.
+    pub fn mark(&self) -> u64 {
+        lock(&self.past).mark()
+    }
+
+    /// Unlike for a connection, an error matters: whoever sends would say too little.
+    pub fn observe(&self, catalog: &Catalog, mark: u64) -> Result<Histories> {
+        let mut past = lock(&self.past);
+        past.observe(&self.store, catalog, mark)?;
+        Ok(past.histories.clone())
+    }
+}
+
 impl<P: Phone> Inner<P> {
     pub fn me(&self) -> Peer {
         Peer {
@@ -97,23 +187,7 @@ impl<P: Phone> Inner<P> {
     /// Writes down which versions are in place. What changed after `mark` was already
     /// newer than this reading.
     pub fn observe(&self, catalog: &Catalog, mark: u64) {
-        let view = View::new(catalog.clone());
-        let mut past = lock(&self.past);
-        let known = past.histories.keys().cloned();
-        let listed = catalog.versions.iter();
-        let mut save_ids: Vec<_> = listed.map(|version| version.save.id.clone()).collect();
-        save_ids.extend(known.filter(|save_id| view.version(save_id).is_none()));
-        save_ids.retain(|save_id| {
-            view.look_up(save_id) != Found::Unknown
-                && past.changed.get(save_id).is_none_or(|at| *at <= mark)
-        });
-        let observed = past.change(&self.store, &save_ids, |save_id, history| {
-            match view.look_up(save_id) {
-                Found::Exactly(now) => history.observe(Some(now)),
-                Found::Nothing => history.observe(None),
-                Found::Unknown => {}
-            }
-        });
+        let observed = lock(&self.past).observe(&self.store, catalog, mark);
         if let Err(message) = observed {
             // The next reading finds the same, or asks more.
             eprintln!("history: {message}");
@@ -133,9 +207,7 @@ impl<P: Phone> Inner<P> {
     }
 
     pub fn doubt(&self) -> Result<()> {
-        let mut past = lock(&self.past);
-        let save_ids: Vec<_> = past.histories.keys().cloned().collect();
-        past.change(&self.store, &save_ids, |_, history| history.doubt())
+        lock(&self.past).doubt(&self.store)
     }
 
     pub async fn trust(&self) -> Result<()> {

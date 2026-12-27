@@ -38,6 +38,9 @@ impl DriveWork for FakeWork {
     }
 
     async fn drive_send(&self) -> Result<CloudSent, String> {
+        if self.drive.is_slow.load(Ordering::Relaxed) {
+            self.may_end.notified().await;
+        }
         let failing = self.drive.failing.lock().unwrap().clone();
         let failure = |save_id| CloudFailure {
             save_id,
@@ -208,4 +211,87 @@ async fn after_playing_nothing_is_told_as_sent_and_the_list_is_made_again() {
     session.reload(true);
     once(&session, again).await;
     assert!(lists() > before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn coming_back_asks_drive_only_with_its_screen_open() {
+    let session = session([]);
+    *session.work.drive.state.lock().unwrap() = Some(CloudState::SignedIn);
+    session.set_shown(true);
+    session.open_drive();
+    once(&session, |r| r.screens.drive.list.is_some()).await;
+    let lists = || session.work.drive.lists.load(Ordering::Relaxed);
+    let come_back = async || {
+        session.set_shown(false);
+        session.set_shown(true);
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    };
+    let before = lists();
+    session.close_drive();
+    come_back().await;
+    assert_eq!(lists(), before);
+    // The old list is not shown again, though.
+    session.open_drive();
+    once(&session, |r| r.screens.drive.list.is_some()).await;
+    assert_eq!(lists(), before + 1);
+    come_back().await;
+    assert!(lists() > before + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_in_the_middle_of_a_send_ends_with_its_result() {
+    let session = session([]);
+    *session.work.drive.state.lock().unwrap() = Some(CloudState::SignedIn);
+    session.work.drive.is_slow.store(true, Ordering::Relaxed);
+    session.set_shown(true);
+    session.open_drive();
+    rest(&session).await;
+    session.work.drive.failing.lock().unwrap().push("a".into());
+    session.run_drive(Task::Send);
+    once(&session, |r| r.screens.drive.task == Some(Task::Send)).await;
+    session.set_shown(false);
+    session.close_drive();
+    session.work.may_end.notify_one();
+    let drive = rest(&session).await;
+    assert!(!drive.is_sent);
+    assert!(matches!(drive.trouble, Some((Task::Send, _))));
+}
+
+/// The process ended with the send.
+#[tokio::test(start_paused = true)]
+async fn a_send_that_was_cut_is_told_the_next_time() {
+    let folder = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../.tmp/heimdall-host-tests")
+        .join(format!("{}-cut", std::process::id()));
+    let start = || {
+        let mut work = FakeWork::default();
+        work.keeps.folder = Some(folder.clone());
+        *work.drive.state.lock().unwrap() = Some(CloudState::SignedIn);
+        work.drive.is_slow.store(true, Ordering::Relaxed);
+        Session::new(work, tokio::runtime::Handle::current())
+    };
+    let cut = start();
+    cut.open_drive();
+    rest(&cut).await;
+    cut.run_drive(Task::Send);
+    once(&cut, |r| r.screens.drive.task == Some(Task::Send)).await;
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+
+    let next = start();
+    next.open_drive();
+    once(&next, |r| r.screens.drive.list.is_some()).await;
+    let drive = rest(&next).await;
+    let Some((Task::Send, DriveTrouble::Told(told))) = drive.trouble else {
+        panic!("{:?}", drive.trouble);
+    };
+    assert!(told.contains("parou"), "{told}");
+    // Sent now, it is over.
+    next.run_drive(Task::Send);
+    next.work.may_end.notify_one();
+    let done = once(&next, |r| r.screens.drive.is_sent).await;
+    assert_eq!(done.screens.drive.trouble, None);
+    let last = start();
+    last.open_drive();
+    assert_eq!(rest(&last).await.trouble, None);
+    std::fs::remove_dir_all(folder).unwrap();
 }

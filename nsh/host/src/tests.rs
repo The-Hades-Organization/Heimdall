@@ -5,7 +5,7 @@ pub mod keeper;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -193,6 +193,8 @@ pub struct FakeDrive {
     pub failing: Mutex<Vec<String>>,
     pub unread: Mutex<Vec<Game>>,
     pub lists: AtomicU32,
+    /// A send waits for the test.
+    pub is_slow: AtomicBool,
 }
 
 /// An engine that does what the test says.

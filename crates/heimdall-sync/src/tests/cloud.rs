@@ -265,6 +265,38 @@ async fn a_restored_backup_is_a_question_to_the_other_phone() {
     assert!(matches!(arrival.comparison.verdict, Verdict::Ask(_)));
 }
 
+/// Nothing can be written, and even so the restore does not pass for what came after.
+#[tokio::test]
+async fn a_restore_that_cannot_be_noted_is_still_a_question() {
+    let ana = Handset::new("Ana");
+    let drive = Drive::beside(&ana);
+    ana.play(WORLD, "a2");
+    drive.send(&ana).await.unwrap();
+    let bia = Handset::new("Bia");
+    let arrival = drive.bring_only(&bia).await;
+    accept(&bia, &arrival).await;
+
+    let link = ana.root.join("private");
+    let draft = link.join(".history.json.draft");
+    std::fs::create_dir(&draft).unwrap();
+    ana.link.before_replacing().unwrap();
+    assert!(!link.join("history.json").exists());
+    ana.play(WORLD, "a1");
+    // Not even now, and then the app dies.
+    ana.link.after_replacing().await.ok();
+    let ana = ana.restart().await;
+    std::fs::remove_dir(&draft).unwrap();
+    drive.send(&ana).await.unwrap();
+    let arrival = drive.bring_only(&bia).await;
+    assert!(matches!(arrival.comparison.verdict, Verdict::Ask(_)));
+
+    // When not even that can be done, it is an error, for nothing to be restored.
+    std::fs::create_dir(&draft).unwrap();
+    std::fs::remove_file(link.join("history.json")).unwrap();
+    std::fs::create_dir_all(link.join("history.json/full")).unwrap();
+    assert!(ana.link.before_replacing().is_err());
+}
+
 struct Random(u64);
 
 impl Random {

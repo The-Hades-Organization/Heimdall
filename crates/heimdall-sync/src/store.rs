@@ -55,6 +55,10 @@ pub fn id_of(key: &Key) -> String {
 }
 
 impl Store {
+    pub fn folder(&self) -> &Path {
+        &self.0
+    }
+
     pub fn open(folder: PathBuf) -> Result<Self> {
         fs::DirBuilder::new()
             .recursive(true)
@@ -120,6 +124,14 @@ impl Store {
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
+        }
+    }
+
+    /// Works with no room left, when nothing can be written.
+    pub fn remove(&self, name: &str) -> Result<()> {
+        match fs::remove_file(self.0.join(name)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(not_saved(error)),
+            _ => Ok(()),
         }
     }
 

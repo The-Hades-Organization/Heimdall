@@ -21,6 +21,11 @@ impl Ui {
             self.keeping.collapsed[i].set(closed.backups.contains(&game));
         }
         effect(move || live.set_cover(self.cover()));
+        effect(move || {
+            if !self.keeping.is_drive_open.get() {
+                live.close_drive();
+            }
+        });
         // Android answers about a widget only by having it, or not, when the app is back.
         effect(move || {
             if lifecycle() == Lifecycle::Active && self.keeping.are_shortcuts_open.get_untracked() {

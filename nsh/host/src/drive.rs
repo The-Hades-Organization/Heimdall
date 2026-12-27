@@ -8,7 +8,9 @@ use std::sync::Arc;
 use heimdall_cloud::AccountState;
 use heimdall_engine::{Engine, Host};
 use heimdall_types::{Arrival, CloudList, CloudSent, CloudState, DriveTrouble};
-use heimdall_view::drive::{BROUGHT, NOT_READ, NOTHING_TO_SEND, folder_not_sent, not_all_sent};
+use heimdall_view::drive::{
+    BROUGHT, NOT_READ, NOTHING_TO_SEND, SEND_CUT, folder_not_sent, not_all_sent,
+};
 
 use crate::google::GoogleAccount;
 use crate::session::{BROKE, Note, Session, Work, caught};
@@ -100,6 +102,10 @@ pub struct Drive {
     pub task: Option<Task>,
     /// `None` until the first list.
     pub list: Option<CloudList>,
+    /// Its screen shows, or did when the app was left.
+    pub is_open: bool,
+    /// The app was closed in the middle of the last send.
+    was_cut: bool,
     /// Everything was sent since the screen opened.
     pub is_sent: bool,
     /// The saves may have changed since the list was asked for.
@@ -109,6 +115,16 @@ pub struct Drive {
 }
 
 impl Drive {
+    /// What a send that the end of the process cut leaves for the next one to tell.
+    pub(crate) fn after(was_sending: bool) -> Self {
+        let told = DriveTrouble::Told(SEND_CUT.into());
+        Self {
+            was_cut: was_sending,
+            trouble: was_sending.then_some((Task::Send, told)),
+            ..Self::default()
+        }
+    }
+
     /// Both read the saves, or write where a copy does.
     pub(crate) fn is_moving(&self) -> bool {
         self.task.as_ref().is_some_and(Task::moves)
@@ -123,8 +139,16 @@ impl Task {
 
 impl<W: Work> Session<W> {
     pub fn open_drive(self: &Arc<Self>) {
-        self.change(|state| state.screens.drive.is_sent = false);
+        self.change(|state| {
+            state.screens.drive.is_open = true;
+            state.screens.drive.is_sent = false;
+        });
         self.run_drive(Task::Load);
+    }
+
+    /// Nothing more is asked of Drive by itself.
+    pub fn close_drive(&self) {
+        self.change(|state| state.screens.drive.is_open = false);
     }
 
     /// Does nothing while another one goes on.
@@ -146,7 +170,10 @@ impl<W: Work> Session<W> {
     fn list_again(self: &Arc<Self>) {
         let is_due = self.change(|state| {
             let drive = &state.screens.drive;
-            drive.is_old && drive.task.is_none() && drive.state == Some(CloudState::SignedIn)
+            drive.is_open
+                && drive.is_old
+                && drive.task.is_none()
+                && drive.state == Some(CloudState::SignedIn)
         });
         if is_due {
             self.begin_drive(Task::Load, true);
@@ -165,13 +192,15 @@ impl<W: Work> Session<W> {
                 drive.task = Some(task.clone());
                 drive.is_old = false;
                 // What a send told stays while only the list is made again.
-                let stays = is_again
+                let is_told = is_again
                     && matches!(
                         drive.trouble,
                         Some((Task::Send | Task::Bring(_), DriveTrouble::Told(_)))
                     );
-                if !stays {
+                let is_cut = drive.was_cut && task == Task::Load;
+                if !is_told && !is_cut {
                     drive.trouble = None;
+                    drive.was_cut = false;
                 }
             }
             begins
@@ -221,7 +250,10 @@ impl<W: Work> Session<W> {
             }
             Task::Send => {
                 self.change(|state| state.screens.drive.is_sent = false);
-                let sent = self.send_drive().await;
+                self.store.keep_sending(true);
+                let sent = caught(BROKE, async { Ok(self.send_drive().await) }).await;
+                let sent = sent.unwrap_or(Err(DriveTrouble::Failed));
+                self.store.keep_sending(false);
                 self.change(|state| {
                     let drive = &mut state.screens.drive;
                     // A save that changed on the way may have gone as it was before.

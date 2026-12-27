@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 const FOLDER: &str = "screen";
 const SNAPSHOT: &str = "snapshot.json";
 const RECORD: &str = "comparison.json";
+const SENDING: &str = "sending.json";
 const CLOSED: &str = "closed.json";
 
 /// The games whose group is closed, in each of the two lists.
@@ -62,6 +63,15 @@ impl Store {
 
     pub fn keep_closed(&self, closed: &Closed) {
         self.write(CLOSED, closed);
+    }
+
+    /// Whether a send to Drive was under way when the process ended.
+    pub fn was_sending(&self) -> bool {
+        self.read(SENDING).unwrap_or(false)
+    }
+
+    pub fn keep_sending(&self, is_sending: bool) {
+        self.write(SENDING, &is_sending);
     }
 
     fn read<T: DeserializeOwned>(&self, name: &str) -> Option<T> {

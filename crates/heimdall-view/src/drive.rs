@@ -20,6 +20,9 @@ pub const SEND: &str = "Enviar agora";
 pub const SENDING: &str = "Enviando";
 pub const SENT: &str = "Já está no Drive";
 pub const NOTHING_TO_SEND: &str = "Nenhum save encontrado neste celular.";
+/// The app was closed in the middle.
+pub const SEND_CUT: &str = "O último envio parou antes do fim, porque o Heimdall foi fechado. \
+     O que já foi enviado continua no Drive. Envie de novo.";
 /// After [`not_all_sent`].
 pub const NOT_READ: &str = "Atualize a lista de saves e envie de novo.";
 pub const BRING: &str = "Trazer";

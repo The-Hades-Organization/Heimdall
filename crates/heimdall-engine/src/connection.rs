@@ -265,15 +265,9 @@ impl<H: Host> Engine<H> {
     }
 
     /// For the restored version not to pass for one that came after the one it replaces.
-    pub(crate) async fn before_restoring(self: &Arc<Self>) {
-        // Only on the disk, and no reason to keep a backup from coming back.
-        let noted = match self.link().await {
-            Ok(link) => link.before_replacing(),
-            Err(message) => Err(message),
-        };
-        if let Err(message) = noted {
-            eprintln!("history: {message}");
-        }
+    /// Without that note, nothing is restored.
+    pub(crate) async fn before_restoring(self: &Arc<Self>) -> Result<()> {
+        self.link().await?.before_replacing()
     }
 
     pub(crate) async fn after_restoring(self: &Arc<Self>) {

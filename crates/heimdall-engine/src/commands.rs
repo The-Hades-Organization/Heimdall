@@ -22,6 +22,9 @@ const UNREADABLE_RESTORE: &str = "O Heimdall não entendeu a resposta da restaur
 const UNREADABLE_ACCEPT: &str = "O Heimdall não entendeu a resposta e não sabe se terminou. \
      Atualize a lista e confira se o aviso continua.";
 
+const NOT_NOTED: &str = "O Heimdall não conseguiu gravar os próprios dados, então não restaurou \
+     nada. Libere espaço no celular e tente de novo.";
+
 const UNREADABLE_CLOSE: &str = "O Heimdall não sabe se o jogo fechou.";
 
 impl<H: Host> Engine<H> {
@@ -66,7 +69,10 @@ impl<H: Host> Engine<H> {
         let engine = self.clone();
         let request = Request::Restore { backup_id: id };
         let work = async move {
-            engine.before_restoring().await;
+            if let Err(reason) = engine.before_restoring().await {
+                eprintln!("history: {reason}");
+                return Err(Failure::NotStarted(NOT_NOTED.into()));
+            }
             let answer = engine.ask(&request).await;
             let reply = answer.as_ref().ok().and_then(|json| parse_reply(json));
             // Or the program may still be at it.

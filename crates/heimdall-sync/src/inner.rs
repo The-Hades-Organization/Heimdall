@@ -92,7 +92,7 @@ pub struct Inner<P> {
     paired: Mutex<Option<Paired>>,
     ledger: Mutex<Ledger>,
     /// What the versions in place came after. See [`crate::fetched`].
-    pub past: Mutex<Past>,
+    pub past: Arc<Mutex<Past>>,
     /// What was brought by the person from elsewhere.
     pub fetched: Ready,
     /// The other phone leads. This one may be waiting for its turn meanwhile.
@@ -155,7 +155,7 @@ impl<P: Phone> Inner<P> {
             paired: Mutex::new(store.paired()?),
             ledger: Mutex::new(Ledger::open(&store)?),
             is_serving: Mutex::default(),
-            past: Mutex::new(Past::open(&store)?),
+            past: Past::shared(&store)?,
             fetched: Ready::lasting(folders.private.join("fetched")),
             ready: Ready::new(folders.ready.clone()),
             arrived: Ready::lasting(folders.arrived.clone()),
