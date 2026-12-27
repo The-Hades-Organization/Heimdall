@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 heimdall-types.workspace = true
+heimdall-cloud.workspace = true
 heimdall-adb.workspace = true
 heimdall-core.workspace = true
 heimdall-sync.workspace = true

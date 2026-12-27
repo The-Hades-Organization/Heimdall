@@ -148,6 +148,9 @@ pub struct Arrival {
     pub fingerprint: String,
     /// Of what this phone had when compared.
     pub expected: Option<String>,
+    /// The phone that sent it through Drive. `None` when the paired one left it here.
+    #[serde(default)]
+    pub from: Option<Peer>,
 }
 
 /// Name of the Tauri event that says that there is a new [`Arrival`].

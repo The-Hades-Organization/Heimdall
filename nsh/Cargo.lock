@@ -1014,6 +1014,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "heimdall-cloud"
+version = "1.5.0"
+dependencies = [
+ "heimdall-types",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "heimdall-core"
 version = "1.5.0"
 dependencies = [
@@ -1032,6 +1042,7 @@ name = "heimdall-engine"
 version = "1.5.0"
 dependencies = [
  "heimdall-adb",
+ "heimdall-cloud",
  "heimdall-core",
  "heimdall-privileged",
  "heimdall-sync",
@@ -1091,6 +1102,7 @@ version = "1.5.0"
 dependencies = [
  "flate2",
  "getrandom 0.4.4",
+ "heimdall-cloud",
  "heimdall-types",
  "qrcode",
  "serde",

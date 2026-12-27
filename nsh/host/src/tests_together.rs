@@ -28,6 +28,7 @@ fn arrival() -> Arrival {
     let mut comparison = plan("any", 1).comparisons.remove(0);
     comparison.verdict = Verdict::Go(Direction::Receive);
     Arrival {
+        from: None,
         comparison,
         fingerprint: "new".into(),
         expected: None,
