@@ -116,6 +116,33 @@ pub enum Details {
     },
 }
 
+impl Details {
+    /// Whether this has less progress than `old`, as a save restored or made again with the
+    /// same name.
+    pub fn went_back(&self, old: &Self) -> bool {
+        use Details::{Character, Farm, World};
+        match (self, old) {
+            (Farm { played_ms: new, .. }, Farm { played_ms: old, .. })
+            | (Character { played_ms: new, .. }, Character { played_ms: old, .. }) => new < old,
+            // Terraria keeps no play time of a world.
+            (
+                World {
+                    seed: new_seed,
+                    times_saved: new,
+                    ..
+                },
+                World {
+                    seed: old_seed,
+                    times_saved: old,
+                    ..
+                },
+            ) => new_seed != old_seed || new < old,
+            // The id settles the kind, so both are of the same.
+            _ => false,
+        }
+    }
+}
+
 /// Why the details are missing or cannot be trusted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

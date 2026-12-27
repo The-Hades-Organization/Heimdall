@@ -82,6 +82,17 @@ struct State {
     /// The last one sent of each save.
     saves: BTreeMap<String, Last>,
     outgoing: Option<Outgoing>,
+    /// Contents that had no version, and when the shelf first showed them so.
+    #[serde(default)]
+    lost: BTreeMap<String, u64>,
+}
+
+/// What the notes of this phone say that has to be on the shelf.
+pub(crate) struct Needed {
+    /// The id of the last version of each save.
+    pub versions: BTreeMap<String, String>,
+    /// Of those versions, and of a send that was cut.
+    pub contents: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -142,14 +153,34 @@ impl Mailbox {
         self.sending.lock().await
     }
 
-    /// The id of the last version of the save that this phone remembers sending.
-    pub(crate) fn last_sent(&self, save_id: &str) -> Result<Option<String>> {
-        Ok(self.state()?.saves.remove(save_id).map(|last| last.id))
+    pub(crate) fn needed(&self) -> Result<Needed> {
+        let state = self.state()?;
+        let contents = state.saves.values().map(|last| last.content_id.clone());
+        let halfway = state.outgoing.map(|outgoing| outgoing.content_id);
+        Ok(Needed {
+            contents: contents.chain(halfway).collect(),
+            versions: state
+                .saves
+                .into_iter()
+                .map(|(save_id, last)| (save_id, last.id))
+                .collect(),
+        })
     }
 
-    /// The id of the content of a send that was cut.
-    pub(crate) fn on_its_way(&self) -> Result<Option<String>> {
-        Ok(self.state()?.outgoing.map(|outgoing| outgoing.content_id))
+    /// Notes that the contents `lost` have no version at the time `now` of the shelf, and
+    /// forgets the others. Returns since when each one is known to be so.
+    pub(crate) fn note_lost(&self, lost: &[&Entry], now: u64) -> Result<BTreeMap<String, u64>> {
+        let mut state = self.state()?;
+        let since = |entry: &&Entry| {
+            let since = state.lost.get(&entry.id).copied().unwrap_or(now);
+            (entry.id.clone(), since)
+        };
+        let noted: BTreeMap<_, _> = lost.iter().map(since).collect();
+        if noted != state.lost {
+            state.lost.clone_from(&noted);
+            self.keep(&state)?;
+        }
+        Ok(noted)
     }
 
     /// Every version there is, of every phone.

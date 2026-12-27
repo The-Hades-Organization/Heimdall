@@ -2,6 +2,7 @@
 //! comes to this phone by a tap and in no other way. Runs without a screen and tells nobody
 //! when it fails, as it tries again by itself: the screen of Drive says it.
 
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -10,7 +11,7 @@ use std::time::Duration;
 use heimdall_cloud::{File, Histories, MailError, Mailbox, Package, Sent, Shelf, ShelfError};
 use heimdall_core::transfer::{self, AHEAD};
 use heimdall_sync::{Lineage, Queue, SETTLE};
-use heimdall_types::{Request, Survey, Version, Warning};
+use heimdall_types::{Reply, Request, Survey, Version, Warning};
 use serde::{Deserialize, Serialize};
 use tokio::time::{Instant, sleep};
 
@@ -25,9 +26,11 @@ const MAX_WAIT: Duration = Duration::from_secs(2 * 60);
 const DRIVE: &str = "drive";
 const STATE: &str = "auto.json";
 
+const NOT_COPIED: &str = "Um save não pôde ser copiado, mesmo tentando mais de uma vez.";
+const TRY_BY_HAND: &str = "Abra o Heimdall e toque em Enviar agora.";
 const BY_HAND: &str = "Um save é grande demais para ir sozinho. Toque em Enviar agora.";
 
-type Result<T> = std::result::Result<T, String>;
+type Result<T, E = String> = std::result::Result<T, E>;
 
 /// What came of a run, for the log.
 #[derive(Debug, Default, PartialEq)]
@@ -38,14 +41,43 @@ pub struct Done {
 
 /// Of the last run that had something to send.
 #[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 struct State {
     failure: Option<String>,
+    /// The versions that could not be copied, by save.
+    not_taken: BTreeMap<String, NotTaken>,
 }
+
+#[derive(Serialize, Deserialize)]
+struct NotTaken {
+    fingerprint: String,
+    times: u32,
+}
+
+/// Why a save could not be copied.
+#[derive(Debug, PartialEq)]
+pub enum Refusal {
+    /// Ready for the person to read.
+    Told(String),
+    /// For the log.
+    Unexplained(String),
+}
+
+/// The first times, most likely the save was changing.
+const TOLD_AFTER: u32 = 3;
 
 /// Why the last versions did not go, ready for the person to read.
 pub fn failure(private: &Path) -> Option<String> {
-    let data = std::fs::read(private.join(FOLDER).join(STATE)).ok()?;
-    serde_json::from_slice::<State>(&data).ok()?.failure
+    state(private).failure
+}
+
+/// A damaged one starts over: the person hears of a failure later.
+fn state(private: &Path) -> State {
+    let data = std::fs::read(private.join(FOLDER).join(STATE));
+    let state = data
+        .ok()
+        .and_then(|data| serde_json::from_slice(&data).ok());
+    state.unwrap_or_default()
 }
 
 /// Whoever turns it on later starts over, with everything that is not there yet.
@@ -56,8 +88,8 @@ pub fn forget(private: &Path) {
     }
 }
 
-fn keep(private: &Path, failure: Option<String>) {
-    let kept = serde_json::to_vec(&State { failure }).map_err(std::io::Error::other);
+fn keep(private: &Path, state: &State) {
+    let kept = serde_json::to_vec(state).map_err(std::io::Error::other);
     let path = private.join(FOLDER).join(STATE);
     if let Err(error) = kept.and_then(|data| std::fs::write(path, data)) {
         eprintln!("drive: {error}");
@@ -80,7 +112,7 @@ pub async fn run(errand: &Errand, shelf: Arc<dyn Shelf>) -> Result<Done> {
 pub trait Saves {
     fn survey(&self) -> impl Future<Output = Result<Survey>>;
     /// Copies of the files of the version, if it is still in place.
-    fn take(&self, version: &Version) -> impl Future<Output = Result<Vec<File>>>;
+    fn take(&self, version: &Version) -> impl Future<Output = Result<Vec<File>, Refusal>>;
 }
 
 impl Saves for Program<'_> {
@@ -88,14 +120,21 @@ impl Saves for Program<'_> {
         self.ask(&Request::Survey).await
     }
 
-    async fn take(&self, version: &Version) -> Result<Vec<File>> {
+    async fn take(&self, version: &Version) -> Result<Vec<File>, Refusal> {
         let save_id = version.save.id.clone();
         let request = Request::Prepare {
             save_id: save_id.clone(),
         };
-        let parcel: heimdall_types::Parcel = self.ask(&request).await?;
+        let reply = self.reply(&request).await.map_err(Refusal::Unexplained)?;
+        let parcel: heimdall_types::Parcel = match reply {
+            Reply::Ok(parcel) => parcel,
+            Reply::Error(reason) | Reply::Unsure(reason) | Reply::GameOpen { reason, .. } => {
+                return Err(Refusal::Told(reason));
+            }
+        };
         let ahead = Path::new(AHEAD);
-        let folder = heimdall_sync::parcel_folder(ahead, &parcel.id).ok_or("not a parcel")?;
+        let folder = heimdall_sync::parcel_folder(ahead, &parcel.id);
+        let folder = folder.ok_or_else(|| Refusal::Unexplained("not a parcel".into()))?;
         let found = transfer::identify(ahead, &save_id, &parcel.id);
         let files = found.and_then(|found| {
             if version.fingerprint.as_ref() != Some(&found) {
@@ -107,7 +146,7 @@ impl Saves for Program<'_> {
         if let Err(error) = std::fs::remove_dir_all(&folder) {
             eprintln!("copy for drive: {error}");
         }
-        files
+        files.map_err(Refusal::Unexplained)
     }
 }
 
@@ -157,18 +196,31 @@ impl Work {
         if versions.is_empty() {
             return Ok(done);
         }
+        let mut state = state(&self.folder);
+        state.not_taken.retain(|id, not_taken| {
+            let mut found = survey.catalog.versions.iter();
+            found.any(|version| {
+                version.save.id == *id
+                    && version.fingerprint.as_ref() == Some(&not_taken.fingerprint)
+            })
+        });
         let ended = self
-            .send(saves, &versions, &histories, &mut queue, &mut done)
+            .send(
+                saves, &versions, &histories, &mut queue, &mut state, &mut done,
+            )
             .await;
-        match &ended {
-            Ok(_) => queue.met(),
-            Err(reason) => {
-                done.failures.push(reason.clone());
-                queue.missed(now());
-            }
+        if let Err(reason) = &ended {
+            done.failures.push(reason.clone());
+        }
+        // One that cannot be copied waits longer each time too.
+        if done.failures.is_empty() {
+            queue.met();
+        } else {
+            queue.missed(now());
         }
         queue.save(&folder)?;
-        keep(&self.folder, ended.unwrap_or_else(Some));
+        state.failure = ended.unwrap_or_else(Some);
+        keep(&self.folder, &state);
         Ok(done)
     }
 
@@ -180,6 +232,7 @@ impl Work {
         versions: &[&Version],
         histories: &Histories,
         queue: &mut Queue,
+        state: &mut State,
         done: &mut Done,
     ) -> Result<Option<String>> {
         let listing = self.mailbox.list(&self.shelf).await.map_err(explain)?;
@@ -187,6 +240,7 @@ impl Work {
         let mut ended = Ok(());
         // Trying again would not help, so it does not count as a failure of the run.
         let mut too_big = Ok(());
+        let mut not_copied = None;
         for version in versions {
             let save = &version.save;
             let is_whole = !matches!(
@@ -220,11 +274,25 @@ impl Work {
             let files = match saves.take(version).await {
                 Ok(files) => files,
                 // Most likely it changed, and is a new version in the next run.
-                Err(reason) => {
+                Err(refusal) => {
+                    let not_taken = state.not_taken.entry(save.id.clone());
+                    let not_taken = not_taken.or_insert(NotTaken {
+                        fingerprint: fingerprint.clone(),
+                        times: 0,
+                    });
+                    not_taken.times += 1;
+                    let (reason, told) = match refusal {
+                        Refusal::Told(reason) => (reason.clone(), reason),
+                        Refusal::Unexplained(reason) => (reason, TRY_BY_HAND.into()),
+                    };
+                    if not_taken.times >= TOLD_AFTER {
+                        not_copied = Some(format!("{NOT_COPIED} {told}"));
+                    }
                     done.failures.push(reason);
                     continue;
                 }
             };
+            state.not_taken.remove(&save.id);
             let history = histories.get(&save.id);
             let package = Package {
                 phone: self.mailbox.phone().clone(),
@@ -260,7 +328,7 @@ impl Work {
             clean(&self.mailbox, &self.shelf, &sent).await;
         }
         ended?;
-        Ok(too_big.err())
+        Ok(not_copied.or(too_big.err()))
     }
 }
 
@@ -290,6 +358,7 @@ mod tests {
         content: RefCell<String>,
         is_open: Cell<bool>,
         takes: Cell<usize>,
+        refusal: RefCell<Option<Refusal>>,
     }
 
     impl Fake {
@@ -302,6 +371,7 @@ mod tests {
                 content: RefCell::new("1".into()),
                 is_open: Cell::new(false),
                 takes: Cell::new(0),
+                refusal: RefCell::default(),
                 root,
             }
         }
@@ -348,7 +418,13 @@ mod tests {
                     name: "Earth".into(),
                     saved_at: 1,
                     size: 1,
-                    details: None,
+                    details: Some(heimdall_types::Details::World {
+                        seed: "seed".into(),
+                        width: 1,
+                        height: 1,
+                        mode: None,
+                        times_saved: self.content.borrow().parse().unwrap(),
+                    }),
                     warning: None,
                 },
                 fingerprint: Some(self.content.borrow().clone()),
@@ -368,8 +444,11 @@ mod tests {
             })
         }
 
-        async fn take(&self, version: &Version) -> Result<Vec<File>> {
+        async fn take(&self, version: &Version) -> Result<Vec<File>, Refusal> {
             self.takes.set(self.takes.get() + 1);
+            if let Some(refusal) = self.refusal.take() {
+                return Err(refusal);
+            }
             let content = self.content.borrow().clone();
             assert_eq!(version.fingerprint.as_ref(), Some(&content));
             Ok(vec![File {
@@ -451,5 +530,44 @@ mod tests {
         forget(&fake.root);
         assert_eq!(play_and_run(&fake, "2").await.sent, 1);
         assert_eq!(fake.listing().await.versions.len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_that_cannot_be_copied_waits_longer_and_is_told() {
+        let fake = Fake::new("refused");
+        let refuse = |refusal| *fake.refusal.borrow_mut() = Some(refusal);
+        let due = || {
+            let queue = std::fs::read_to_string(fake.root.join(FOLDER).join(Queue::FILE));
+            let queue: serde_json::Value = serde_json::from_str(&queue.unwrap()).unwrap();
+            (
+                queue["tries"].as_u64().unwrap(),
+                queue["due"].as_u64().unwrap(),
+            )
+        };
+        refuse(Refusal::Unexplained("changing".into()));
+        assert_eq!(play_and_run(&fake, "2").await.failures, ["changing"]);
+        assert_eq!(due().0, 1);
+        assert!(due().1 > now());
+        // Not before that.
+        fake.run().await;
+        assert_eq!(fake.takes.get(), 1);
+        for tries in 2..=3 {
+            assert_eq!(failure(&fake.root), None);
+            settle(&fake);
+            refuse(Refusal::Told("Falta espaço.".into()));
+            fake.run().await;
+            assert_eq!(due().0, tries);
+        }
+        let told = failure(&fake.root).unwrap();
+        assert!(told.starts_with(NOT_COPIED) && told.ends_with("Falta espaço."));
+
+        // Another version counts from the start.
+        refuse(Refusal::Unexplained("changing".into()));
+        play_and_run(&fake, "3").await;
+        assert_eq!(failure(&fake.root), None);
+        settle(&fake);
+        assert_eq!(fake.run().await.sent, 1);
+        assert_eq!(failure(&fake.root), None);
+        assert_eq!(due(), (0, 0));
     }
 }

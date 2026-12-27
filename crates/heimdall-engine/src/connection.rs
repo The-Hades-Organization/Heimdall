@@ -265,9 +265,18 @@ impl<H: Host> Engine<H> {
     }
 
     /// For the restored version not to pass for one that came after the one it replaces.
-    /// Without that note, nothing is restored.
+    /// If that cannot be written, or this phone cannot even connect, what is known is
+    /// forgotten. Without one of the two, nothing is restored.
     pub(crate) async fn before_restoring(self: &Arc<Self>) -> Result<()> {
-        self.link().await?.before_replacing()
+        let noted = match self.link().await {
+            Ok(link) => link.before_replacing(),
+            Err(message) => Err(message),
+        };
+        let Err(message) = noted else {
+            return Ok(());
+        };
+        eprintln!("history: {message}");
+        heimdall_sync::forget_past(&self.host.private_folder()?.join(LINK_FOLDER))
     }
 
     pub(crate) async fn after_restoring(self: &Arc<Self>) {

@@ -43,7 +43,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 pub use courier::{Courier, Delivered, Visit};
-pub use fetched::Lineage;
+pub use fetched::{Lineage, forget_past};
 pub use parcel::clear;
 pub use queue::{Queue, SETTLE};
 pub use ready::Ready;

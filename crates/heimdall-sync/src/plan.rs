@@ -1,6 +1,6 @@
 //! Decides, save by save, what a sync would do.
 
-use heimdall_types::{Comparison, Conflict, Details, Direction, Obstacle, Save, Verdict, Version};
+use heimdall_types::{Comparison, Conflict, Direction, Obstacle, Save, Verdict, Version};
 
 use crate::ledger::Records;
 use crate::view::View;
@@ -81,34 +81,10 @@ fn doubt(new: &Save, old: &Save) -> Option<Conflict> {
     // format, neither stands out and nothing is asked.
     if new.warning.is_some() && old.warning.is_none() {
         Some(Conflict::Unrecognized)
-    } else if went_back(new.details.as_ref()?, old.details.as_ref()?) {
+    } else if new.details.as_ref()?.went_back(old.details.as_ref()?) {
         Some(Conflict::WentBack)
     } else {
         None
-    }
-}
-
-/// A save restored, or made again with the same name, has less progress.
-fn went_back(new: &Details, old: &Details) -> bool {
-    use Details::{Character, Farm, World};
-    match (new, old) {
-        (Farm { played_ms: new, .. }, Farm { played_ms: old, .. })
-        | (Character { played_ms: new, .. }, Character { played_ms: old, .. }) => new < old,
-        // Terraria keeps no play time of a world.
-        (
-            World {
-                seed: new_seed,
-                times_saved: new,
-                ..
-            },
-            World {
-                seed: old_seed,
-                times_saved: old,
-                ..
-            },
-        ) => new_seed != old_seed || new < old,
-        // The id settles the kind, so both are of the same.
-        _ => false,
     }
 }
 

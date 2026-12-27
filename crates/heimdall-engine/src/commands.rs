@@ -23,7 +23,7 @@ const UNREADABLE_ACCEPT: &str = "O Heimdall não entendeu a resposta e não sabe
      Atualize a lista e confira se o aviso continua.";
 
 const NOT_NOTED: &str = "O Heimdall não conseguiu gravar os próprios dados, então não restaurou \
-     nada. Libere espaço no celular e tente de novo.";
+     nada.";
 
 const UNREADABLE_CLOSE: &str = "O Heimdall não sabe se o jogo fechou.";
 
@@ -71,7 +71,7 @@ impl<H: Host> Engine<H> {
         let work = async move {
             if let Err(reason) = engine.before_restoring().await {
                 eprintln!("history: {reason}");
-                return Err(Failure::NotStarted(NOT_NOTED.into()));
+                return Err(Failure::NotStarted(format!("{NOT_NOTED} {reason}")));
             }
             let answer = engine.ask(&request).await;
             let reply = answer.as_ref().ok().and_then(|json| parse_reply(json));

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use heimdall_types::{Game, Peer, Save, SaveKind};
+use heimdall_types::{Details, Game, Peer, Save, SaveKind, Warning};
 
 use crate::format::{self, Kind, Manifest, Name, digest, pack};
 use crate::{File, FolderShelf, Listing, MailError, Mailbox, Package, Sent, Shelf, ShelfError};
@@ -51,6 +51,20 @@ fn peer(id: &str) -> Peer {
     }
 }
 
+/// `a.b` was made on top of `a`, in the same world. Plain numbers are one world too, and
+/// `!` is a file that cannot be read.
+fn details(content: &str) -> Option<Details> {
+    let number = content.parse::<u32>().ok();
+    let (seed, _) = content.split_once('.').unwrap_or((content, ""));
+    (!content.contains('!')).then(|| Details::World {
+        seed: number.map_or(seed, |_| "one").into(),
+        width: 1,
+        height: 1,
+        mode: None,
+        times_saved: number.unwrap_or(content.split('.').count() as u32),
+    })
+}
+
 fn package(phone: &str, content: &str, ancestors: &[&str]) -> Package {
     let file = |name: &str, content: Vec<u8>| File {
         name: name.into(),
@@ -65,8 +79,8 @@ fn package(phone: &str, content: &str, ancestors: &[&str]) -> Package {
             name: "Earth".into(),
             saved_at: 1,
             size: 1,
-            details: None,
-            warning: None,
+            details: details(content),
+            warning: content.contains('!').then_some(Warning::UnknownFormat),
         },
         fingerprint: content.into(),
         ancestors: ancestors.iter().map(|text| (*text).into()).collect(),

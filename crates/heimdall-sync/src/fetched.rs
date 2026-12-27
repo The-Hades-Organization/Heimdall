@@ -37,6 +37,26 @@ struct Fetched {
     size: u64,
 }
 
+/// Those in use, by folder.
+static OPEN: Mutex<BTreeMap<PathBuf, Weak<Mutex<Past>>>> = Mutex::new(BTreeMap::new());
+
+/// Forgets what every save came after. For whoever is about to replace one and cannot write
+/// that down, not even open the connection: less is known then, and the person is asked
+/// more. `private` is the folder of [`crate::Folders`]. An error is ready for the person.
+pub fn forget_past(private: &Path) -> Result<()> {
+    let store = Store::at(private.to_owned());
+    let open = lock(&OPEN);
+    let past = open.get(private).and_then(Weak::upgrade);
+    let forgotten = match past {
+        Some(past) => lock(&past).forget(&store),
+        None => store.remove(HISTORY),
+    };
+    forgotten.map_err(|error| match error.kind() {
+        io::ErrorKind::StorageFull => messages::NO_ROOM.into(),
+        _ => format!("O Android respondeu: {error}."),
+    })
+}
+
 /// The histories, and what changed since each reading of the saves began.
 pub struct Past {
     histories: Histories,
@@ -57,7 +77,6 @@ impl Past {
     /// The same one for all in this process that use the folder: the work with the app
     /// closed may run while a connection is alive, and neither may undo what the other wrote.
     pub fn shared(store: &Store) -> Result<Arc<Mutex<Self>>> {
-        static OPEN: Mutex<BTreeMap<PathBuf, Weak<Mutex<Past>>>> = Mutex::new(BTreeMap::new());
         let mut open = lock(&OPEN);
         open.retain(|_, past| past.strong_count() > 0);
         if let Some(past) = open.get(store.folder()).and_then(Weak::upgrade) {
@@ -92,13 +111,14 @@ impl Past {
     fn doubt(&mut self, store: &Store) -> Result<()> {
         let save_ids: Vec<_> = self.histories.keys().cloned().collect();
         let noted = self.change(store, &save_ids, |_, history| history.doubt());
-        if noted.is_err() {
-            store.remove(HISTORY)?;
-            self.histories.clear();
-            self.changes += 1;
-            for save_id in save_ids {
-                self.changed.insert(save_id, self.changes);
-            }
+        noted.or_else(|message| self.forget(store).map_err(|_| message))
+    }
+
+    fn forget(&mut self, store: &Store) -> io::Result<()> {
+        store.remove(HISTORY)?;
+        self.changes += 1;
+        for save_id in std::mem::take(&mut self.histories).into_keys() {
+            self.changed.insert(save_id, self.changes);
         }
         Ok(())
     }

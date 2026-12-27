@@ -278,6 +278,16 @@ impl<'a> Program<'a> {
     }
 
     pub async fn ask<T: DeserializeOwned>(&self, request: &Request) -> Result<T> {
+        match self.reply(request).await? {
+            Reply::Ok(value) => Ok(value),
+            Reply::Error(reason) | Reply::Unsure(reason) | Reply::GameOpen { reason, .. } => {
+                Err(reason)
+            }
+        }
+    }
+
+    /// The reasons inside are for the person, and the errors for the log.
+    pub async fn reply<T: DeserializeOwned>(&self, request: &Request) -> Result<Reply<T>> {
         let Errand { program, port, .. } = self.errand;
         let command = Command::program(program, &wire::encode(request))
             .map_err(|error| format!("{program}: {error}"))?;
@@ -288,12 +298,7 @@ impl<'a> Program<'a> {
         let output = heimdall_adb::run(*port, &self.key, &command, limits)
             .await
             .map_err(|error| error.to_string())?;
-        match serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())? {
-            Reply::Ok(value) => Ok(value),
-            Reply::Error(reason) | Reply::Unsure(reason) | Reply::GameOpen { reason, .. } => {
-                Err(reason)
-            }
-        }
+        serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
     }
 }
 

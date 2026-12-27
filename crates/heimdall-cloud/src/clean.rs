@@ -5,13 +5,15 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+use heimdall_types::{Details, Save};
+
 use crate::format::{Kind, Manifest, Name};
-use crate::mailbox::{Mailbox, Result};
+use crate::mailbox::{Mailbox, Needed, Result};
 use crate::shelf::{Entry, Shelf};
 
 /// Of each save from each phone.
 pub const KEPT: usize = 3;
-/// By the clock of the shelf. The version of a content may still be on its way before that.
+/// By the clock of the shelf, since this phone first saw it without a version.
 const ORPHAN_AGE_MS: u64 = 24 * 60 * 60 * 1000;
 /// In one go. The rest is for the next one.
 const MAX_DELETED: usize = 20;
@@ -48,10 +50,11 @@ impl Mailbox {
             return Ok(cleaned);
         }
         let me = &self.phone().id;
+        let needed = self.needed()?;
         let mut old = Vec::new();
         for save_id in sent {
-            if let Some(last) = self.last_sent(save_id)? {
-                old.extend(outdated(&found, me, save_id, &last));
+            if let Some(last) = needed.versions.get(save_id) {
+                old.extend(outdated(&found, me, save_id, last));
             }
         }
         old.truncate(MAX_DELETED);
@@ -60,18 +63,54 @@ impl Mailbox {
             cleaned.versions += 1;
             shelf.delete(&version.content.id).await?;
         }
-        let on_its_way = self.on_its_way()?;
-        let lost = orphans(&entries, me, on_its_way.as_deref());
-        for orphan in lost.into_iter().take(MAX_DELETED) {
+        for orphan in self.orphans(&entries, &needed)? {
             shelf.delete(&orphan.id).await?;
             cleaned.orphans += 1;
         }
         Ok(cleaned)
     }
+
+    /// Contents of this phone that no version speaks of. The shelf may be late to show a
+    /// version, even one whose content is old because its send was cut for days. So none
+    /// goes that the notes know of, none while the list lacks the last version of any save,
+    /// and none the first time it is seen: it has to be without a version for a day.
+    fn orphans<'a>(&self, entries: &'a [Entry], needed: &Needed) -> Result<Vec<&'a Entry>> {
+        let is_listed = |id: &String| entries.iter().any(|entry| entry.id == *id);
+        if !needed.versions.values().all(is_listed) {
+            return Ok(Vec::new());
+        }
+        let me = &self.phone().id;
+        let named = || {
+            entries
+                .iter()
+                .filter_map(|e| Some((e, Name::parse(&e.name)?)))
+        };
+        let told: HashSet<_> = named()
+            .filter(|(_, name)| name.kind == Kind::Version)
+            .map(|(_, name)| (name.phone, name.tag))
+            .collect();
+        let mine = named().filter(|(_, name)| name.phone == *me);
+        let now = mine.map(|(entry, _)| entry.created_ms).max().unwrap_or(0);
+        let is_lost = |(entry, name): &(&Entry, Name)| {
+            name.kind == Kind::Content
+                && name.phone == *me
+                && !needed.contents.contains(&entry.id)
+                && !told.contains(&(name.phone.clone(), name.tag.clone()))
+        };
+        let mut lost: Vec<_> = named().filter(is_lost).map(|(entry, _)| entry).collect();
+        let since = self.note_lost(&lost, now)?;
+        lost.retain(|entry| {
+            let since = since.get(&entry.id).copied().unwrap_or(now);
+            now.saturating_sub(since.max(entry.created_ms)) > ORPHAN_AGE_MS
+        });
+        lost.truncate(MAX_DELETED);
+        Ok(lost)
+    }
 }
 
-/// The versions of `save_id` that the phone `me` sent and nobody needs anymore. `last` is
-/// the id of the last one it sent.
+/// The versions of `save_id` that the phone `me` sent and nobody needs anymore, the oldest
+/// first, so that those left can still be followed step by step. `last` is the id of the
+/// last one it sent.
 fn outdated<'a>(found: &'a [Whole], me: &str, save_id: &str, last: &str) -> Vec<&'a Whole> {
     let of_save = found
         .iter()
@@ -103,43 +142,75 @@ fn outdated<'a>(found: &'a [Whole], me: &str, save_id: &str, last: &str) -> Vec<
             *last = manifest;
         }
     }
+    let of_save: Vec<_> = found
+        .iter()
+        .map(|version| &version.manifest)
+        .filter(|manifest| manifest.save.id == save_id)
+        .collect();
     let is_outdated = |version: &&Whole| {
         let old = &version.manifest;
         let is_older = kept.iter().all(|kept| {
             kept.manifest.number > old.number && kept.entry.created_ms >= version.entry.created_ms
         });
-        let is_behind = newest.ancestors.contains(&old.fingerprint);
         // Also not while it is a question to somebody, who may want to look at it.
         let is_a_question = last_of_others.values().any(|theirs| {
             theirs.fingerprint != old.fingerprint
                 && !theirs.ancestors.contains(&old.fingerprint)
                 && !old.ancestors.contains(&theirs.fingerprint)
         });
-        is_older && is_behind && !is_a_question
+        is_older && grew_into(&of_save, old, newest) && !is_a_question
     };
-    old.iter().copied().filter(is_outdated).collect()
+    old.iter().rev().copied().filter(is_outdated).collect()
 }
 
-/// `on_its_way` is the content of a send that was cut and goes on later.
-fn orphans<'a>(entries: &'a [Entry], me: &str, on_its_way: Option<&str>) -> Vec<&'a Entry> {
-    let named = || {
-        entries
-            .iter()
-            .filter_map(|e| Some((e, Name::parse(&e.name)?)))
+/// Whether `newest` is what `old` became by playing. What it came after is not enough: a
+/// save made again with the same name, or a file that got damaged, also came after the good
+/// one. So every step between them has to be on the shelf and show that it went on.
+///
+/// Of a game that Heimdall does not read there are no details, and nothing ever shows it:
+/// all of its versions stay. A few files too many are better than guessing.
+fn grew_into(of_save: &[&Manifest], old: &Manifest, newest: &Manifest) -> bool {
+    let mut steps = newest.ancestors.iter();
+    let Some(position) = steps.position(|step| *step == old.fingerprint) else {
+        return false;
     };
-    let told: HashSet<_> = named()
-        .filter(|(_, name)| name.kind == Kind::Version)
-        .map(|(_, name)| (name.phone, name.tag))
-        .collect();
-    let mine = named().filter(|(_, name)| name.phone == me);
-    let now = mine.map(|(entry, _)| entry.created_ms).max();
-    let latest = now.unwrap_or(0).saturating_sub(ORPHAN_AGE_MS);
-    let is_orphan = |(entry, name): &(&Entry, Name)| {
-        name.kind == Kind::Content
-            && name.phone == me
-            && entry.created_ms < latest
-            && Some(entry.id.as_str()) != on_its_way
-            && !told.contains(&(name.phone.clone(), name.tag.clone()))
+    let mut after = newest;
+    // The newest first, down to `old`.
+    for step in &newest.ancestors[..=position] {
+        let mut same = of_save.iter().filter(|m| m.fingerprint == *step);
+        let Some(before) = same.next() else {
+            return false;
+        };
+        // Told in two ways, one of them is wrong.
+        let is_agreed = same.all(|other| other.save.details == before.save.details);
+        if !is_agreed || !went_on(&before.save, &after.save) {
+            return false;
+        }
+        after = before;
+    }
+    went_on(&old.save, &newest.save)
+}
+
+/// Whether `new` surely is `old` with as much progress or more.
+fn went_on(old: &Save, new: &Save) -> bool {
+    if old.warning.is_some() || new.warning.is_some() {
+        return false;
+    }
+    let (Some(old), Some(new)) = (&old.details, &new.details) else {
+        return false;
     };
-    named().filter(is_orphan).map(|(entry, _)| entry).collect()
+    let is_the_same = match (old, new) {
+        (Details::Farm { farmer: old, .. }, Details::Farm { farmer: new, .. }) => old == new,
+        (
+            Details::Character {
+                difficulty: old, ..
+            },
+            Details::Character {
+                difficulty: new, ..
+            },
+        ) => old == new,
+        (Details::World { .. }, Details::World { .. }) => true,
+        _ => false,
+    };
+    is_the_same && !new.went_back(old)
 }

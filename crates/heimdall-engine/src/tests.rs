@@ -200,6 +200,24 @@ async fn nothing_is_restored_without_a_note_of_it() {
     fs::remove_dir_all(&engine.host.folder).unwrap();
 }
 
+/// Forgetting what was known is enough, and needs no connection.
+#[tokio::test]
+async fn a_damaged_identity_does_not_keep_backups_from_coming_back() {
+    let engine = engine("no-identity");
+    let link = engine.host.folder.join("link");
+    fs::create_dir(&link).unwrap();
+    fs::write(link.join("identity.json"), "damaged").unwrap();
+    fs::write(link.join("history.json"), "{}").unwrap();
+    engine.before_restoring().await.unwrap();
+    assert!(!link.join("history.json").exists());
+
+    // When not even that works, the reason is the one that Android gave.
+    fs::create_dir_all(link.join("history.json/full")).unwrap();
+    let reason = engine.before_restoring().await.unwrap_err();
+    assert!(reason.contains("os error"), "{reason}");
+    fs::remove_dir_all(&engine.host.folder).unwrap();
+}
+
 /// As if it had been paired with another phone in an earlier run.
 fn pair_with_another(engine: &Engine<FakeHost>) {
     let link = engine.host.folder.join("link");

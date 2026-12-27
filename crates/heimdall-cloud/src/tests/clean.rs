@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::{Cleaned, Histories, Relation};
+use crate::{Cleaned, Entry, Histories, Relation, Work};
 
 const DAY: u64 = 24 * 60 * 60 * 1000;
 
@@ -19,7 +19,8 @@ async fn clean(place: &Place, mailbox: &Mailbox) -> Result<Cleaned, MailError> {
 async fn send_line(place: &Place, mailbox: &Mailbox, line: &[&str]) {
     let phone = mailbox.phone().id.clone();
     for (index, content) in line.iter().enumerate() {
-        let sent = package(&phone, content, &line[..index]);
+        let before: Vec<_> = line[..index].iter().rev().copied().collect();
+        let sent = package(&phone, content, &before);
         assert_eq!(send(place, mailbox, sent).await, Ok(Sent::Done));
     }
 }
@@ -96,7 +97,7 @@ async fn a_doubtful_list_deletes_nothing() {
     let ana = place.mailbox("a");
     send_line(&place, &ana, &line).await;
     place.folder.set_late(true);
-    let sent = package("a", "6", &line);
+    let sent = package("a", "6", &["5", "4", "3", "2", "1"]);
     send(&place, &ana, sent).await.unwrap();
     assert_eq!(clean(&place, &ana).await, cleaned(0, 0));
     place.folder.set_late(false);
@@ -171,7 +172,7 @@ async fn a_cut_leaves_nothing_worse_than_an_orphan() {
             clean(&place, &ana).await.unwrap();
             assert_eq!(place.folder.names().len(), 6 + orphans);
             place.folder.pass_time(DAY + 1);
-            let sent = package("a", "6", &line);
+            let sent = package("a", "6", &["5", "4", "3", "2", "1"]);
             send(&place, &ana, sent).await.unwrap();
             assert_eq!(clean(&place, &ana).await, cleaned(1, orphans));
             assert_eq!(place.folder.names().len(), 6);
@@ -197,6 +198,12 @@ async fn only_lost_contents_of_this_phone_go() {
     other.save.id = "terraria/Worlds/moon.wld".into();
     let before = ana.clean(&place.shelf, &[]).await;
     assert_eq!(before, cleaned(0, 0));
+    send(&place, &ana, other.clone()).await.unwrap();
+    // Seen like that for the first time.
+    assert_eq!(ana.clean(&place.shelf, &[]).await, cleaned(0, 0));
+    place.folder.pass_time(DAY + 1);
+    assert_eq!(ana.clean(&place.shelf, &[]).await, cleaned(0, 0));
+    other.fingerprint = "z".into();
     send(&place, &ana, other).await.unwrap();
     assert_eq!(ana.clean(&place.shelf, &[]).await, cleaned(0, 1));
     let deleted = place.folder.take_deleted();
@@ -204,6 +211,140 @@ async fn only_lost_contents_of_this_phone_go() {
     // And the one of `bia` goes on as if nothing had happened.
     let sent = package("b", "x", &[]);
     assert_eq!(send(&place, &bia, sent).await, Ok(Sent::Done));
+}
+
+/// Shows all but some, in no order: another request may see a file that this one misses.
+struct Hiding {
+    folder: Arc<FolderShelf>,
+    hidden: std::sync::Mutex<Vec<String>>,
+}
+
+impl Hiding {
+    fn over(place: &Place) -> Arc<Self> {
+        Arc::new(Self {
+            folder: place.folder.clone(),
+            hidden: std::sync::Mutex::default(),
+        })
+    }
+
+    fn hide(&self, mut is_hidden: impl FnMut(&Entry) -> bool) {
+        let mut entries = self.folder.entries();
+        entries.retain(|entry| is_hidden(entry));
+        *self.hidden.lock().unwrap() = entries.into_iter().map(|entry| entry.id).collect();
+    }
+}
+
+impl Shelf for Hiding {
+    fn list(&self) -> Work<'_, Vec<Entry>> {
+        Box::pin(async {
+            let mut entries = self.folder.list().await?;
+            let hidden = self.hidden.lock().unwrap();
+            entries.retain(|entry| !hidden.contains(&entry.id));
+            Ok(entries)
+        })
+    }
+
+    fn reserve(&self, count: usize) -> Work<'_, Vec<String>> {
+        self.folder.reserve(count)
+    }
+
+    fn put<'a>(&'a self, id: &'a str, name: &'a str, content: &'a [u8]) -> Work<'a, Entry> {
+        self.folder.put(id, name, content)
+    }
+
+    fn get<'a>(&'a self, id: &'a str, limit: u64) -> Work<'a, Vec<u8>> {
+        self.folder.get(id, limit)
+    }
+
+    fn delete<'a>(&'a self, id: &'a str) -> Work<'a, ()> {
+        self.folder.delete(id)
+    }
+}
+
+const MOON: &str = "terraria/Worlds/moon.wld";
+
+fn of_moon(phone: &str, content: &str, line: &[&str]) -> Package {
+    let mut package = package(phone, content, line);
+    package.save.id = MOON.into();
+    package
+}
+
+/// The content went days before its version, which the list does not show yet, and shows
+/// what came later.
+#[tokio::test]
+async fn the_content_of_a_resumed_send_is_no_orphan() {
+    for loses_notes in [false, true] {
+        let place = Place::new();
+        let ana = place.mailbox("a");
+        place.folder.fail_after(3, ShelfError::Offline, false);
+        assert!(send(&place, &ana, package("a", "1", &[])).await.is_err());
+        place.folder.work_again();
+        place.folder.pass_time(3 * DAY);
+        send(&place, &ana, package("a", "1", &[])).await.unwrap();
+        if loses_notes {
+            fs::write(place.root.join("a/sent.json"), "damaged").unwrap();
+        }
+        send(&place, &ana, of_moon("a", "1", &[])).await.unwrap();
+        let hiding = Hiding::over(&place);
+        let version = place.mailbox("f").list(&place.shelf).await.unwrap();
+        let version = version.versions.into_iter().find(|v| v.save.id == WORLD);
+        let version = version.unwrap().id;
+        hiding.hide(|entry| entry.id == version);
+        let shelf: Arc<dyn Shelf> = hiding;
+        let sent = [WORLD.into(), MOON.into()];
+        assert_eq!(ana.clean(&shelf, &sent).await, cleaned(0, 0));
+        let listing = place.mailbox("f").list(&place.shelf).await.unwrap();
+        assert_eq!((listing.versions.len(), listing.unread), (2, 0));
+    }
+}
+
+/// `prints` in the order they were sent, each after all the others, and how many go.
+async fn check_line(prints: &[&str], change: impl Fn(&mut Package), gone: &[&str]) {
+    let place = Place::new();
+    let ana = place.mailbox("a");
+    for (index, content) in prints.iter().enumerate() {
+        let line: Vec<_> = prints[..index].iter().rev().copied().collect();
+        let mut sent = package("a", content, &line);
+        change(&mut sent);
+        assert_eq!(send(&place, &ana, sent).await, Ok(Sent::Done));
+    }
+    clean(&place, &ana).await.unwrap();
+    let left = self::prints(&place).await;
+    let expected: Vec<_> = prints
+        .iter()
+        .filter(|p| !gone.contains(p))
+        .copied()
+        .collect();
+    assert_eq!(left, expected, "{prints:?}");
+}
+
+#[tokio::test]
+async fn a_good_version_stays_behind_what_did_not_grow_from_it() {
+    let as_it_is = |_: &mut Package| {};
+    check_line(&["1", "2", "3", "4", "5"], as_it_is, &["1", "2"]).await;
+    // Made again with the same name: another seed.
+    check_line(&["1", "2", "b", "b.1", "b.1.1"], as_it_is, &[]).await;
+    // And what came after that goes on being cleaned.
+    let line = ["1", "2", "b", "b.1", "b.1.1", "b.1.1.1"];
+    check_line(&line, as_it_is, &["b"]).await;
+    // The same seed, with less progress.
+    check_line(&["8", "9", "1", "2", "3"], as_it_is, &[]).await;
+    // Even if it caught up since.
+    check_line(&["5", "1", "6", "7", "8"], as_it_is, &["1"]).await;
+    // Damaged, for good or for a moment.
+    check_line(&["1", "2", "!3", "!4", "!5"], as_it_is, &[]).await;
+    check_line(&["1", "!2", "3", "4", "5"], as_it_is, &[]).await;
+    // A game without a reader.
+    let no_details = |sent: &mut Package| sent.save.details = None;
+    check_line(&["1", "2", "3", "4", "5"], no_details, &[]).await;
+    // It was in place and never sent, so nobody knows what it was.
+    let had_another = |sent: &mut Package| {
+        if let Some(place) = sent.ancestors.iter().position(|step| step == "2") {
+            sent.ancestors.insert(place, "unseen".into());
+        }
+    };
+    check_line(&["1", "2", "3", "4", "5"], had_another, &[]).await;
+    check_line(&["1", "2", "3", "4", "5", "6"], had_another, &["3"]).await;
 }
 
 struct Random(u64);
@@ -245,7 +386,7 @@ impl Player {
 /// One to three phones that play, bring versions of each other, bring backups back, send and
 /// clean, cut at any call and with lists that are late. For each version that was ever
 /// sent, there is always one on the shelf, whole, that is the same or was made on top of it.
-async fn run(seed: u64) -> usize {
+async fn run(seed: u64) -> Cleaned {
     let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let place = Place::new();
     let mut players: Vec<_> = ["a", "b", "c"]
@@ -261,12 +402,21 @@ async fn run(seed: u64) -> usize {
     let mut sent: Vec<String> = vec![];
     let mut last_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut made = 0;
-    let mut gone = 0;
+    let mut moons = 0;
+    let mut gone = Cleaned::default();
     for step in 0..150 {
         let index = random.below(players.len());
         let player = &mut players[index];
         let me = player.mailbox.phone().id.clone();
-        match random.below(12) {
+        match random.below(20) {
+            // Made again with the same name, or damaged. The history says it came after.
+            12 if player.now.is_some() && random.below(3) == 0 => {
+                made += 1;
+                let mark = ["", "!"][random.below(2)];
+                let now = format!("{mark}{me}{made}");
+                player.become_(&now);
+                player.history().observe(Some(&now));
+            }
             0..=3 => {
                 made += 1;
                 let on_top = player.now.as_ref().map(|now| format!("{now}."));
@@ -319,7 +469,24 @@ async fn run(seed: u64) -> usize {
                     if done == Ok(Sent::Done) {
                         last_of.entry(me.clone()).or_default().push(now);
                     }
-                    clean(&place, &player.mailbox).await.ok();
+                    // Another save, so that newer files are listed than those of this one.
+                    if random.below(3) == 0 {
+                        moons += 1;
+                        let moon = of_moon(&me, &moons.to_string(), &[]);
+                        send(&place, &player.mailbox, moon).await.ok();
+                    }
+                    let hiding = Hiding::over(&place);
+                    let now = place.folder.now();
+                    let may_hide = random.below(2) == 0;
+                    hiding.hide(|entry| {
+                        may_hide && now - entry.created_ms < 12 && random.below(3) == 0
+                    });
+                    let shelf: Arc<dyn Shelf> = hiding;
+                    let sent = [WORLD.into(), MOON.into()];
+                    if let Ok(cleaned) = player.mailbox.clean(&shelf, &sent).await {
+                        gone.versions += cleaned.versions;
+                        gone.orphans += cleaned.orphans;
+                    }
                 }
                 place.folder.work_again();
                 place.folder.set_late(false);
@@ -328,9 +495,9 @@ async fn run(seed: u64) -> usize {
         let deleted = place.folder.take_deleted();
         let mine = format!("-{me}-");
         assert!(deleted.iter().all(|name| name.contains(&mine)));
-        gone += deleted.len();
-        let listing = place.mailbox("f").list(&place.shelf).await.unwrap();
+        let mut listing = place.mailbox("f").list(&place.shelf).await.unwrap();
         assert_eq!(listing.unread, 0, "{seed}, {step}");
+        listing.versions.retain(|version| version.save.id == WORLD);
         for old in &sent {
             let has = |v: &crate::Offered| covers(&v.fingerprint, old);
             assert!(listing.versions.iter().any(has), "{seed}, {step}: {old}");
@@ -354,12 +521,19 @@ async fn run(seed: u64) -> usize {
     gone
 }
 
-#[tokio::test]
-async fn no_version_is_lost_whatever_happens() {
-    let mut gone = 0;
-    for seed in 1..=15 {
-        gone += run(seed).await;
-    }
+#[test]
+fn no_version_is_lost_whatever_happens() {
+    let play = |seed| {
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().build();
+            runtime.unwrap().block_on(run(seed))
+        })
+    };
+    let runs: Vec<_> = (1..=48).map(play).collect();
+    let gone: Vec<_> = runs.into_iter().map(|run| run.join().unwrap()).collect();
     // It would prove nothing if nothing had ever been deleted.
-    assert!(gone > 60, "{gone}");
+    let versions: usize = gone.iter().map(|cleaned| cleaned.versions).sum();
+    let orphans: usize = gone.iter().map(|cleaned| cleaned.orphans).sum();
+    println!("gone: {versions}, {orphans}");
+    assert!(versions > 30 && orphans > 5, "{versions}, {orphans}");
 }

@@ -67,6 +67,10 @@ impl FolderShelf {
         self.state(|state| state.forgotten = state.clock);
     }
 
+    pub fn now(&self) -> u64 {
+        self.state(|state| state.clock)
+    }
+
     /// For what is there to be older.
     pub fn pass_time(&self, ms: u64) {
         self.state(|state| state.clock += ms);
@@ -115,7 +119,7 @@ impl FolderShelf {
         }
     }
 
-    fn entries(&self) -> Vec<Entry> {
+    pub(crate) fn entries(&self) -> Vec<Entry> {
         let folders = fs::read_dir(&self.folder).unwrap();
         let ids = folders.map(|entry| entry.unwrap().file_name().into_string().unwrap());
         ids.filter_map(|id| self.entry(&id)).collect()
