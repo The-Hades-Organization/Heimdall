@@ -1916,6 +1916,8 @@ dependencies = [
 name = "heimdall-cloud"
 version = "1.5.0"
 dependencies = [
+ "flate2",
+ "getrandom 0.4.4",
  "heimdall-types",
  "serde",
  "serde_json",
