@@ -36,13 +36,15 @@ Versões de save aceitas: Terraria 1.4.0.1 a 1.4.6.2 e Stardew Valley 1.6. Só o
 | `crates/heimdall-core` | Encontra e lê os saves; guarda e restaura os backups; prepara e instala os saves copiados |
 | `crates/heimdall-sync` | Pareamento, comparação e cópia entre os celulares |
 | `crates/heimdall-types` | Tipos comuns ao núcleo, à camada Kotlin e à interface |
+| `crates/heimdall-engine` | O que o app faz no celular, seja qual for a interface |
+| `crates/heimdall-view` | Textos e decisões das telas, seja qual for a interface |
 | `crates/heimdall-adb` | Cliente ADB: pareia com o celular, conecta e executa o programa abaixo |
 | `crates/heimdall-privileged` | Programa que lê e substitui os saves, executado pelo ADB |
-| `crates/heimdall-bridge` | Plugin do Tauri e a camada Kotlin |
-| `src-tauri` | App Tauri |
-| `frontend` | Interface em Leptos |
+| `crates/heimdall-bridge` | A camada Kotlin e o plugin do Tauri da 1.x |
+| `nsh` | Heimdall 2: a interface, em Rust, desenhada pelo [Native Shell](https://nsh.dev) |
+| `src-tauri`, `frontend` | Heimdall 1.x, com Tauri e Leptos. Ficam até a 2.0 ser conferida em um dispositivo |
 
-O workflow `apk` gera um APK de teste. Para ver as telas no navegador com dados de exemplo, rode `trunk serve --features samples` em `frontend/`.
+O workflow `nsh-apk` gera o APK do Heimdall 2, e o `nsh-screens` desenha cada tela com dados de exemplo. Com `[prototype]` na mensagem do commit, o `nsh-apk` gera um app com id e pastas próprios, para testar ao lado do instalado. O workflow `apk` gera a 1.x.
 
 ## Script para o dispositivo
 

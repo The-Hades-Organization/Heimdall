@@ -98,7 +98,7 @@ Listas segmentadas: 20dp por fora, 4dp entre itens, 2dp de vão. Painel com 32dp
 | Peça | Compose |
 |---|---|
 | Barra | `TopAppBar` com título e subtítulo |
-| Grupo de jogo | cabeçalho clicável com marcador, nome e seta; `AnimatedVisibility` na lista. Minimizado, mostra o resumo ("1 para escolher, 1 para receber"); a escolha persiste em DataStore |
+| Grupo de jogo | cabeçalho clicável com marcador, nome e seta; `AnimatedVisibility` na lista. Minimizado, mostra o resumo ("1 para escolher, 1 para receber"); a escolha fica guardada na pasta privada |
 | Save | `ListItem` com o estado sob o nome e o ícone de comparar no fim. A linha inteira é um só alvo |
 | Backups | os mesmos grupos de jogo da principal, com memória própria do que está fechado; dentro, um título por dia (Hoje, Ontem, depois cada dia) e `ListItem` com save, hora, progresso e "Restaurar". Quem vem dos detalhes de um save cai no backup mais recente dele, em `secondaryContainer` |
 | Fechar o jogo | diálogo aberto a partir da recusa: avisa que o que não foi salvo se perde. Se o jogo não fechar, "Abrir informações do jogo" leva à tela do Android. Só dentro do app, nunca por atalho ou widget |
@@ -154,7 +154,7 @@ Botão principal sempre tem texto. Ícone sozinho só na barra superior, com ró
 
 ### Ícone do app
 
-Travessia: dois celulares, a ponte entre eles e o save, formando um H. As camadas ficam em `assets/icon/`: `foreground.svg` e `background.svg` (ícone adaptativo, 108x108), `monochrome.svg` (ícone temático) e `notification-24.svg` (notificação, tile e widget). O protótipo usa a versão de 24.
+Travessia: dois celulares, a ponte entre eles e o save, formando um H. As camadas ficam em `assets/icon/`: `foreground.svg` e `background.svg` (ícone adaptativo, 108x108), `monochrome.svg` (ícone temático) e `notification-24.svg` (notificação, tile e widget). O Native Shell só aceita PNG: `nsh/icon/` tem a frente e a versão temática desenhadas em 432x432 com `rsvg-convert`, e a cor do fundo fica no `nsh.json`. O protótipo usa a versão de 24.
 
 ### Ícone dos jogos
 
@@ -163,7 +163,7 @@ No app, o ícone vem do sistema: `PackageManager.getApplicationIcon` do jogo ins
 ### Movimento
 
 - Preparo: o trecho da etapa concluída se preenche em 550 ms, o visto entra logo depois e a próxima etapa abre. Na última, os trechos se unem em uma barra só. Se uma etapa for desfeita, só o trecho dela esvazia, e o TalkBack anuncia qual foi.
-- Grupo de jogo e etapa abrem e fecham em 300 ms. Folha em 350 ms.
+- Grupo de jogo abre e fecha com uma mola de 300 ms. A folha entra com a mola do Native Shell.
 - Esperar o código não tem animação além do indicador circular. O foco vai para as instruções quando a espera começa e para o próximo botão quando ela termina.
 - Com movimento reduzido nada se desloca: os trechos mudam por opacidade em 150 ms.
 
