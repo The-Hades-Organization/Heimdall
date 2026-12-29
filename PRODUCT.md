@@ -7,7 +7,7 @@
 android
 
 ## Stack
-Rust na maior parte: interface desenhada pelo Native Shell (`nsh/`), núcleo, sincronização e cliente ADB próprios, com uma camada Kotlin fina para o que só o Android oferece. A 1.x, com Tauri e Leptos, ainda está no repositório e será removida. O protótipo em HTML em `design/` é histórico: ainda mostra o Shizuku, que o app não usa mais.
+Rust na maior parte: interface desenhada pelo Native Shell (`nsh/`), núcleo, sincronização e cliente ADB próprios, com uma camada Kotlin fina para o que só o Android oferece. O protótipo em HTML em `design/` é histórico: ainda mostra o Shizuku, que o app não usa mais.
 
 ## Users
 Uma pessoa com dois celulares Android e os mesmos jogos nos dois. Uso rápido: jogou em um, quer continuar no outro.

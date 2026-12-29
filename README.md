@@ -71,11 +71,10 @@ To suggest a game, [open an issue](https://github.com/The-Hades-Organization/Hei
 | `crates/heimdall-drive` | The requests to Google Drive |
 | `crates/heimdall-adb` | ADB client: pairs with the phone, connects and runs the program below |
 | `crates/heimdall-privileged` | Program that reads and replaces the saves, run through ADB |
-| `crates/heimdall-bridge` | The Kotlin layer, and the Tauri plugin of 1.x |
+| `crates/heimdall-bridge` | The Kotlin layer: widgets, tile, notifications and what only Android offers |
 | `nsh` | The app since 2.0: the interface, in Rust, drawn by [Native Shell](https://nsh.dev) |
-| `src-tauri`, `frontend` | Heimdall 1.x, with Tauri and Leptos. No longer developed, and to be removed |
 
-The `nsh-apk` workflow builds the APK, and `nsh-screens` draws each screen with sample data. `[prototype]` in a commit message makes `nsh-apk` build an app with its own id and folders, to try beside the installed one. The `apk` workflow builds 1.x.
+The `nsh-apk` workflow builds the APK, and `nsh-screens` draws each screen with sample data. `[prototype]` in a commit message makes `nsh-apk` build an app with its own id and folders, to try beside the installed one.
 
 ## Device script
 
