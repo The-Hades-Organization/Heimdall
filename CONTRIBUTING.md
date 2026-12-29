@@ -56,6 +56,16 @@ A game is a description in `crates/heimdall-types/src/games.rs`: package, folder
 
 The ids and roles of a released description can never change, because existing backups depend on them. Without a reader of its own, a game shows the name, date and size of each save.
 
+## Releasing
+
+1. Set the version in `nsh/nsh.json` (`version` and `build`), `nsh/Cargo.toml` and `nsh/host/Cargo.toml`, and update `nsh/Cargo.lock`. `nsh/version.sh` checks the first three.
+2. Write the entry in `CHANGELOG.md`, with the date.
+3. If a dependency changed, run `scripts/third-party-licenses.py` after a local build and commit the result.
+4. Merge, then run `nsh-screens` and `nsh-apk` by hand on that commit, without `prototype` or `fast`. Both must pass.
+5. Install that APK over the previous version on a real phone, then read, restore and sync a save.
+6. Tag the commit of the run as `vX.Y.Z`.
+7. Create the release with `heimdall-X.Y.Z.apk` (the `heimdall.apk` of the run, renamed), `SHA256SUMS`, made after renaming, and `THIRD_PARTY_LICENSES.txt`. Artifacts of a run expire in 14 days.
+
 ---
 
 # Contribuindo com o Heimdall
@@ -101,3 +111,13 @@ Um jogo é uma descrição em `crates/heimdall-types/src/games.rs`: pacote, past
 3. O jogo abre e salva por cima de um arquivo gravado por ADB. Guarde antes uma cópia do save em outro lugar.
 
 Os ids e papéis de uma descrição já lançada nunca podem mudar, porque os backups existentes dependem deles. Sem um leitor próprio, o jogo mostra o nome, a data e o tamanho de cada save.
+
+## Lançar uma versão
+
+1. Mude a versão em `nsh/nsh.json` (`version` e `build`), `nsh/Cargo.toml` e `nsh/host/Cargo.toml`, e atualize o `nsh/Cargo.lock`. O `nsh/version.sh` confere os três primeiros.
+2. Escreva a entrada no `CHANGELOG.md`, com a data.
+3. Se uma dependência mudou, rode `scripts/third-party-licenses.py` depois de um build local e faça o commit do resultado.
+4. Faça o merge e rode o `nsh-screens` e o `nsh-apk` manualmente nesse commit, sem `prototype` nem `fast`. Os dois precisam passar.
+5. Instale esse APK por cima da versão anterior em um celular real, e leia, restaure e sincronize um save.
+6. Crie a tag `vX.Y.Z` no commit dessa execução.
+7. Crie a release com `heimdall-X.Y.Z.apk` (o `heimdall.apk` da execução, renomeado), `SHA256SUMS`, gerado depois de renomear, e `THIRD_PARTY_LICENSES.txt`. Os artefatos de uma execução expiram em 14 dias.

@@ -12,7 +12,7 @@ Include the version, the phone and Android version, the steps, what happened and
 
 ## Supported versions
 
-Only the latest version receives fixes. There is no release yet: until there is one, that is the `main` branch.
+Only the latest version receives fixes. It is on the [Releases page](https://github.com/The-Hades-Organization/Heimdall/releases/latest).
 
 ## In scope
 
@@ -45,7 +45,7 @@ Inclua a versão, o celular e a versão do Android, os passos, o que aconteceu e
 
 ## Versões suportadas
 
-Só a versão mais recente recebe correções. Ainda não há versão lançada: até lá, vale a branch `main`.
+Só a versão mais recente recebe correções. Ela está na [página de versões](https://github.com/The-Hades-Organization/Heimdall/releases/latest).
 
 ## No escopo
 

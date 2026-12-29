@@ -6,9 +6,48 @@ App Android que copia saves de jogos de um celular para outro e guarda backups d
 
 **Jogos hoje:** Terraria, Stardew Valley e TheoTown. Há outros planejados: veja [O que vem depois](#o-que-vem-depois).
 
-**Situação:** em desenvolvimento, ainda sem versão para instalar. A versão 3.1.0 foi conferida em celulares reais: ler e restaurar saves dos três jogos, sincronizar entre dois celulares, enviar para o Google Drive e trazer de volta.
+**Situação:** a 3.1.0 é a primeira versão pública: [baixe aqui](https://github.com/The-Hades-Organization/Heimdall/releases/latest) e veja [Instalar](#instalar). Ela foi conferida em celulares reais: ler e restaurar saves dos três jogos, sincronizar entre dois celulares, enviar para o Google Drive e trazer de volta.
 
 **Requer:** Android 11 ou mais novo, por causa da Depuração por Wi-Fi. O app está em português do Brasil.
+
+## Instalar
+
+É preciso um celular com Android 11 ou mais novo, de 64 bits (`arm64-v8a`), em uma rede Wi-Fi. Para copiar entre dois celulares, instale e prepare o Heimdall nos dois.
+
+**Antes do primeiro uso, guarde uma cópia dos saves importantes.** O Heimdall faz um backup antes de substituir um save, mas uma cópia em outro lugar não depende dele. Com um cabo USB, o computador costuma mostrar as pastas listadas em [Jogos suportados](#jogos-suportados).
+
+1. No celular, abra a [página de versões](https://github.com/The-Hades-Organization/Heimdall/releases/latest) e baixe o arquivo que termina em `.apk`.
+2. Abra o arquivo baixado. O Android pergunta se o navegador pode instalar apps: permita e volte. Depois você pode tirar essa permissão.
+3. O Android pode avisar que não conhece o app ou o desenvolvedor, porque ele não vem da Play Store. Só continue se o arquivo veio da página acima. Em celulares Samsung, o Bloqueador automático pode recusar a instalação até ser desligado.
+4. Abra cada jogo uma vez. Se ele não tiver nenhum save, crie um: sem isso, o Heimdall não tem o que mostrar.
+5. Abra o Heimdall. Ele mostra três etapas, feitas uma vez em cada celular:
+   1. **"Ativar as Opções do desenvolvedor":** toque em "Abrir Sobre o telefone" e toque 7 vezes em "Número de compilação". Em alguns celulares ele fica dentro de "Informações do software".
+   2. **"Ligar a Depuração por Wi-Fi":** toque em "Abrir a Depuração", ligue a chave e volte ao Heimdall. Se o Android perguntar, permita nesta rede.
+   3. **"Parear com código":** toque em "Parear" e permita as notificações. Toque em "Abrir a Depuração" e na opção de parear com código. Deixe aberta a janela com os 6 números, puxe as notificações por cima dela, toque em "Digitar código" na do Heimdall e digite os números. A janela fecha se você sair dela.
+6. Com o celular pronto, toque em "Ver os saves". Para copiar para outro celular, toque em "Parear com o outro celular" e leia com um deles o QR code do outro.
+
+**Atualizar:** baixe o APK novo e instale por cima do antigo. Os saves, os backups e as configurações continuam.
+
+**Desinstalar:** como qualquer outro app. Os saves continuam nos jogos e os backups continuam em `Documentos/Heimdall`. Se você não usa a Depuração por Wi-Fi para mais nada, desligue-a também.
+
+<details>
+<summary>Conferir o arquivo (opcional)</summary>
+
+Em um computador, compare o SHA-256 do APK com o do arquivo `SHA256SUMS`, na mesma página:
+
+```sh
+sha256sum -c SHA256SUMS                         # Linux
+shasum -a 256 -c SHA256SUMS                     # macOS
+Get-FileHash heimdall-*.apk -Algorithm SHA256   # Windows, no PowerShell
+```
+
+Todas as versões são assinadas com o mesmo certificado. O `apksigner verify --print-certs`, do SDK do Android, precisa mostrar este SHA-256:
+
+```
+6977b1449acaed8f8fc2925326fd8d47bb05a30ce3957c5d52b6bb1154ba2ffd
+```
+
+</details>
 
 ## Como funciona
 
@@ -50,7 +89,6 @@ Planos, sem data e sem ordem definida. Um jogo só entra depois que os saves del
 
 **App**
 
-- Uma primeira versão para instalar.
 - Google Drive aberto a qualquer conta Google.
 - Apagar versões escolhidas do Google Drive.
 
@@ -92,6 +130,6 @@ Veja o [CONTRIBUTING.md](CONTRIBUTING.md#contribuindo-com-o-heimdall). Problemas
 
 ## Licença
 
-[MIT](LICENSE)
+[MIT](LICENSE). O software de terceiros dentro do APK está em [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
 
 Projeto não oficial, sem ligação com as empresas dos jogos.
