@@ -6,9 +6,48 @@ Android app that copies game saves from one phone to another and keeps backups o
 
 **Games today:** Terraria, Stardew Valley and TheoTown. More are planned: see [What comes next](#what-comes-next).
 
-**Status:** in development, with no release to install yet. Version 3.1.0 was checked on real phones: reading and restoring saves of the three games, syncing between two phones, and sending to and bringing back from Google Drive.
+**Status:** version 3.1.0 is the first public release: [download it](https://github.com/The-Hades-Organization/Heimdall/releases/latest) and see [Install](#install). It was checked on real phones: reading and restoring saves of the three games, syncing between two phones, and sending to and bringing back from Google Drive.
 
 **Requires:** Android 11 or newer, for Wireless debugging. The app is in Brazilian Portuguese.
+
+## Install
+
+You need a phone with Android 11 or newer, 64-bit (`arm64-v8a`), on a Wi-Fi network. To copy between two phones, install and prepare Heimdall on both.
+
+**Before the first use, keep a copy of the saves that matter to you.** Heimdall makes a backup before it replaces a save, but a copy somewhere else does not depend on it. With a USB cable, a computer usually shows the folders listed in [Supported games](#supported-games).
+
+1. On the phone, open the [Releases page](https://github.com/The-Hades-Organization/Heimdall/releases/latest) and download the file that ends in `.apk`.
+2. Open the downloaded file. Android asks whether the browser may install apps: allow it and go back. You can take this permission away afterwards.
+3. Android may warn that it does not know the app or its developer, because it does not come from the Play Store. Go on only if you got the file from the page above. On Samsung phones, Auto Blocker may refuse the installation until you turn it off.
+4. Open each game once. Create a save if it has none: without it, there is nothing for Heimdall to show.
+5. Open Heimdall. It shows three steps, done once on each phone:
+   1. **"Ativar as Opções do desenvolvedor":** tap "Abrir Sobre o telefone" and tap the build number ("Número de compilação") 7 times. On some phones it is inside "Informações do software".
+   2. **"Ligar a Depuração por Wi-Fi":** tap "Abrir a Depuração", turn Wireless debugging on and go back to Heimdall. If Android asks, allow it on this network.
+   3. **"Parear com código":** tap "Parear" and allow the notifications. Tap "Abrir a Depuração" and choose to pair with a code. Leave the window with the 6 numbers open, pull the notifications down over it, tap "Digitar código" in the one from Heimdall and type the numbers. The window closes if you leave it.
+6. When the phone is ready, tap "Ver os saves". To copy to another phone, tap "Parear com o outro celular" and read the QR code of one with the other.
+
+**Update:** download the new APK and install it over the old one. Saves, backups and settings stay.
+
+**Uninstall:** as any other app. Your saves stay in the games and the backups stay in `Documents/Heimdall`. If you use Wireless debugging for nothing else, turn it off too.
+
+<details>
+<summary>Check the file (optional)</summary>
+
+On a computer, compare the SHA-256 of the APK with the one in `SHA256SUMS`, on the same page:
+
+```sh
+sha256sum -c SHA256SUMS                         # Linux
+shasum -a 256 -c SHA256SUMS                     # macOS
+Get-FileHash heimdall-*.apk -Algorithm SHA256   # Windows, in PowerShell
+```
+
+Every version is signed with the same certificate. `apksigner verify --print-certs`, from the Android SDK, has to show this SHA-256:
+
+```
+6977b1449acaed8f8fc2925326fd8d47bb05a30ce3957c5d52b6bb1154ba2ffd
+```
+
+</details>
 
 ## How it works
 
@@ -50,7 +89,6 @@ Plans, with no dates and in no fixed order. A game is only added after its saves
 
 **App**
 
-- A first release to install.
 - Google Drive open to any Google account.
 - Deleting chosen versions from Google Drive.
 
@@ -92,6 +130,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems as [SECURITY.md
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The software of others inside the APK is in [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
 
 Unofficial project, not affiliated with the companies behind the games.
