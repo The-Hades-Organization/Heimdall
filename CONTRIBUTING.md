@@ -29,7 +29,7 @@ cargo clippy --locked -p heimdall-host --all-targets -- -D warnings
 cargo test --locked -p heimdall-host
 ```
 
-The screens and the APK also need [Native Shell](https://nsh.dev); the `nsh-screens` and `nsh-apk` workflows show the version and the commands. `nsh-apk` signs with a key that only this repository has, so in a fork they stop at that step. An app signed with another key does not install over the original, and Google Drive sign-in does not work in it.
+The screens and the APK also need [Native Shell](https://nsh.dev); the `nsh-screens` and `nsh-apk` workflows show the version and the commands. `nsh-apk` signs with a key that only this repository has, so in a fork it stops at that step. An app signed with another key does not install over the original, and Google Drive sign-in does not work in it.
 
 Pull requests only run `ci`, which does not compile the screens or the Kotlin layer: say in the description how you checked those.
 
