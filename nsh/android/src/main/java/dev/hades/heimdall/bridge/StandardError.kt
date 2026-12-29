@@ -7,7 +7,7 @@ import android.util.Log
 import java.io.FileInputStream
 import kotlin.concurrent.thread
 
-/** Where Rust tells what went wrong. Android throws it away, and only Tauri kept it. */
+/** Where Rust tells what went wrong. Android throws it away. */
 internal object StandardError {
     /** Once per process, before the library runs, also for the work with the app closed. */
     fun toLog() {

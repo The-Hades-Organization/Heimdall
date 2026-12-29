@@ -1,4 +1,4 @@
-//! Heimdall core: finds, reads, backs up and restores the saves. No Android and no Tauri.
+//! Heimdall core: finds, reads, backs up and restores the saves. No Android.
 
 pub mod backup;
 pub mod closing;

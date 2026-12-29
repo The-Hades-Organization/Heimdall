@@ -2,23 +2,15 @@ package app.tauri.plugin
 
 import android.app.Activity
 import android.content.Intent
-import android.webkit.WebView
 import androidx.activity.result.ActivityResult
-import androidx.appcompat.app.AppCompatActivity
 import app.tauri.annotation.TauriPlugin
 import dev.hades.heimdall.bridge.AskActivity
 
 /**
- * What `BridgePlugin` takes from the class of Tauri, so that the same commands serve both
- * interfaces. The activity of Native Shell takes no results, so [AskActivity] does.
+ * What `BridgePlugin` used from the class of Tauri, the base of 1.x. The activity
+ * of Native Shell takes no results, so [AskActivity] does.
  */
 abstract class Plugin(private val activity: Activity) {
-    open fun onWebViewHistoryChanged(webView: WebView) = Unit
-
-    open fun onResume(activity: AppCompatActivity) = Unit
-
-    open fun onStop(activity: AppCompatActivity) = Unit
-
     fun requestPermissionForAlias(alias: String, invoke: Invoke, callback: String) =
         requestPermissionForAliases(arrayOf(alias), invoke, callback)
 

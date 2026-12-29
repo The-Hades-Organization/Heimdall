@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-# For the app in `nsh/`, installed beside this one: boxes and backups of its own. The
+# For a second app, installed beside Heimdall: boxes and backups of its own. The
 # program that ADB runs has to be built with the same.
 prototype = []
 

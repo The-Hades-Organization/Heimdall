@@ -23,6 +23,4 @@ captures/
 /saida/
 /.design-sync-reports/
 /target/
-dist/
-/src-tauri/gen/
 *.p12

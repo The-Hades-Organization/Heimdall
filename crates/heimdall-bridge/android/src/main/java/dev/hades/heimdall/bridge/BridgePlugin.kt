@@ -13,8 +13,6 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
-import android.webkit.WebView
-import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResult
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -64,7 +62,7 @@ private const val CAMERA_CHANGE_MS = 5_000L
 private const val UNEXPLAINED_FAILURE =
     "O Heimdall encontrou um erro inesperado. Feche o app, abra de novo e repita."
 
-/** Tauri calls the commands on the main thread. */
+/** `NshBridge` calls the commands on the main thread. */
 @TauriPlugin(
     permissions = [
         Permission(strings = [Manifest.permission.CAMERA], alias = CAMERA),
@@ -77,10 +75,8 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     private val network = LocalNetwork(context)
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    /** A new font size recreates the activity and its WebView, but not the plugin. */
+    /** A new font size recreates the activity, but not the plugin. */
     private var currentActivity: Activity = activity
-    private var webView: WebView? = null
-    private var backCallback: OnBackPressedCallback? = null
     private var screenStaysOn = false
     private var pendingScan: Invoke? = null
 
@@ -88,23 +84,11 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
     private var isHidden = false
 
     init {
-        // Opening the app may be over before Tauri creates this.
+        // Opening the app may be over before this is created.
         val state = (activity as? AppCompatActivity)?.lifecycle?.currentState
         if (state?.isAtLeast(Lifecycle.State.STARTED) == true) Surfaces.onAppVisible(context)
         AheadJob.keepScheduled(context)
     }
-
-    override fun onWebViewHistoryChanged(webView: WebView) {
-        this.webView = webView
-        backCallback?.isEnabled = webView.canGoBack()
-    }
-
-    override fun onResume(activity: AppCompatActivity) {
-        if (activity !== currentActivity) handleBack(activity)
-        onShown(activity)
-    }
-
-    override fun onStop(activity: AppCompatActivity) = onHidden(activity)
 
     internal fun onShown(activity: Activity) {
         if (activity !== currentActivity) {
@@ -143,18 +127,6 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
             { if (isHidden && pendingScan == null) Surfaces.onAppLeft(context) },
             CAMERA_CHANGE_MS,
         )
-    }
-
-    /** Tauri handles back only in the first activity; in the next ones it would close the app. */
-    private fun handleBack(activity: AppCompatActivity) {
-        val callback = object : OnBackPressedCallback(false) {
-            override fun handleOnBackPressed() {
-                webView?.goBack()
-            }
-        }
-        activity.onBackPressedDispatcher.addCallback(activity, callback)
-        backCallback = callback
-        webView = null
     }
 
     @Command
@@ -256,7 +228,7 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
         openCamera(invoke)
     }
 
-    /** Tauri only answers the latest one, so an earlier scan ends here. */
+    /** Only the latest one gets an answer, so an earlier scan ends here. */
     private fun openCamera(invoke: Invoke) {
         pendingScan?.let { resolveScan(it, null) }
         pendingScan = null
@@ -469,7 +441,7 @@ class BridgePlugin(activity: Activity) : Plugin(activity) {
         if (!localNetworkAllowed()) throw ReadableFailure(NETWORK_DENIED)
     }
 
-    /** Tauri crashes on the way to Rust when a text has a character beyond 16 bits. */
+    /** The bridge of 1.x could not carry a character beyond 16 bits. */
     private fun withoutEmoji(text: String): String = text.filterNot { it.isSurrogate() }.trim()
 
     @Command

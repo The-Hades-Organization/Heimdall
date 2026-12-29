@@ -16,7 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1.55", features = ["macros", "rt", "sync", "time"] }
 
-# The version that Tauri uses.
+# The version that Native Shell uses.
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 

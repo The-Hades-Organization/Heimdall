@@ -29,7 +29,7 @@ cargo clippy --locked -p heimdall-host --all-targets -- -D warnings
 cargo test --locked -p heimdall-host
 ```
 
-The screens and the APK also need [Native Shell](https://nsh.dev); the `nsh-screens` and `nsh-apk` workflows show the version and the commands. `nsh-apk` and `apk` sign with a key that only this repository has, so in a fork they stop at that step. An app signed with another key does not install over the original, and Google Drive sign-in does not work in it.
+The screens and the APK also need [Native Shell](https://nsh.dev); the `nsh-screens` and `nsh-apk` workflows show the version and the commands. `nsh-apk` signs with a key that only this repository has, so in a fork it stops at that step. An app signed with another key does not install over the original, and Google Drive sign-in does not work in it.
 
 Pull requests only run `ci`, which does not compile the screens or the Kotlin layer: say in the description how you checked those.
 
@@ -85,7 +85,7 @@ Não anexe seus saves a uma issue pública: eles podem ter nomes de pessoas.
 
 É preciso um Rust estável recente. As verificações principais do CI não precisam de celular; os comandos estão em [Development](#development).
 
-As telas e o APK também precisam do [Native Shell](https://nsh.dev); os workflows `nsh-screens` e `nsh-apk` mostram a versão e os comandos. O `nsh-apk` e o `apk` assinam com uma chave que só este repositório tem, então em um fork eles param nessa etapa. Um app assinado com outra chave não instala por cima do original, e a entrada no Google Drive não funciona nele.
+As telas e o APK também precisam do [Native Shell](https://nsh.dev); os workflows `nsh-screens` e `nsh-apk` mostram a versão e os comandos. O `nsh-apk` assina com uma chave que só este repositório tem, então em um fork ele para nessa etapa. Um app assinado com outra chave não instala por cima do original, e a entrada no Google Drive não funciona nele.
 
 Pull requests só rodam o `ci`, que não compila as telas nem a camada Kotlin: diga na descrição como você as conferiu.
 

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "frontend", "src-tauri"]
+members = ["crates/*"]
+# Only the Kotlin layer, which `nsh/android` compiles.
+exclude = ["crates/heimdall-bridge"]
 
 [workspace.package]
 version = "1.5.0"
@@ -13,8 +15,6 @@ heimdall-types = { path = "crates/heimdall-types" }
 heimdall-core = { path = "crates/heimdall-core" }
 heimdall-sync = { path = "crates/heimdall-sync" }
 heimdall-cloud = { path = "crates/heimdall-cloud" }
-heimdall-engine = { path = "crates/heimdall-engine" }
-heimdall-view = { path = "crates/heimdall-view" }
 heimdall-adb = { path = "crates/heimdall-adb" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -39,6 +39,3 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = true
-
-[profile.release.package.heimdall-frontend]
-opt-level = "z"

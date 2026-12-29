@@ -1,5 +1,4 @@
-//! Made-up backups, and what the buttons of `keeping.rs` do with them. The backups are
-//! those of `frontend/src/samples.rs`.
+//! Made-up backups, and what the buttons of `keeping.rs` do with them.
 
 use std::sync::Arc;
 use std::time::Duration;

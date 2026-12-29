@@ -161,9 +161,6 @@ pub struct Arrival {
     pub from: Option<Peer>,
 }
 
-/// Name of the Tauri event that says that there is a new [`Arrival`].
-pub const ARRIVAL_EVENT: &str = "arrival";
-
 /// The answer to one `Verdict::Ask`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -194,9 +191,6 @@ pub struct Report {
     /// A copy was refused because this game is open on this phone.
     pub open_here: Option<Game>,
 }
-
-/// Name of the Tauri event that carries [`LinkState`].
-pub const LINK_EVENT: &str = "link";
 
 /// What the connection with the other phone is doing, on both phones.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

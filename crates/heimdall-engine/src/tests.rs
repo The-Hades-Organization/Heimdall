@@ -1,4 +1,4 @@
-//! The engine with a host that is not Tauri, as the contract at the top of the crate says.
+//! The engine with a made-up host, as the contract at the top of the crate says.
 
 use std::fs;
 use std::net::Ipv4Addr;

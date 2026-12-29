@@ -32,7 +32,7 @@
 //!   and `setDriveAuto`.
 //!   Each runs on the main thread, whatever thread the engine calls from: the Kotlin side
 //!   has no locks and counts on it.
-//! - **What Tauri did for `BridgePlugin.kt`**, all on the main thread. One object, made
+//! - **What `BridgePlugin.kt` needs**, all on the main thread. One object, made
 //!   with the first activity, which also schedules the work with the app closed
 //!   (`AheadJob.keepScheduled`). `Surfaces.onAppVisible` in each `onResume` and
 //!   `Surfaces.onAppLeft` in each `onStop` of the interface: without them that work runs
@@ -55,8 +55,8 @@
 //!   Android throws away: the host sends it to logcat. The lines never have the name of a
 //!   save, a code or a key.
 //!
-//! `OUTLIVES_ITS_SCREEN`, of each interface, says whether the engine goes on after the last
-//! activity. If so, `CopyService` stays until the end of a copy when the app is swiped away.
+//! The engine goes on after the last activity: `CopyService` stays until the end of a copy
+//! when the app is swiped away.
 //!
 //! The work with the app closed needs no engine: `Background.kt` calls the functions of
 //! `background.rs` by their JNI names, in the library that `Native` loaded. The host has

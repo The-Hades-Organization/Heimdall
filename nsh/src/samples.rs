@@ -1,6 +1,4 @@
 //! Made-up saves and a made-up second phone, in each state that the screen has.
-//!
-//! The saves and the phrases of failure are those of `frontend/src/samples.rs`.
 
 use heimdall_types::{
     Access, Comparison, Conflict, Copied, Details, Difficulty, Direction, FolderState, Game,

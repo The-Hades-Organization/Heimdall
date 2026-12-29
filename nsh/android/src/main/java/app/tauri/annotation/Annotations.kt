@@ -1,6 +1,6 @@
 package app.tauri.annotation
 
-// Stand-ins for the annotations of Tauri that `BridgePlugin` has.
+// Stand-ins for the annotations of Tauri, from 1.x, that `BridgePlugin` still has.
 
 annotation class TauriPlugin(val permissions: Array<Permission> = [])
 
