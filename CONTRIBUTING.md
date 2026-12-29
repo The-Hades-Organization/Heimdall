@@ -29,7 +29,9 @@ cargo clippy --locked -p heimdall-host --all-targets -- -D warnings
 cargo test --locked -p heimdall-host
 ```
 
-The screens and the APK also need [Native Shell](https://nsh.dev); the `nsh-screens` and `nsh-apk` workflows show the version and the commands. `nsh-apk` signs with a key that only this repository has, so in a fork it stops at that step. An app signed with another key does not install over the original, and Google Drive sign-in does not work in it.
+The screens and the APK also need [Native Shell](https://nsh.dev); the `nsh-screens` and `nsh-apk` workflows show the version and the commands. `nsh-apk` and `apk` sign with a key that only this repository has, so in a fork they stop at that step. An app signed with another key does not install over the original, and Google Drive sign-in does not work in it.
+
+Pull requests only run `ci`, which does not compile the screens or the Kotlin layer: say in the description how you checked those.
 
 Code, comments and commits are in English. The text of the app is in Brazilian Portuguese.
 
@@ -46,7 +48,7 @@ A change that breaks one of these is not accepted:
 
 ## Adding a game
 
-A game is a description in `crates/heimdall-types/src/games.rs`: package, folders, what is one save, what to copy and what to leave out. Before that, on a real phone:
+A game is a description in `crates/heimdall-types/src/games.rs`: package, folders, what is one save, what to copy and what to leave out. Its package also goes in `AndroidManifest.xml` and `InstalledGames.kt` of `crates/heimdall-bridge`. Before that, on a real phone:
 
 1. The save folder is in `Android/data` and can be read over ADB.
 2. The folder stays readable after the game is closed and opened again.
@@ -73,7 +75,9 @@ Não anexe seus saves a uma issue pública: eles podem ter nomes de pessoas.
 
 É preciso um Rust estável recente. As verificações principais do CI não precisam de celular; os comandos estão em [Development](#development).
 
-As telas e o APK também precisam do [Native Shell](https://nsh.dev); os workflows `nsh-screens` e `nsh-apk` mostram a versão e os comandos. O `nsh-apk` assina com uma chave que só este repositório tem, então em um fork ele para nessa etapa. Um app assinado com outra chave não instala por cima do original, e a entrada no Google Drive não funciona nele.
+As telas e o APK também precisam do [Native Shell](https://nsh.dev); os workflows `nsh-screens` e `nsh-apk` mostram a versão e os comandos. O `nsh-apk` e o `apk` assinam com uma chave que só este repositório tem, então em um fork eles param nessa etapa. Um app assinado com outra chave não instala por cima do original, e a entrada no Google Drive não funciona nele.
+
+Pull requests só rodam o `ci`, que não compila as telas nem a camada Kotlin: diga na descrição como você as conferiu.
 
 Código, comentários e commits são em inglês. O texto do app é em português do Brasil.
 
@@ -90,7 +94,7 @@ Uma mudança que quebra uma destas regras não é aceita:
 
 ## Adicionar um jogo
 
-Um jogo é uma descrição em `crates/heimdall-types/src/games.rs`: pacote, pastas, o que é um save, o que copiar e o que deixar de fora. Antes disso, em um celular real:
+Um jogo é uma descrição em `crates/heimdall-types/src/games.rs`: pacote, pastas, o que é um save, o que copiar e o que deixar de fora. O pacote também entra no `AndroidManifest.xml` e no `InstalledGames.kt` de `crates/heimdall-bridge`. Antes disso, em um celular real:
 
 1. A pasta de saves fica em `Android/data` e dá para ler por ADB.
 2. A pasta continua legível depois de fechar e abrir o jogo de novo.

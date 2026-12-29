@@ -1,4 +1,4 @@
-# Fast checks. The Android layer only compiles in the `apk` workflow.
+# Fast checks. The Android layer only compiles in the `apk` and `nsh-apk` workflows.
 name: ci
 
 on:
