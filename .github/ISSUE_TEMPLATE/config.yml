@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability / Reportar uma vulnerabilidade
+    url: https://github.com/The-Hades-Organization/Heimdall/security/advisories/new
+    about: Privately, never in a public issue. / De forma privada, nunca em uma issue pública.

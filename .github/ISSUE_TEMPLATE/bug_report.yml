@@ -1,0 +1,41 @@
+name: Bug report / Relatar um bug
+description: Something in Heimdall did not work as expected. / Algo no Heimdall não funcionou como esperado.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        In English or Portuguese. Do not attach your saves: they may hold names of people.
+        Em inglês ou português. Não anexe seus saves: eles podem ter nomes de pessoas.
+  - type: textarea
+    id: steps
+    attributes:
+      label: What you did / O que você fez
+    validations:
+      required: true
+  - type: textarea
+    id: got
+    attributes:
+      label: What happened / O que aconteceu
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected / O que você esperava
+  - type: input
+    id: version
+    attributes:
+      label: Heimdall version / Versão do Heimdall
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone and Android version / Celular e versão do Android
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game and its version / Jogo e versão dele

@@ -5,6 +5,9 @@ on:
   push:
     branches-ignore: ["spike/**", "design/**"]
     paths: [".github/workflows/ci.yml", "Cargo.*", "crates/**", "frontend/**", "src-tauri/**", "nsh/Cargo.*", "nsh/host/**", "nsh/nsh.json", "nsh/*.sh"]
+  # From other repositories. Our own branches already run on push. No secrets here.
+  pull_request:
+    paths: [".github/workflows/ci.yml", "Cargo.*", "crates/**", "frontend/**", "src-tauri/**", "nsh/Cargo.*", "nsh/host/**", "nsh/nsh.json", "nsh/*.sh"]
   workflow_dispatch:
 
 permissions:
@@ -24,8 +27,9 @@ env:
 
 jobs:
   checks:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,13 +55,13 @@ jobs:
       - run: cargo fmt --all --check
 
       - name: Clippy (core)
-        run: cargo clippy --locked -p heimdall-types -p heimdall-core -p heimdall-adb -p heimdall-privileged -p heimdall-sync -p heimdall-engine -p heimdall-view --all-targets -- -D warnings
+        run: cargo clippy --locked -p heimdall-types -p heimdall-core -p heimdall-adb -p heimdall-privileged -p heimdall-sync -p heimdall-cloud -p heimdall-drive -p heimdall-engine -p heimdall-view --all-targets -- -D warnings
 
       - name: Clippy (frontend)
         run: cargo clippy --locked -p heimdall-frontend --target wasm32-unknown-unknown -- -D warnings
 
       - name: Tests
-        run: cargo test --locked -p heimdall-types -p heimdall-core -p heimdall-adb -p heimdall-privileged -p heimdall-sync -p heimdall-engine -p heimdall-view -p heimdall-frontend
+        run: cargo test --locked -p heimdall-types -p heimdall-core -p heimdall-adb -p heimdall-privileged -p heimdall-sync -p heimdall-cloud -p heimdall-drive -p heimdall-engine -p heimdall-view -p heimdall-frontend
 
       # What the app drawn by Native Shell has around the engine. Its screens compile in
       # `nsh-screens`.

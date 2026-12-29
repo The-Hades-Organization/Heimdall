@@ -1,0 +1,29 @@
+name: Game suggestion / Sugerir um jogo
+description: A game whose saves Heimdall could copy. / Um jogo cujos saves o Heimdall poderia copiar.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The README lists the games already being studied. Games that keep saves only in internal storage are out of reach without root.
+        O README lista os jogos já em estudo. Jogos que guardam os saves só no armazenamento interno ficam fora de alcance sem root.
+  - type: input
+    id: game
+    attributes:
+      label: Game / Jogo
+    validations:
+      required: true
+  - type: input
+    id: store
+    attributes:
+      label: Link in the store / Link na loja
+    validations:
+      required: true
+  - type: input
+    id: folder
+    attributes:
+      label: Save folder, if you know it / Pasta dos saves, se souber
+  - type: textarea
+    id: cloud
+    attributes:
+      label: Does it already sync by itself? / Ele já sincroniza sozinho?

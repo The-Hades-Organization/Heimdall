@@ -22,7 +22,7 @@ recon() {
 echo "## Device"
 echo "$(getprop ro.product.manufacturer) $(getprop ro.product.model), Android $(getprop ro.build.version.release) (SDK $(getprop ro.build.version.sdk))"
 echo "## Packages"
-pkgs=$(pm list packages --user 0 | sed 's/^package://' | grep -iE 'terraria|stardew|shizuku')
+pkgs=$(pm list packages --user 0 | sed 's/^package://' | grep -iE 'terraria|stardew|theotown')
 for p in $pkgs; do
   echo "$p $(dumpsys package "$p" 2>/dev/null | grep versionName | head -n1 | tr -d ' ')"
 done
