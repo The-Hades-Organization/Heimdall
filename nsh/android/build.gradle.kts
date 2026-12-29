@@ -1,5 +1,4 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
     id("com.android.library") version "9.5.2"
@@ -13,6 +12,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
+        // Android 11, the first one with Wireless debugging.
         minSdk = 30
     }
 
@@ -21,7 +21,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_1_8
     }
 
-    // The Kotlin layer of the app as it is. `app.tauri` here stands in for Tauri.
+    // The Kotlin layer of the app. `app.tauri` here stands in for Tauri, which 1.x had.
     sourceSets.getByName("main") {
         manifest.srcFile("$app/AndroidManifest.xml")
         res.srcDir("$app/res")
@@ -36,15 +36,11 @@ kotlin {
     }
 }
 
-tasks.withType<KotlinCompile>().configureEach {
-    // The name of the library, which is another here.
-    exclude { it.name == "Library.kt" && it.file.path.contains("heimdall-bridge") }
-}
-
 dependencies {
-    // Those of the app.
+    // The first version with ProgressStyle.
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.appcompat:appcompat:1.7.1")
+    // From 1.6 on, CameraX is twice the size. ZXing decodes with no Google service.
     implementation("androidx.camera:camera-camera2:1.5.3")
     implementation("androidx.camera:camera-lifecycle:1.5.3")
     implementation("androidx.camera:camera-view:1.5.3")

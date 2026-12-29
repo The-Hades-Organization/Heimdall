@@ -11,7 +11,7 @@ import android.os.SystemClock
  * What the tile and the buttons outside the app open. It notes the press and gives
  * way to the app. An extra in the intent of the app itself would not do: Android
  * delivers that intent again when it recreates the activity, and a new one may come
- * before Tauri is there to hear it.
+ * before the interface is there to hear it.
  */
 class ShortcutActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {

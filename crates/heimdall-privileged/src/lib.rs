@@ -1,5 +1,5 @@
 //! What the app cannot do with its own uid: read the saves of the games, and replace
-//! them. Does not depend on Tauri, the Activity or the WebView.
+//! them. Does not depend on the Activity.
 
 pub mod wire;
 

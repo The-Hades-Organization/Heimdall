@@ -1,13 +1,13 @@
-# Fast checks. The Android layer only compiles in the `apk` and `nsh-apk` workflows.
+# Fast checks. The Android layer only compiles in the `nsh-apk` workflow.
 name: ci
 
 on:
   push:
     branches-ignore: ["spike/**", "design/**"]
-    paths: [".github/workflows/ci.yml", "Cargo.*", "crates/**", "frontend/**", "src-tauri/**", "nsh/Cargo.*", "nsh/host/**", "nsh/nsh.json", "nsh/*.sh"]
+    paths: [".github/workflows/ci.yml", ".github/workflows/nsh-apk.yml", "Cargo.*", "crates/**", "nsh/Cargo.*", "nsh/android/**", "nsh/host/**", "nsh/src/bridge.rs", "nsh/src/theme.rs", "nsh/nsh.json", "nsh/*.sh"]
   # From other repositories. Our own branches already run on push. No secrets here.
   pull_request:
-    paths: [".github/workflows/ci.yml", "Cargo.*", "crates/**", "frontend/**", "src-tauri/**", "nsh/Cargo.*", "nsh/host/**", "nsh/nsh.json", "nsh/*.sh"]
+    paths: [".github/workflows/ci.yml", ".github/workflows/nsh-apk.yml", "Cargo.*", "crates/**", "nsh/Cargo.*", "nsh/android/**", "nsh/host/**", "nsh/src/bridge.rs", "nsh/src/theme.rs", "nsh/nsh.json", "nsh/*.sh"]
   workflow_dispatch:
 
 permissions:
@@ -18,12 +18,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TRUNK: 0.22.3
-  TRUNK_SHA256: 755255661b7742c87dcf7f966d71c5b0b36cc45ab937305f3a5d297c46f5e797
   CARGO_INCREMENTAL: 0
-  # The release profile uses LTO; here it only matters that it compiles.
-  CARGO_PROFILE_RELEASE_LTO: "off"
-  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
 
 jobs:
   checks:
@@ -41,31 +36,17 @@ jobs:
           workspaces: |
             .
             nsh
-          cache-directories: ~/.cache/trunk
-
-      - name: Tools
-        run: |
-          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP/bin"
-          curl -fsSLo trunk.tgz "https://github.com/trunk-rs/trunk/releases/download/v$TRUNK/trunk-x86_64-unknown-linux-gnu.tar.gz"
-          echo "$TRUNK_SHA256  trunk.tgz" | sha256sum -c
-          tar xzf trunk.tgz && rm trunk.tgz
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          rustup target add wasm32-unknown-unknown
 
       - run: cargo fmt --all --check
 
-      - name: Clippy (core)
+      - name: Clippy
         run: cargo clippy --locked -p heimdall-types -p heimdall-core -p heimdall-adb -p heimdall-privileged -p heimdall-sync -p heimdall-cloud -p heimdall-drive -p heimdall-engine -p heimdall-view --all-targets -- -D warnings
 
-      - name: Clippy (frontend)
-        run: cargo clippy --locked -p heimdall-frontend --target wasm32-unknown-unknown -- -D warnings
-
       - name: Tests
-        run: cargo test --locked -p heimdall-types -p heimdall-core -p heimdall-adb -p heimdall-privileged -p heimdall-sync -p heimdall-cloud -p heimdall-drive -p heimdall-engine -p heimdall-view -p heimdall-frontend
+        run: cargo test --locked -p heimdall-types -p heimdall-core -p heimdall-adb -p heimdall-privileged -p heimdall-sync -p heimdall-cloud -p heimdall-drive -p heimdall-engine -p heimdall-view
 
-      # What the app drawn by Native Shell has around the engine. Its screens compile in
-      # `nsh-screens`.
-      - name: Heimdall 2, without the screens
+      # What the app has around the engine. Its screens compile in `nsh-screens`.
+      - name: The app, without the screens
         working-directory: nsh
         run: |
           ./version.sh
@@ -76,7 +57,3 @@ jobs:
             # shellcheck disable=SC2086
             cargo test --locked -p heimdall-host $features
           done
-
-      - name: Frontend
-        working-directory: frontend
-        run: trunk build --release --locked

@@ -212,10 +212,6 @@ pub struct Shortcuts {
     pub added: Vec<WidgetKind>,
 }
 
-/// Name of the Tauri event sent when the button of the tile, of the widget or of a
-/// notification brings back an app that was already running.
-pub const SHORTCUT_EVENT: &str = "shortcut";
-
 #[cfg(test)]
 mod tests {
     use super::*;

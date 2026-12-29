@@ -14,7 +14,7 @@ macro_rules! palette {
             $(pub $role: AdaptiveColor,)*
         }
 
-        /// The same values as the style sheet of the app, for the first frame and for
+        /// The values of DESIGN.md, for the first frame and for
         /// before Android 12.
         impl Default for Palette {
             fn default() -> Self {

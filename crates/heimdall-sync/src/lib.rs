@@ -1,6 +1,6 @@
 //! Pairs two phones and keeps their saves equal over an encrypted connection.
 //!
-//! Runs in the app's own process, without Tauri or Android: the phone comes in
+//! Runs in the app's own process, without Android: the phone comes in
 //! through [`Phone`], so two of them can talk to each other in a test.
 
 mod arrivals;

@@ -1,4 +1,4 @@
-//! Heimdall as an ADB client of the phone it runs on. No Tauri and no Android.
+//! Heimdall as an ADB client of the phone it runs on. No Android.
 //!
 //! Every connection goes to `127.0.0.1`, over TLS, and serves one request.
 

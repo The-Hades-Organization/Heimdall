@@ -13,6 +13,9 @@ import androidx.core.app.ServiceCompat
  * Keeps Android from stopping the copy once the app leaves the screen. The copy
  * itself runs in Rust. The type is `connectedDevice`, for a device on the local
  * network, because `dataSync` may be refused after six hours in a day.
+ *
+ * With the app closed from the recent apps, this goes on with its notification until the
+ * copy ends, and Android spares the process meanwhile.
  */
 class CopyService : Service() {
     private lateinit var wakeLock: PowerManager.WakeLock
@@ -58,19 +61,6 @@ class CopyService : Service() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
         return START_NOT_STICKY
-    }
-
-    /**
-     * The person closed the app from the recent apps. Where the copy outlives that, this goes
-     * on with its notification until the copy ends, and Android spares the process meanwhile.
-     */
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        if (OUTLIVES_ITS_SCREEN) return
-        // These have a task of their own, and leaving it is not closing the app.
-        when (rootIntent?.component?.className) {
-            ShortcutActivity::class.java.name, ChoiceActivity::class.java.name -> return
-        }
-        Surfaces.endCopy(this, null)
     }
 
     /** No limit for this type up to Android 17, but others already got one. */

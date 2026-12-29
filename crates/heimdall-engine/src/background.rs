@@ -1,4 +1,4 @@
-//! Work with the app closed: gets the saves ready to be sent. Runs without Tauri, the
+//! Work with the app closed: gets the saves ready to be sent. Runs without the
 //! interface or the connection with the other phone, and never replaces a save.
 
 use std::cmp::Reverse;

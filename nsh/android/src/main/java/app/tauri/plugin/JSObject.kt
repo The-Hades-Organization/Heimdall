@@ -2,7 +2,7 @@ package app.tauri.plugin
 
 import org.json.JSONObject
 
-/** Stands in for the class of Tauri that the Kotlin layer of the app still uses. */
+/** Stands in for the class of Tauri, from 1.x, that the Kotlin layer of the app still uses. */
 class JSObject : JSONObject {
     constructor() : super()
 

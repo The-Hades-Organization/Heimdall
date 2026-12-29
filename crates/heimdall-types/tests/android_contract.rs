@@ -1,5 +1,5 @@
-//! Kotlin only compiles in the `apk` workflow; these tests catch a name changed
-//! on one side before that. They live here so they run without Tauri.
+//! Kotlin only compiles in the `nsh-apk` workflow; these tests catch a name changed
+//! on one side before that. They live here so they run without Android.
 
 use std::collections::BTreeSet;
 
@@ -10,7 +10,7 @@ use heimdall_types::{
 };
 
 const MANIFEST: &str = include_str!("../../heimdall-bridge/android/src/main/AndroidManifest.xml");
-const STYLE: &str = include_str!("../../../frontend/style.css");
+const THEME: &str = include_str!("../../../nsh/src/theme.rs");
 
 macro_rules! kotlin {
     ($file:literal) => {
@@ -23,21 +23,20 @@ macro_rules! kotlin {
 
 const PLUGIN: &str = kotlin!("BridgePlugin.kt");
 const SHARED_FOLDERS: &str = kotlin!("PrivilegedSide.kt");
-const WORKFLOW: &str = include_str!("../../../.github/workflows/apk.yml");
+const WORKFLOW: &str = include_str!("../../../.github/workflows/nsh-apk.yml");
 const ADB: &str = include_str!("../../heimdall-engine/src/android.rs");
 const APP: &str = include_str!("../../heimdall-engine/src/commands.rs");
 const ENGINE: &str = include_str!("../../heimdall-engine/src/lib.rs");
 const PHONE: &str = include_str!("../../heimdall-engine/src/phone.rs");
 const CONNECTION: &str = include_str!("../../heimdall-engine/src/connection.rs");
 const SHORTCUTS: &str = include_str!("../../heimdall-engine/src/shortcuts.rs");
-const CAPABILITY: &str = include_str!("../../../src-tauri/capabilities/main.json");
-const APP_CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
+const APP_CONFIG: &str = include_str!("../../../nsh/nsh.json");
 const BACKUP: &str = include_str!("../../heimdall-core/src/backup.rs");
 const TRANSFER: &str = include_str!("../../heimdall-core/src/transfer.rs");
 const JOB: &str = kotlin!("Background.kt");
-const LIBRARY: &str = kotlin!("Library.kt");
+const LIBRARY: &str =
+    include_str!("../../../nsh/android/src/main/java/dev/hades/heimdall/bridge/Library.kt");
 const WORK_AHEAD: &str = include_str!("../../heimdall-engine/src/background.rs");
-const APP_PACKAGE: &str = include_str!("../../../src-tauri/Cargo.toml");
 const SCAN: &str = kotlin!("ScanActivity.kt");
 const GLANCE: &str = kotlin!("Glance.kt");
 const WIDGETS: &str = kotlin!("Widgets.kt");
@@ -312,7 +311,7 @@ fn what_shows_outside_the_app_is_declared() {
 #[test]
 fn parcels_live_in_folders_the_app_creates() {
     let config: serde_json::Value = serde_json::from_str(APP_CONFIG).unwrap();
-    let id = config["identifier"].as_str().unwrap();
+    let id = config["id"].as_str().unwrap();
     for (constant, name) in [("OUTBOX", "outbox"), ("INBOX", "inbox"), ("AHEAD", "ahead")] {
         let folder =
             format!("const {constant}: &str = \"/sdcard/Android/data/{id}/files/{name}\";");
@@ -324,8 +323,9 @@ fn parcels_live_in_folders_the_app_creates() {
 /// A wrong name here is only noticed by a phone, with the app closed.
 #[test]
 fn the_job_finds_the_library_and_its_functions() {
-    let library = "heimdall_app_lib";
-    assert!(APP_PACKAGE.contains(&format!("name = \"{library}\"")));
+    // The name that Native Shell gives it, which `nsh-apk` checks in the APK.
+    let library = "nsh";
+    assert!(WORKFLOW.contains(&format!("lib/arm64-v8a/lib{library}.so")));
     assert!(JOB.contains("System.loadLibrary(LIBRARY)"));
     assert!(LIBRARY.contains(&format!("const val LIBRARY = \"{library}\"")));
     for function in ["isWorthwhile", "prepare", "stop"] {
@@ -357,16 +357,9 @@ fn the_camera_and_the_network_are_declared() {
 }
 
 #[test]
-fn the_window_may_only_listen_to_events() {
-    let capability: serde_json::Value = serde_json::from_str(CAPABILITY).unwrap();
-    let allowed = serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"]);
-    assert_eq!(capability["permissions"], allowed);
-}
-
-#[test]
 fn backups_outlive_the_app() {
     let config: serde_json::Value = serde_json::from_str(APP_CONFIG).unwrap();
-    let id = config["identifier"].as_str().unwrap();
+    let id = config["id"].as_str().unwrap();
     assert!(BACKUP.contains("pub const STORE: &str = \"/sdcard/Documents/Heimdall/backups\";"));
     let old = format!("const OLD_STORE: &str = \"/sdcard/Android/data/{id}/files/backups\";");
     assert!(BACKUP.contains(&old), "missing {old}");
@@ -389,12 +382,15 @@ fn every_game_is_visible_and_queried() {
     }
 }
 
-/// Role names used by the CSS for one theme.
-fn css_roles(theme: &str) -> BTreeSet<&'static str> {
-    STYLE
-        .split(&format!("var(--{theme}-"))
-        .skip(1)
-        .filter_map(|rest| rest.split(',').next())
+/// Role names in the palette of the interface.
+fn interface_roles() -> BTreeSet<&'static str> {
+    let (_, palette) = THEME
+        .split_once("\npalette! {")
+        .expect("the palette exists");
+    let (palette, _) = palette.split_once("\n}").expect("the palette ends");
+    palette
+        .lines()
+        .filter_map(|line| line.split('"').nth(1))
         .collect()
 }
 
@@ -408,7 +404,7 @@ fn kotlin_roles(source: &'static str) -> BTreeSet<&'static str> {
 }
 
 #[test]
-fn android_sends_exactly_the_colors_the_interface_uses() {
+fn android_sends_every_color_the_interface_uses() {
     let (android_14, android_12) = COLORS
         .split_once("private fun paletteThemes")
         .expect("the palette fallback exists");
@@ -421,11 +417,10 @@ fn android_sends_exactly_the_colors_the_interface_uses() {
 
     let mut system = kotlin_roles(android_14);
     system.extend(kotlin_roles(inverse));
-    let used = css_roles("light");
+    let used = interface_roles();
     assert!(!used.is_empty());
-    assert_eq!(css_roles("dark"), used);
-    assert_eq!(system, used);
-    assert_eq!(kotlin_roles(android_12), used);
+    assert!(used.is_subset(&system), "{:?}", &used - &system);
+    assert_eq!(kotlin_roles(android_12), system);
 }
 
 #[test]

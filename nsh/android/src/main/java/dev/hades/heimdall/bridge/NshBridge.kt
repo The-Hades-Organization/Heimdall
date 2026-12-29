@@ -12,8 +12,8 @@ import java.lang.reflect.Method
 import org.json.JSONObject
 
 /**
- * Takes the calls of Rust to the commands of [BridgePlugin], the same that Tauri calls, and
- * tells Rust what happens to the screen.
+ * Takes the calls of Rust to the commands of [BridgePlugin], and tells
+ * Rust what happens to the screen.
  */
 internal object NshBridge {
     // The same numbers are in `bridge.rs`.
@@ -29,7 +29,7 @@ internal object NshBridge {
     private val commands = commandsOf(BridgePlugin::class.java)
     private val driveCommands = commandsOf(DriveCommands::class.java)
 
-    /** Lives as long as the process, as with Tauri. Only for the main thread. */
+    /** Lives as long as the process. Only for the main thread. */
     private var plugin: BridgePlugin? = null
 
     /** Needs no screen, so it may come first. Only for the main thread. */
@@ -64,7 +64,7 @@ internal object NshBridge {
             .toString()
     }
 
-    /** From any thread. The command runs on the main one, as with Tauri. */
+    /** From any thread. The command runs on the main one. */
     @JvmStatic
     fun call(context: Context, command: String, payload: String, id: Long) =
         onMain(context) {

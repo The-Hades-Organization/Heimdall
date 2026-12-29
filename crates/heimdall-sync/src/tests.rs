@@ -57,7 +57,7 @@ fn limits() -> Limits {
     Limits::default()
 }
 
-/// Tauri only runs commands that can move between threads.
+/// The app runs them in a Tokio runtime with several threads.
 #[test]
 fn every_operation_can_move_between_threads() {
     fn assert_send(_: impl Send) {}
