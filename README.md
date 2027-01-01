@@ -10,6 +10,8 @@ Android app that copies game saves from one phone to another and keeps backups o
 
 **Requires:** Android 11 or newer, for Wireless debugging. The app is in Brazilian Portuguese.
 
+If this tool is useful to you, consider leaving a ⭐: it helps other people find it.
+
 ## Install
 
 You need a phone with Android 11 or newer, 64-bit (`arm64-v8a`), on a Wi-Fi network. To copy between two phones, install and prepare Heimdall on both.

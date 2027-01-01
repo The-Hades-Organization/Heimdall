@@ -10,6 +10,8 @@ App Android que copia saves de jogos de um celular para outro e guarda backups d
 
 **Requer:** Android 11 ou mais novo, por causa da Depuração por Wi-Fi. O app está em português do Brasil.
 
+Se esta ferramenta foi útil para você, considere deixar uma ⭐: ajuda outras pessoas a encontrá-la.
+
 ## Instalar
 
 É preciso um celular com Android 11 ou mais novo, de 64 bits (`arm64-v8a`), em uma rede Wi-Fi. Para copiar entre dois celulares, instale e prepare o Heimdall nos dois.
